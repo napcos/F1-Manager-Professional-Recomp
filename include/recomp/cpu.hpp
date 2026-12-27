@@ -20,6 +20,13 @@ public:
     using std::runtime_error::runtime_error;
 };
 // A translated INT ends the current fragment. Offsets are relative to its input.
+// A fragment boundary before executing a direct call. No stack change yet.
+class GuestCall : public std::runtime_error {
+public:
+    GuestCall(std::uint32_t target,std::uint32_t next)
+        : std::runtime_error("External guest call"),target_offset(target),next_offset(next) {}
+    const std::uint32_t target_offset,next_offset;
+};
 class GuestBranch : public std::runtime_error {
 public:
     explicit GuestBranch(std::uint32_t offset)
@@ -135,6 +142,17 @@ inline void string_store(CpuState& c,GuestMemory& mem,std::size_t& budget,
         if(!repeat) break;
         c.set(Register::ecx,c.get(Register::ecx)-1u);
         --budget;
+    }
+}
+inline void stosd(CpuState& c,GuestMemory& mem,std::size_t& budget,bool repeat) {
+    while(!repeat || c.get(Register::ecx)) {
+        if(repeat && !budget) throw std::runtime_error("Store budget exhausted");
+        const auto dst=c.get(Register::edi);
+        mem.write32(c.es_address(dst,4),c.get(Register::eax));
+        c.set(Register::edi,c.has(flag::df)?dst-4u:dst+4u);
+        if(!repeat) break;
+        --budget;
+        c.set(Register::ecx,c.get(Register::ecx)-1u);
     }
 }
 // Each completed comparison consumes one unit, including a mismatch.

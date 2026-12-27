@@ -4,13 +4,13 @@ Independent static recompilation research project targeting native Linux and Win
 
 ## Progress
 
-**Status** — Ten startup fragments from a privately supplied LE executable ran as compiled C++17 on Linux x64 with simulated DOS, DOS/4G and DPMI responses. An explicitly bound DS save slot allowed the ninth fragment to reach offset 482 with read-only code. A separate restore probe recovered DS. CI uses synthetic inputs only. No playable game build exists.
+**Status** — Eleven startup fragments from a privately supplied LE executable ran as compiled C++17 on Linux x64 with simulated DOS, DOS/4G and DPMI responses. An explicitly bound DS save slot allowed the ninth fragment to reach offset 482 with read-only code. A separate restore probe recovered DS. CI uses synthetic inputs only. No playable game build exists.
 
 | Milestone | Progress |
 |---|---:|
 | Binary analysis and reproducible inventory | 30% |
 | LE loader and fixups | 50% |
-| x86 static translation | Ten startup fragments tested locally |
+| x86 static translation | Eleven startup fragments tested locally |
 | DOS runtime compatibility | DOS version, DOS/4G detection and DPMI base lookup |
 | Graphics, audio and input | 0% |
 | Linux build and validation | Native tools and startup probe |
@@ -193,7 +193,8 @@ The generated code stores each continuation on the logical stack and checks it a
 - `translated-slot` checks opt-in DS save and restore with read-only code and a bounded CS window.
 - `translated-strings` checks MOVSB and STOSB, REP, reverse traversal, partial faults and overlapping copies.
 - `translated-environment` checks DS selection, LODSB, POP DS, a bounded scan and a segment fault.
-- The Zydis CI job builds all eighteen generated fixtures and checks decoder agreement.
+- `translated-clear` checks reverse dword stores, partial faults and the call boundary.
+- The Zydis CI job builds all nineteen generated fixtures and checks decoder agreement.
 
 The emitter accepts byte, word and dword MOV, arithmetic and comparisons in both ModR/M directions, group 1 immediates (80, 81 and sign-extended 83), immediate register MOV (B0–BF), and TEST (84, 85 and F6/F7 /0). A single 66 prefix selects word operands for supported wide forms. Addresses remain 32-bit and byte register codes 4–7 select AH through BH.
 
@@ -205,7 +206,7 @@ Indirect calls, alternate return destinations, most segment overrides and full p
 
 ## Fragment boundaries and DOS version probe
 
-`x86-emit --fragment "fa 66 3d 00 00 75 07"` emits a synthetic fragment. A direct short jump or conditional exit outside the supplied bytes raises GuestBranch with a relative target offset modulo 2^32. Without this option, external branches are rejected. External calls and incomplete straight-line blocks are always rejected.
+`x86-emit --fragment "fa 66 3d 00 00 75 07"` emits a synthetic fragment. A direct short jump or conditional exit outside the supplied bytes raises GuestBranch with a relative target offset modulo 2^32. Without this option, external branches are rejected. Incomplete straight-line blocks are rejected. Only fragment mode accepts a direct external E8 call ending exactly at the input boundary.
 
 INT imm8 ends the fragment with GuestInterrupt carrying the vector and the next offset. CLI and STI update only the virtual interrupt flag. There is no host interrupt delivery, timing model or automatic resumption. Callers must dispatch exits explicitly and cannot resume a pending translated call stack across fragments. Direct accumulator memory transfers A0–A3 and immediate comparisons 3C/3D support byte, word and dword operands with flat 32-bit addresses.
 
@@ -239,3 +240,9 @@ An isolated Linux x64 probe appended a synthetic RET immediately after the secon
 The next private Linux x64 test ran the argument copy and environment scan together without the test RET. Both command tails and both simulated DOS/4G GS values reached object offset 0x119c4f. The synthetic environment contained X=Y and NO87=1. The probe checked EBP=1, restoration of ESP and DS, and the copied name A.EXE after one NUL separator.
 
 An optional DS window enables selector-based data addressing, including LODSB. Ordinary DS operands otherwise retain flat addressing. ESP and EBP based stack addresses stay flat. POP DS uses a four-byte stack slot. The emitter also accepts OR EAX,imm32 and ES-prefixed MOV into a supported segment register. These are limited startup semantics and do not implement protected-mode descriptor checks.
+
+## Startup clearing and call boundary
+
+STOSD and REP STOSD check the entire four-byte destination before each write. Each completed REP iteration consumes one budget unit. The emitter also accepts AND AL,imm8. An external call ending a fragment raises GuestCall before pushing a return address. Both offsets are relative to the fragment start. No callee runs automatically.
+
+The private Linux probe ran the eleventh fragment at relative offset 587 for both command tails, two simulated GS values and environments with NO87=1 or XO87=1. All eight cases cleared exactly 4096 prefilled bytes with the adjacent sentinels intact. EBP reflected the NO87 setting. The next direct call targets object offset 0x12d5d2 with continuation 0x119c8c. The probe stopped before executing the call.

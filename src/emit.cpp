@@ -146,6 +146,9 @@ std::optional<Decoded> subset(const std::uint8_t* p,std::size_t n) {
         return Decoded{2,p[1]==0xa4?"movsb":"stosb"};
     if(op==0xf3 && n>=2 && p[1]==0xae) return Decoded{2,"scasb"};
     if(op==0x3e && n>=6 && p[1]>=0xb8 && p[1]<=0xbf) return Decoded{6,"mov"};
+    if(op==0xab) return Decoded{1,"stosd"};
+    if(op==0xf3 && n>=2 && p[1]==0xab) return Decoded{2,"stosd"};
+    if(op==0x24 && n>=2) return Decoded{2,"and"};
     if(op==0xac) return Decoded{1,"lodsb"};
     if(op==0x1f) return Decoded{1,"pop"};
     if(op==0x0d && n>=5) return Decoded{5,"or"};
@@ -196,6 +199,15 @@ std::string write_reg(unsigned code,unsigned bytes) {
 void emit_operation(std::ostream& out,const std::uint8_t* p,std::size_t length) {
     const auto op=p[0];
     if(op==0x90) return;
+    if(op==0xab || (op==0xf3 && p[1]==0xab)) {
+        out<<"    stosd(c, mem, budget, "<<(op==0xf3?"true":"false")<<");\n";
+        return;
+    }
+    if(op==0x24) {
+        out<<"    c.set_low8(Register::eax, static_cast<std::uint8_t>(logic(c, Width::byte, "
+              "Logic::bit_and, c.low8(Register::eax), "<<unsigned(p[1])<<"u)));\n";
+        return;
+    }
     if(op==0xac) {
         out<<"    c.set_low8(Register::eax, mem.read8(c.ds_address(c.get(Register::esi), 1)));\n"
              "    c.set(Register::esi, c.get(Register::esi)+(c.has(flag::df)?0xffffffffu:1u));\n";
@@ -382,6 +394,8 @@ std::string translate(const Bytes& data,bool fragment) {
     for(const auto& block:blocks) {
         const auto& last=block.instructions.back();
         if(last.decoded.flow==Flow::call) {
+            if(fragment && last.address+5==data.size() && block.edges.at(0).target &&
+               *block.edges.at(0).target>=data.size()) continue;
             for(const auto& edge:block.edges)
                 if(!edge.target || *edge.target>=data.size())
                     throw std::runtime_error("External call or missing continuation");
@@ -414,6 +428,11 @@ std::string translate(const Bytes& data,bool fragment) {
             continue;
         }
         if(last.decoded.flow==Flow::call) {
+            if(fragment && last.address+5==data.size()) {
+                out<<"    throw GuestCall("<<*block.edges.at(0).target<<"u, "
+                   <<last.address+5<<"u);\n";
+                continue;
+            }
             out<<"    returns.push_back("<<last.address+5<<"u);\n"
                   "    push32(c, mem, returns.back());\n"
                   "    goto block_"<<*block.edges.at(0).target<<";\n";
