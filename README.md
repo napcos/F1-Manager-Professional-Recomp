@@ -4,7 +4,7 @@ Independent static recompilation research project targeting native Linux and Win
 
 ## Progress
 
-**Status:** preliminary generic LE tooling; 71 checks passed (26 LE + 12 generic scanner + 13 checked memory + 19 CPU + 1 native ABI check) on Linux with GCC (C++17); CMake and Windows builds are not yet verified. Percentages are estimates of research milestones, not game compatibility.
+**Status:** preliminary generic LE tooling; 87 portable checks passed (26 LE + 12 generic scanner + 13 checked memory + 35 CPU + 1 native ABI check), plus a native Linux verification suite on Linux with GCC (C++17); CMake and Windows builds are not yet verified. Percentages are estimates of research milestones, not game compatibility.
 
 | Milestone | Progress |
 |---|---:|
@@ -109,4 +109,10 @@ The 13 new synthetic tests passed locally via GCC on x86-64, also with address a
 
 The `recomp_cpu` C++17 library models the eight legacy 32-bit general-purpose registers, EIP, EFLAGS storage and partial-register access. It provides width-masked 8/16/32-bit addition and subtraction with explicit carry/borrow inputs, INC/DEC preserving carry, AND/OR/XOR, and 32-bit stack helpers backed by checked logical memory. The implemented arithmetic flags are CF, PF, AF, ZF, SF and OF; unrelated flags are preserved. Logical operations preserve AF as a deterministic policy because the architectural value is undefined. Stack helpers use flat, 32-bit modular address arithmetic and update ESP only after successful memory access.
 
-The 19 new local tests passed with GCC and with address/undefined-behavior sanitizers (leak detection disabled due to the execution environment). One test exhaustively checks all 8-bit operand pairs with both carry/borrow inputs for addition and subtraction (262,144 operations). The earlier 52 checks passed previously. CI has not yet been verified for this new CPU revision. This component is architectural state and arithmetic only, not an instruction dispatcher, a complete emulator, or a game recompiler. Segmentation, x87, interrupts, instruction decoding integration, and native game output are not implemented.
+The 19 new local tests passed with GCC and with address/undefined-behavior sanitizers (leak detection disabled due to the execution environment). One test exhaustively checks all 8-bit operand pairs with both carry/borrow inputs for addition and subtraction (262,144 operations). The earlier 52 checks passed previously. Linux and Windows x64 CI for the initial CPU revision succeeded in GitHub Actions run 52168538606. This component is architectural state and arithmetic only, not an instruction dispatcher, a complete emulator, or a game recompiler. Segmentation, x87, interrupts, instruction decoding integration, and native game output are not implemented.
+
+## Shifts, rotates and branch predicates
+
+The CPU helpers now include SHL, SHR, SAR, ROL, ROR, RCL, RCR, CMP and TEST, for 8/16/32-bit operand widths. All sixteen Jcc predicates are evaluated from the modeled flags without changing EIP or executing instructions. Counts are masked to five bits; rotations additionally use the appropriate operand or carry-ring width. Undefined flag values use a deterministic preserve policy and are not represented as hardware guarantees. See [Intel instruction-set reference, volume 2](https://cdrdv2-public.intel.com/789581/325383-sdm-vol-2abcd.pdf) for shift/rotate rules.
+
+Sixteen additional portable tests passed with GCC and with ASan/UBSan (leak detection disabled due to the execution environment). A Linux-only native x86-64 oracle independently compared 114,688 byte shift/rotate operations with the host hardware, checking results and defined flags only; all comparisons matched, including in an optimized build. The native oracle excludes undefined OF for nonzero masked counts that produce a zero-bit through-carry rotation. It is not a Windows/MSVC test. The latest revision's CI still needs verification; the previous CPU revision passed on both platforms. This remains a generic arithmetic model, not an instruction dispatcher or a native game build.
