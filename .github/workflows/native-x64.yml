@@ -1,0 +1,28 @@
+name: Native x64 tools
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-latest
+            args: "-DCMAKE_BUILD_TYPE=Release"
+          - os: windows-latest
+            args: "-A x64"
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Configure native x64
+        run: cmake -S . -B build ${{ matrix.args }} -DBUILD_TESTING=ON -DRECOMP_WITH_ZYDIS=OFF
+      - name: Build
+        run: cmake --build build --config Release --parallel
+      - name: Test
+        run: ctest --test-dir build -C Release --output-on-failure
