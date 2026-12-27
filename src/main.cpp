@@ -6,13 +6,13 @@
 int main(int argc, char** argv) {
     if (argc < 3 || argc > 4) {
         std::cerr << "Usage: le-tool inspect|fixups|records <exe>\n"
-                     "       le-tool load <exe> <output-directory>\n";
+                     "       le-tool load|relocate <exe> <output-directory>\n";
         return 2;
     }
     try {
         const std::string command = argv[1];
-        if ((command == "load" ? argc != 4 : argc != 3) ||
-            (command != "inspect" && command != "fixups" && command != "records" && command != "load"))
+        if (((command == "load" || command == "relocate") ? argc != 4 : argc != 3) ||
+            (command != "inspect" && command != "fixups" && command != "records" && command != "relocate" && command != "load"))
             throw std::runtime_error("Invalid command or arguments");
         const auto data = recomp::read_file(argv[2]);
         if (command == "inspect") {
@@ -50,7 +50,7 @@ int main(int argc, char** argv) {
             }
             std::cout << "Records: " << records.size() << "\nSource locations: " << sources << "\n";
         } else {
-            const auto images=recomp::load(data);
+            const auto images=command=="relocate"?recomp::load_relocated(data):recomp::load(data);
             const std::filesystem::path dir(argv[3]);
             std::filesystem::create_directories(dir);
             unsigned i=0;
