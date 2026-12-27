@@ -4,7 +4,7 @@ Independent static recompilation research project targeting native Linux and Win
 
 ## Progress
 
-**Status:** preliminary generic LE tooling; 8 synthetic unit tests passed on Python 3.12. Percentages are estimates of research milestones, not game compatibility.
+**Status:** preliminary generic LE tooling; 13 synthetic tests passed on Linux with GCC (C++17); CMake and Windows builds are not yet verified. Percentages are estimates of research milestones, not game compatibility.
 
 | Milestone | Progress |
 |---|---:|
@@ -27,15 +27,49 @@ Independent static recompilation research project targeting native Linux and Win
 
 Static recompilation feasibility is not yet established. No working game build exists.
 
-## Planned layout
+## Native C++ tooling
 
-`analysis/`, `recompiler/`, `runtime/`, `platform/`, `tools/`, `tests/`, `docs/`. Generated files and original game data stay local.
+The Python prototypes have been replaced by C++17 source. No Python or third-party library is required for the tools.
 
-## Current tools
+- `include/recomp/le.hpp`: public LE analysis API.
+- `src/le.cpp`: MZ/LE header inspector, unrelocated page loader and fixup page-table validator.
+- `src/sha256.cpp`: portable SHA-256.
+- `src/main.cpp`: unified CLI.
+- `tests/test_le.cpp`: thirteen synthetic tests.
+- `CMakeLists.txt`: cross-platform build configuration.
 
-- `python3 tools/inspect_le.py program.exe`: inspect MZ/LE headers and object metadata.
-- `python3 tools/inspect_fixups.py program.exe`: validate fixup page offsets and summarize record bytes. Individual relocation records are not decoded or applied yet.
-- `python3 tools/load_le.py program.exe output`: extract unrelocated object images locally; keep the output outside Git.
-- `python3 -m unittest discover -s tests -v`: run synthetic tests for header, ordinary pages, zero-fill and malformed fixup tables.
+### Build on Linux (Arch/CachyOS)
 
-The tests use only generated fixtures, not the original game. No native game executable or actual game compatibility has been verified. This tooling is format-generic and does not recreate game logic or assets.
+```sh
+sudo pacman -S --needed base-devel cmake
+cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
+cmake --build build -j
+ctest --test-dir build --output-on-failure
+```
+
+If CMake is unavailable, the tested direct compiler command is:
+
+```sh
+mkdir -p build
+g++ -std=c++17 -Wall -Wextra -Wpedantic -Werror -Iinclude src/le.cpp src/sha256.cpp src/main.cpp -o build/le-tool
+```
+
+### Build on Windows (Visual Studio C++ toolchain)
+
+```powershell
+cmake -S . -B build
+cmake --build build --config Release
+ctest --test-dir build -C Release --output-on-failure
+```
+
+### Usage
+
+```sh
+./build/le-tool inspect program.exe
+./build/le-tool fixups program.exe
+./build/le-tool load program.exe output
+```
+
+The Windows executable may be located at `build/Release/le-tool.exe` with a multi-configuration generator.
+
+Fixup inspection currently reports boundaries and record byte counts, not individual relocation types. The loader only supports ordinary and zero-filled pages and does not apply relocations. All tests use synthetic data; no native game executable or actual game compatibility has been verified. This is format-generic tooling, not a reconstruction of game logic or assets. Keep original input and generated object images out of Git.
