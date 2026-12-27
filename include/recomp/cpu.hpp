@@ -2,6 +2,7 @@
 #include "recomp/host.hpp"
 #include "recomp/memory.hpp"
 #include <array>
+#include <optional>
 #include <cstdint>
 #include <stdexcept>
 
@@ -58,6 +59,29 @@ public:
            std::uint64_t(w.base)+offset+bytes>0x100000000ULL)
             throw std::runtime_error("Invalid ES access");
         return w.base+offset;
+    }
+    // Explicit side storage for an ES:DS save and CS:DS restore pair.
+    // The caller must verify that the word is dedicated to this pair.
+    struct SelectorSlot {std::uint32_t address; std::uint16_t value;};
+    std::optional<SelectorSlot> saved_ds;
+    Window cs_window{};
+    void bind_ds_slot(const GuestMemory& mem,std::uint32_t address) {
+        saved_ds=SelectorSlot{address,mem.read16(address)};
+    }
+    void save_ds(GuestMemory& mem,std::uint32_t address) {
+        if(saved_ds && saved_ds->address==address) {
+            (void)mem.read16(address);
+            saved_ds->value=selector(Segment::ds);
+        } else mem.write16(address,selector(Segment::ds));
+    }
+    void restore_ds(const GuestMemory& mem,std::uint32_t offset) {
+        const auto& w=cs_window;
+        if(w.selector<4 || selector(Segment::cs)!=w.selector || offset>=w.limit ||
+           std::uint64_t(w.base)+offset+2>0x100000000ULL)
+            throw std::runtime_error("Invalid CS access");
+        const auto address=w.base+offset;
+        const auto word=mem.read16(address);
+        set_selector(Segment::ds,saved_ds && saved_ds->address==address?saved_ds->value:word);
     }
     std::uint32_t eip=0;
     std::uint32_t eflags=2;

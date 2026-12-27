@@ -131,6 +131,8 @@ std::optional<Operation> parse_operation(const std::uint8_t* p,std::size_t n) {
 std::optional<Decoded> subset(const std::uint8_t* p,std::size_t n) {
     if(!n) return {};
     const auto op=p[0];
+    if(op==0x66 && n>=8 && p[1]==0x2e && p[2]==0x8e && p[3]==0x1d)
+        return Decoded{8,"mov"};
     if(op==0xfc || op==0xfd) return Decoded{1,op==0xfc?"cld":"std"};
     if(op==0xf3 && n>=2 && p[1]==0xae) return Decoded{2,"scasb"};
     if(op==0x3e && n>=6 && p[1]>=0xb8 && p[1]<=0xbf) return Decoded{6,"mov"};
@@ -181,6 +183,10 @@ std::string write_reg(unsigned code,unsigned bytes) {
 void emit_operation(std::ostream& out,const std::uint8_t* p,std::size_t length) {
     const auto op=p[0];
     if(op==0x90) return;
+    if(op==0x66 && p[1]==0x2e) {
+        out<<"    c.restore_ds(mem, "<<little32(p+4)<<"u);\n";
+        return;
+    }
     if(op==0xfc || op==0xfd) {
         out<<"    c.eflags "<<(op==0xfc?"&= ~":"|= ")<<"flag::df;\n";
         return;
@@ -258,6 +264,7 @@ void emit_operation(std::ostream& out,const std::uint8_t* p,std::size_t length) 
         constexpr const char* names[]={"es","cs","ss","ds","fs","gs"};
         const auto segment=std::string("Segment::")+names[a.kind];
         if(p[0]==0x8e) out<<"        c.set_selector("<<segment<<", "<<lhs<<");\n";
+        else if(a.es && a.kind==3) out<<"        c.save_ds(mem, address);\n";
         else if(memory) out<<"        mem.write16(address, c.selector("<<segment<<"));\n";
         else out<<"        "<<write_reg(p[1],a.bytes)<<"c.selector("<<segment<<"));\n";
         out<<"    }\n";
