@@ -5,14 +5,14 @@
 
 int main(int argc, char** argv) {
     if (argc < 3 || argc > 4) {
-        std::cerr << "Usage: le-tool inspect|fixups <exe>\n"
+        std::cerr << "Usage: le-tool inspect|fixups|records <exe>\n"
                      "       le-tool load <exe> <output-directory>\n";
         return 2;
     }
     try {
         const std::string command = argv[1];
         if ((command == "load" ? argc != 4 : argc != 3) ||
-            (command != "inspect" && command != "fixups" && command != "load"))
+            (command != "inspect" && command != "fixups" && command != "records" && command != "load"))
             throw std::runtime_error("Invalid command or arguments");
         const auto data = recomp::read_file(argv[2]);
         if (command == "inspect") {
@@ -34,6 +34,21 @@ int main(int argc, char** argv) {
                 total+=p.size; nonempty+=p.size!=0;
             }
             std::cout << "Total record bytes: " << total << "\nNonempty pages: " << nonempty << "\n";
+        } else if (command == "records") {
+            const auto records = recomp::decode_internal_fixups(data);
+            std::size_t sources=0;
+            for (const auto& f:records) {
+                std::cout << "Page " << f.page << ": record=" << f.file_offset
+                          << " size=" << f.encoded_size << " source_type="
+                          << unsigned(f.source_type) << " target_flags="
+                          << unsigned(f.target_flags) << " target_object=" << f.target_object;
+                if (f.target_offset) std::cout << " target_offset=" << *f.target_offset;
+                std::cout << " sources=";
+                for (auto offset:f.source_offsets) std::cout << " " << offset;
+                std::cout << "\n";
+                sources+=f.source_offsets.size();
+            }
+            std::cout << "Records: " << records.size() << "\nSource locations: " << sources << "\n";
         } else {
             const auto images=recomp::load(data);
             const std::filesystem::path dir(argv[3]);
