@@ -4,12 +4,12 @@ Independent static recompilation research project targeting native Linux and Win
 
 ## Progress
 
-Implementation: **0%**. Percentages are indicative and will be updated with verified milestones.
+**Status:** preliminary generic LE tooling; 8 synthetic unit tests passed on Python 3.12. Percentages are estimates of research milestones, not game compatibility.
 
 | Milestone | Progress |
 |---|---:|
-| Binary analysis and reproducible inventory | 0% |
-| LE loader and fixups | 0% |
+| Binary analysis and reproducible inventory | 30% |
+| LE loader and fixups | 20% |
 | x86 static translation | 0% |
 | DOS runtime compatibility | 0% |
 | Graphics, audio and input | 0% |
@@ -30,3 +30,12 @@ Static recompilation feasibility is not yet established. No working game build e
 ## Planned layout
 
 `analysis/`, `recompiler/`, `runtime/`, `platform/`, `tools/`, `tests/`, `docs/`. Generated files and original game data stay local.
+
+## Current tools
+
+- `python3 tools/inspect_le.py program.exe`: inspect MZ/LE headers and object metadata.
+- `python3 tools/inspect_fixups.py program.exe`: validate fixup page offsets and summarize record bytes. Individual relocation records are not decoded or applied yet.
+- `python3 tools/load_le.py program.exe output`: extract unrelocated object images locally; keep the output outside Git.
+- `python3 -m unittest discover -s tests -v`: run synthetic tests for header, ordinary pages, zero-fill and malformed fixup tables.
+
+The tests use only generated fixtures, not the original game. No native game executable or actual game compatibility has been verified. This tooling is format-generic and does not recreate game logic or assets.
