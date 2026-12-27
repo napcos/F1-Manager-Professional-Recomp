@@ -203,6 +203,75 @@ bool condition(const CpuState& c,Condition cc) {
     }
     throw std::invalid_argument("Invalid branch condition");
 }
+Product multiply(CpuState& c,Width w,Signedness mode,std::uint32_t left,std::uint32_t right) {
+    const auto n=bits(w);
+    const auto m=mask(n);
+    const auto a=left&m,b=right&m;
+    std::uint64_t result=0;
+    bool overflow=false;
+    switch(mode) {
+        case Signedness::unsigned_value:
+            result=std::uint64_t(a)*b;
+            overflow=(result>>n)!=0;
+            break;
+        case Signedness::signed_value: {
+            const auto product=signed_value(a,n)*signed_value(b,n);
+            result=static_cast<std::uint64_t>(product);
+            overflow=outside_signed(product,n);
+            break;
+        }
+        default:throw std::invalid_argument("Invalid signedness");
+    }
+    commit(c,overflow?(flag::cf|flag::of):0u,flag::cf|flag::of);
+    return {static_cast<std::uint32_t>(result)&m,static_cast<std::uint32_t>(result>>n)&m};
+}
+Division divide(Width w,Signedness mode,std::uint32_t high,std::uint32_t low,std::uint32_t divisor) {
+    const auto n=bits(w);
+    const auto m=mask(n);
+    const auto dividend=(std::uint64_t(high&m)<<n)|(low&m);
+    const auto d=std::uint64_t(divisor&m);
+    if(!d) throw DivideError("Division by zero");
+    if(mode==Signedness::unsigned_value) {
+        const auto q=dividend/d;
+        if(q>m) throw DivideError("Unsigned quotient overflow");
+        return {static_cast<std::uint32_t>(q),static_cast<std::uint32_t>(dividend%d)};
+    }
+    if(mode!=Signedness::signed_value) throw std::invalid_argument("Invalid signedness");
+    // Use unsigned magnitudes to avoid native signed overflow, including
+    // INT64_MIN / -1. The input/output are fixed-width bit patterns.
+    const auto wide_mask=n==32?~std::uint64_t{0}:(std::uint64_t{1}<<(2*n))-1;
+    const bool dividend_negative=(dividend&(std::uint64_t{1}<<(2*n-1)))!=0;
+    const bool divisor_negative=(d&(std::uint64_t{1}<<(n-1)))!=0;
+    const auto a=dividend_negative?(std::uint64_t{0}-dividend)&wide_mask:dividend;
+    const auto b=divisor_negative?(std::uint64_t{0}-d)&m:d;
+    const auto q=a/b,r=a%b;
+    const bool negative=dividend_negative!=divisor_negative;
+    const auto limit=std::uint64_t{1}<<(n-1);
+    if(q>limit || (!negative&&q==limit)) throw DivideError("Signed quotient overflow");
+    return {static_cast<std::uint32_t>(negative?std::uint64_t{0}-q:q)&m,
+            static_cast<std::uint32_t>(dividend_negative?std::uint64_t{0}-r:r)&m};
+}
+void multiply_accumulator(CpuState& c,Width w,Signedness mode,std::uint32_t operand) {
+    const auto p=multiply(c,w,mode,c.get(Register::eax),operand);
+    switch(w) {
+        case Width::byte:c.set_low16(Register::eax,static_cast<std::uint16_t>(p.low|(p.high<<8)));break;
+        case Width::word:c.set_low16(Register::eax,static_cast<std::uint16_t>(p.low));
+                         c.set_low16(Register::edx,static_cast<std::uint16_t>(p.high));break;
+        case Width::dword:c.set(Register::eax,p.low);c.set(Register::edx,p.high);break;
+    }
+}
+void divide_accumulator(CpuState& c,Width w,Signedness mode,std::uint32_t operand) {
+    const auto high=w==Width::byte?std::uint32_t(c.high8(Register::eax)):c.get(Register::edx);
+    const auto p=divide(w,mode,high,c.get(Register::eax),operand);
+    // DIV/IDIV arithmetic flags are undefined; preserve by policy.
+    // No architectural registers are changed on a failed division.
+    switch(w) {
+        case Width::byte:c.set_low16(Register::eax,static_cast<std::uint16_t>(p.quotient|(p.remainder<<8)));break;
+        case Width::word:c.set_low16(Register::eax,static_cast<std::uint16_t>(p.quotient));
+                         c.set_low16(Register::edx,static_cast<std::uint16_t>(p.remainder));break;
+        case Width::dword:c.set(Register::eax,p.quotient);c.set(Register::edx,p.remainder);break;
+    }
+}
 void push32(CpuState& c,GuestMemory& m,std::uint32_t value) {
     const auto next=c.get(Register::esp)-std::uint32_t{4};
     m.write32(next,value);
