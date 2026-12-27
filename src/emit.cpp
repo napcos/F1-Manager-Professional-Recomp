@@ -47,29 +47,57 @@ Operand memory_operand(const std::uint8_t* p,std::size_t n) {
     return {pos,expr};
 }
 
-// Group 1 extension numbers match the binary opcodes in bits 5..3.
-struct Alu {
-    unsigned kind;
-    bool reverse;
-    unsigned immediate;
-    std::size_t length;
+enum class Family { binary, move, product, shift };
+struct Operation {
+    Family family=Family::binary;
+    unsigned kind=0, bytes=4, immediate=0;
+    bool reverse=false;
+    std::size_t length=0;
+    const char* name=nullptr;
 };
-std::optional<Alu> parse_alu(const std::uint8_t* p,std::size_t n) {
+
+// Operand-size override changes values only. Addresses still use 32-bit ModR/M.
+std::optional<Operation> parse_operation(const std::uint8_t* p,std::size_t n) {
+    if(!n) return {};
+    const unsigned prefix=p[0]==0x66?1:0;
+    p+=prefix;
+    n-=prefix;
     if(n<2) return {};
     const unsigned op=p[0],ext=(p[1]>>3)&7;
-    Alu a{};
-    if(op<=0x3b && ((op&7)==1 || (op&7)==3)) {
+    Operation a;
+    a.bytes=(op&1)?(prefix?2:4):1;
+    if(prefix && a.bytes==1) return {};
+    if(op<=0x3b && (op&7)<=3) {
         a.kind=op>>3;
         a.reverse=(op&2)!=0;
-    } else if(op==0x81 || op==0x83) {
+    } else if(op==0x80 || op==0x81 || op==0x83) {
         a.kind=ext;
-        a.immediate=op==0x81?4:1;
-    } else if(op==0x85 || (op==0xf7 && ext==0)) {
+        a.immediate=op==0x83?1:a.bytes;
+    } else if(op==0x84 || op==0x85 || ((op==0xf6 || op==0xf7) && ext==0)) {
         a.kind=8;
-        a.immediate=op==0xf7?4:0;
+        if(op>=0xf6) a.immediate=a.bytes;
+    } else if(op>=0x88 && op<=0x8b) {
+        a.family=Family::move;
+        a.reverse=(op&2)!=0;
+        a.name="mov";
+    } else if((op==0xf6 || op==0xf7) && ext>=4) {
+        constexpr const char* names[]={"mul","imul","div","idiv"};
+        a.family=Family::product;
+        a.kind=ext-4;
+        a.name=names[a.kind];
+    } else if((op==0xc0 || op==0xc1 || (op>=0xd0 && op<=0xd3)) &&
+              (ext==4 || ext==5 || ext==7)) {
+        a.family=Family::shift;
+        a.name=ext==4?"shl":ext==5?"shr":"sar";
+        if(op<=0xc1) a.immediate=1;
     } else return {};
+    if(a.family==Family::binary) {
+        constexpr const char* names[]={"add","or","adc","sbb","and","sub","xor","cmp","test"};
+        a.name=names[a.kind];
+    }
     a.length=(p[1]>=0xc0?2u:memory_operand(p,n).length)+a.immediate;
     if(a.length>n) return {};
+    a.length+=prefix;
     return a;
 }
 
@@ -87,15 +115,14 @@ std::optional<Decoded> subset(const std::uint8_t* p,std::size_t n) {
         return Decoded{5,"call",Flow::call,static_cast<std::int32_t>(delta)};
     }
     if(n<2) return {};
-    if(op==0x89 || op==0x8b)
-        return Decoded{p[1]>=0xc0?2u:memory_operand(p,n).length,"mov"};
+    if(op>=0xb0 && op<=0xb7) return Decoded{2,"mov"};
+    if(op==0x66 && n>=4 && p[1]>=0xb8 && p[1]<=0xbf) return Decoded{4,"mov"};
     if(op==0xeb || (op>=0x70 && op<=0x7f)) {
         const auto displacement=p[1]<128?int(p[1]):int(p[1])-256;
         return Decoded{2,"branch",op==0xeb?Flow::jump:Flow::conditional,displacement};
     }
     if(op==0x8d && p[1]<0xc0) return Decoded{memory_operand(p,n).length,"lea"};
-    constexpr const char* names[]={"add","or","adc","sbb","and","sub","xor","cmp","test"};
-    if(auto a=parse_alu(p,n)) return Decoded{a->length,names[a->kind]};
+    if(auto a=parse_operation(p,n)) return Decoded{a->length,a->name};
     return {};
 }
 
@@ -104,9 +131,27 @@ std::string reg(unsigned code) {
     return std::string("Register::")+names[code&7];
 }
 
+// Byte codes 4..7 select AH, CH, DH and BH in legacy mode.
+std::string read_reg(unsigned code,unsigned bytes) {
+    if(bytes==1) return std::string(code&4?"c.high8(":"c.low8(")+reg(code&3)+")";
+    return std::string(bytes==2?"c.low16(":"c.get(")+reg(code)+")";
+}
+std::string write_reg(unsigned code,unsigned bytes) {
+    if(bytes==1) return std::string(code&4?"c.set_high8(":"c.set_low8(")+reg(code&3)+", ";
+    return std::string(bytes==2?"c.set_low16(":"c.set(")+reg(code)+", ";
+}
+
 void emit_operation(std::ostream& out,const std::uint8_t* p,std::size_t length) {
     const auto op=p[0];
     if(op==0x90) return;
+    if(op>=0xb0 && op<=0xb7) {
+        out<<"    "<<write_reg(op,1)<<unsigned(p[1])<<"u);\n";
+        return;
+    }
+    if(op==0x66 && p[1]>=0xb8 && p[1]<=0xbf) {
+        out<<"    "<<write_reg(p[1],2)<<(unsigned(p[2])+(unsigned(p[3])<<8))<<"u);\n";
+        return;
+    }
     if(op>=0xb8 && op<=0xbf) {
         std::uint32_t value=0;
         for(unsigned j=0;j<4;++j) value|=std::uint32_t(p[1+j])<<(8*j);
@@ -123,51 +168,62 @@ void emit_operation(std::ostream& out,const std::uint8_t* p,std::size_t length) 
         else out<<"    c.set("<<reg(op)<<", pop32(c, mem));\n";
         return;
     }
-    const auto dest=reg(p[1]),src=reg(p[1]>>3);
-    if((op==0x89 || op==0x8b) && p[1]<0xc0) {
-        const auto addr=memory_operand(p,length).address;
-        if(op==0x89) out<<"    mem.write32("<<addr<<", c.get("<<src<<"));\n";
-        else out<<"    c.set("<<src<<", mem.read32("<<addr<<"));\n";
-        return;
-    }
     if(op==0x8d) {
-        out<<"    c.set("<<src<<", "<<memory_operand(p,length).address<<");\n";
+        out<<"    c.set("<<reg(p[1]>>3)<<", "<<memory_operand(p,length).address<<");\n";
         return;
     }
-    if(op==0x8b || op==0x89) {
-        out<<"    c.set("<<(op==0x8b?src:dest)<<", c.get("<<(op==0x8b?dest:src)<<"));\n";
-        return;
-    }
-    const auto a=parse_alu(p,length).value();
-    const bool memory=p[1]<0xc0;
+    const auto a=parse_operation(p,length).value();
+    if(op==0x66) {++p; --length;}
+    const bool memory=p[1]<0xc0,store=memory && !a.reverse;
+    const auto width=a.bytes==1?"Width::byte":a.bytes==2?"Width::word":"Width::dword";
+    const auto bits=std::to_string(a.bytes*8);
+    const auto dest=a.reverse?p[1]>>3:p[1];
     out<<"    {\n";
     if(memory) out<<"        const auto address="<<memory_operand(p,length).address<<";\n";
-    std::string lhs=memory?"mem.read32(address)":"c.get("+dest+")";
-    std::string rhs="c.get("+src+")";
+    std::string lhs=memory?"mem.read"+bits+"(address)":read_reg(p[1],a.bytes);
+    std::string rhs=read_reg(p[1]>>3,a.bytes);
     if(a.reverse) std::swap(lhs,rhs);
     if(a.immediate) {
-        const auto byte=p[length-1];
-        const auto value=a.immediate==4?little32(p+length-4):
-                         (byte<128?unsigned(byte):unsigned(byte)-256u);
+        std::uint32_t value=0;
+        for(unsigned i=0;i<a.immediate;++i)
+            value|=std::uint32_t(p[length-a.immediate+i])<<(8*i);
+        if(p[0]==0x83 && value>=128) value|=0xffffff00u;
         rhs=std::to_string(value)+"u";
     }
-    out<<"        const auto lhs="<<lhs<<";\n        const auto rhs="<<rhs<<";\n";
-    if(a.kind>=7) {
-        out<<"        "<<(a.kind==7?"compare":"test_bits")<<"(c, Width::dword, lhs, rhs);\n";
+    if(a.family==Family::product) {
+        out<<"        "<<(a.kind<2?"multiply":"divide")<<"_accumulator(c, "<<width
+           <<", Signedness::"<<((a.kind&1)?"signed_value":"unsigned_value")<<", "<<lhs<<");\n    }\n";
+        return;
+    }
+    if(a.family==Family::shift && !a.immediate)
+        rhs=p[0]>=0xd2?"c.low8(Register::ecx)":"1u";
+    if(a.family==Family::move) {
+        out<<"        const auto result="<<rhs<<";\n";
     } else {
+        out<<"        const auto lhs="<<lhs<<";\n        const auto rhs="<<rhs<<";\n";
+        if(a.kind>=7) {
+            out<<"        "<<(a.kind==7?"compare":"test_bits")<<"(c, "<<width<<", lhs, rhs);\n    }\n";
+            return;
+        }
         // A faulting store must not publish the arithmetic flags.
-        const bool store=memory && !a.reverse;
         if(store) out<<"        CpuState staged=c;\n";
         constexpr const char* fn[]={"add","logic","add","sub","logic","sub","logic"};
-        out<<"        const auto result="<<fn[a.kind]<<"("<<(store?"staged":"c")<<", Width::dword, ";
+        out<<"        const auto result="<<(a.family==Family::shift?"shift":fn[a.kind])
+           <<"("<<(store?"staged":"c")<<", "<<width<<", ";
+        if(a.family==Family::shift) out<<"Shift::"<<a.name<<", ";
         if(a.kind==1) out<<"Logic::bit_or, ";
         if(a.kind==4) out<<"Logic::bit_and, ";
         if(a.kind==6) out<<"Logic::bit_xor, ";
         out<<"lhs, rhs";
         if(a.kind==2 || a.kind==3) out<<", c.has(flag::cf)";
         out<<");\n";
-        if(store) out<<"        mem.write32(address, result);\n        c.eflags=staged.eflags;\n";
-        else out<<"        c.set("<<(a.reverse?src:dest)<<", result);\n";
+    }
+    const auto value="static_cast<std::uint"+bits+"_t>(result)";
+    if(store) {
+        out<<"        mem.write"<<bits<<"(address, "<<value<<");\n";
+        if(a.family!=Family::move) out<<"        c.eflags=staged.eflags;\n";
+    } else {
+        out<<"        "<<write_reg(dest,a.bytes)<<value<<");\n";
     }
     out<<"    }\n";
 }

@@ -166,7 +166,7 @@ On Linux the following command prints the generated source without writing files
 ./build/x86-emit "b8 00 00 00 00 85 c9 74 05 01 c8 49 75 fb c3"
 ```
 
-The example sums 1 through ECX into EAX modulo 2^32. The test compares inputs 0 through 256 and 100000 with expected results, verifies register preservation and checks a block execution budget. Fifteen negative cases cover truncated operands, targets outside the buffer, missing returns, indirect calls and overlapping instructions.
+The example sums 1 through ECX into EAX modulo 2^32. The test compares inputs 0 through 256 and 100000 with expected results, verifies register preservation and checks a block execution budget. Twenty-three negative cases cover truncated operands, targets outside the buffer, missing returns, indirect calls and overlapping instructions.
 
 The emitter accepts a restricted set of encodings for 32-bit register MOV, immediate MOV, LEA, ADD, ADC, SUB, SBB, AND, OR, XOR, CMP, TEST, INC, DEC, short JMP/Jcc, NOP and near RET. It generates direct C++ operations and labels from reachable blocks. An outer RET ends the synthetic function and returns EAX. The optional Zydis build cross-checks instruction boundaries and control flow. Cross-compilation skips running the build-time generator. Only synthetic examples are used.
 
@@ -180,8 +180,15 @@ The generated code stores each continuation on the logical stack and checks it a
 - `translated-return` overwrites the synthetic return slot and verifies rejection before ESP moves.
 - `translated-alu` checks indexed arithmetic, wraparound and denied writes spanning adjacent mappings.
 - `translated-carry` checks ADC and SBB with both carry inputs, bitwise operations, TEST on read-only data and LEA with an unmapped result.
-- The Zydis CI job builds all five generated fixtures and checks decoder agreement.
+- `translated-widths` checks AH, CX, unaligned memory, signed shifts and counts from 0 to 63.
+- `translated-products` checks byte division faults and signed word arithmetic with a negative remainder.
+- `translated-wide` checks EDX:EAX against an independent 64-bit calculation.
+- The Zydis CI job builds all eight generated fixtures and checks decoder agreement.
 
-The emitter accepts dword arithmetic and comparisons in both ModR/M directions, group 1 immediates (81 and sign-extended 83), and TEST (85 and F7 /0). LEA computes the effective address without reading memory. A failed read-modify-write leaves the destination and flags unchanged for that instruction. Earlier instructions remain committed.
+The emitter accepts byte, word and dword MOV, arithmetic and comparisons in both ModR/M directions, group 1 immediates (80, 81 and sign-extended 83), immediate register MOV (B0–BF), and TEST (84, 85 and F6/F7 /0). A single 66 prefix selects word operands for supported wide forms. Addresses remain 32-bit and byte register codes 4–7 select AH through BH.
 
-Indirect calls, alternate return destinations, segment overrides, byte and word arithmetic in the emitter and full program translation remain unsupported. The examples exercise synthetic functions only.
+MUL, IMUL, DIV and IDIV use the implicit accumulator forms (F6/F7 /4–7). A zero divisor or quotient overflow raises DivideError before updating the accumulator pair. SHL, SHR and SAR accept counts of one, CL or an immediate byte (D0–D3, C0/C1). All three operand widths use the same x64 runtime.
+
+LEA computes the effective address without reading memory. A failed read-modify-write leaves the destination and flags unchanged for that instruction. Earlier instructions remain committed.
+
+Indirect calls, alternate return destinations, segment overrides, multi-operand IMUL and full program translation remain unsupported. The examples exercise synthetic functions only.
