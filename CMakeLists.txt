@@ -1,5 +1,20 @@
 cmake_minimum_required(VERSION 3.16)
 project(RecompTools LANGUAGES CXX)
+
+if(NOT CMAKE_SIZEOF_VOID_P EQUAL 8)
+    message(FATAL_ERROR "Recomp requires a 64-bit compiler target; 32-bit builds are not supported.")
+endif()
+include(CheckCXXSourceCompiles)
+check_cxx_source_compiles([=[
+#if defined(_M_ARM64EC) || (!defined(__x86_64__) && !defined(_M_X64))
+#error Native x86-64 target required
+#endif
+static_assert(sizeof(void*) == 8, "64-bit pointers required");
+int main() { return 0; }
+]=] RECOMP_NATIVE_X64)
+if(NOT RECOMP_NATIVE_X64)
+    message(FATAL_ERROR "Recomp requires a native x86-64 compiler target.")
+endif()
 add_library(recomp_le STATIC src/le.cpp src/sha256.cpp src/fixups.cpp)
 target_include_directories(recomp_le PUBLIC include)
 target_compile_features(recomp_le PUBLIC cxx_std_17)
@@ -7,6 +22,12 @@ set_target_properties(recomp_le PROPERTIES CXX_EXTENSIONS OFF)
 add_executable(le-tool src/main.cpp)
 target_link_libraries(le-tool PRIVATE recomp_le)
 include(CTest)
+if(BUILD_TESTING)
+    add_executable(host-tests tests/test_host.cpp)
+    target_include_directories(host-tests PRIVATE include)
+    target_compile_features(host-tests PRIVATE cxx_std_17)
+    add_test(NAME host-tests COMMAND host-tests)
+endif()
 if(BUILD_TESTING)
     add_executable(le-tests tests/test_le.cpp)
     target_link_libraries(le-tests PRIVATE recomp_le)
