@@ -91,3 +91,14 @@ if(BUILD_TESTING AND CMAKE_SYSTEM_NAME STREQUAL "Linux"
     target_compile_options(cpu-native-tests PRIVATE -mno-red-zone)
     add_test(NAME cpu-native-tests COMMAND cpu-native-tests)
 endif()
+
+# Explicit x87 data format and checked stack state; no floating-point ALU.
+add_library(recomp_x87 STATIC src/x87.cpp)
+target_include_directories(recomp_x87 PUBLIC include)
+target_compile_features(recomp_x87 PUBLIC cxx_std_17)
+set_target_properties(recomp_x87 PROPERTIES CXX_EXTENSIONS OFF)
+if(BUILD_TESTING)
+    add_executable(x87-tests tests/test_x87.cpp)
+    target_link_libraries(x87-tests PRIVATE recomp_x87)
+    add_test(NAME x87-tests COMMAND x87-tests)
+endif()
