@@ -1,4 +1,5 @@
 #pragma once
+#include "recomp/host.hpp"
 #include <cstddef>
 #include <cstdint>
 #include <filesystem>
