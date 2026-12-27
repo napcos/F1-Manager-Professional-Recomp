@@ -103,6 +103,16 @@ int main() {
         check(images[0].bytes[4]==3&&images[0].bytes[5]==0x50&&images[0].bytes[6]==0x40);
         put(b,356,1);rejects([&]{load_relocated(b);});
     });
+    test("explicit selector preserves neighbors",[]{
+        const auto img=load_relocated(records({2,0,4,0,1}),{0x1237})[0].bytes;
+        check(img[3]==3&&img[4]==0x37&&img[5]==0x12&&img[6]==6);
+    });
+    test("null selector rejected",[]{rejects([]{load_relocated(records({2,0,4,0,1}),{3});});});
+    test("alias selector rejected",[]{rejects([]{load_relocated(records({0x12,0,4,0,1}),{0x1237});});});
+    test("mixed fixup widths",[]{
+        const auto img=load_relocated(records({2,0,4,0,1,7,0,6,0,1,20,0}),{0x23})[0].bytes;
+        check(img[4]==0x23&&img[5]==0&&img[6]==20&&img[8]==1);
+    });
     std::cout<<passed<<" passed, "<<failed<<" failed\n";
     return failed?1:0;
 }
