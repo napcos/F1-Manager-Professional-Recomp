@@ -10,7 +10,7 @@ Independent static recompilation research project targeting native Linux and Win
 |---|---:|
 | Binary analysis and reproducible inventory | 30% |
 | LE loader and fixups | 50% |
-| x86 static translation | Synthetic loop prototype |
+| x86 static translation | Synthetic loops, memory and nested calls |
 | DOS runtime compatibility | 0% |
 | Graphics, audio and input | 0% |
 | Linux build and validation | 0% |
@@ -152,12 +152,12 @@ Fourteen backend-independent checks cover graph structure and invalid inputs. Th
 
 ## First ahead-of-time translation demo
 
-Build the default CMake project with testing enabled. CMake runs `x86-emit` on a fixed 15-byte, register-only 32-bit test function, compiles the resulting `generated_sum.cpp` with the native compiler and links it with the CPU helpers. Run the demonstration from the project root using
+Build the default CMake project with testing enabled. CMake runs `x86-emit` on a fixed 15-byte, register-only 32-bit test function, compiles the resulting `generated_translated-tests.cpp` with the native compiler and links it with the CPU helpers. Run the demonstration from the project root using
 
 ```sh
 cmake -S . -B build -DBUILD_TESTING=ON
 cmake --build build --config Release
-ctest --test-dir build -C Release -R 'translated-tests|reject-' --output-on-failure
+ctest --test-dir build -C Release -R 'translated-|reject-' --output-on-failure
 ```
 
 On Linux the following command prints the generated source without writing files.
@@ -166,6 +166,18 @@ On Linux the following command prints the generated source without writing files
 ./build/x86-emit "b8 00 00 00 00 85 c9 74 05 01 c8 49 75 fb c3"
 ```
 
-The example sums 1 through ECX into EAX modulo 2^32. The test compares inputs 0 through 256 and 100000 with expected results, verifies register preservation and checks a block execution budget. Six negative tests cover unsupported addressing, truncation, invalid targets, missing return, calls and overlapping instructions.
+The example sums 1 through ECX into EAX modulo 2^32. The test compares inputs 0 through 256 and 100000 with expected results, verifies register preservation and checks a block execution budget. Ten negative cases cover truncated operands, unreachable targets outside the buffer, missing returns, indirect calls and overlapping instructions.
 
-The emitter accepts a restricted set of encodings for 32-bit register MOV, immediate MOV, ADD, SUB, XOR, CMP, TEST, INC, DEC, short JMP/Jcc, NOP and near RET. It generates direct C++ operations and labels from reachable blocks. RET ends the synthetic function and returns EAX. Memory operands, guest call stacks, full EIP semantics, general executable translation and DOS services remain outside this demo. The optional Zydis build cross-checks instruction boundaries and control flow. Cross-compilation skips running the build-time generator. Only synthetic examples are used.
+The emitter accepts a restricted set of encodings for 32-bit register MOV, immediate MOV, ADD, SUB, XOR, CMP, TEST, INC, DEC, short JMP/Jcc, NOP and near RET. It generates direct C++ operations and labels from reachable blocks. An outer RET ends the synthetic function and returns EAX. The optional Zydis build cross-checks instruction boundaries and control flow. Cross-compilation skips running the build-time generator. Only synthetic examples are used.
+
+## Checked memory and near calls in synthetic functions
+
+The emitter also handles register PUSH/POP, 32-bit MOV loads and stores (8B/89, ModR/M with optional SIB and displacement), direct E8 calls within the input buffer and C3 returns. Addresses are unsigned 32-bit offsets in caller-supplied GuestMemory. The original two-argument wrapper uses empty memory. Callers must map the required data and stack and initialize ESP when using the three-argument version.
+
+The generated code stores each continuation on the logical stack and checks it against a separate list of expected returns before popping. A return with no pending call ends the test function. The block budget bounds loops and recursion. No native pointer is derived from a logical address.
+
+- `translated-calls` uses two nested calls to compute 2*x+1 modulo 2^32, verifies both return sites and ESP, and checks missing and read-only mappings.
+- `translated-return` overwrites the synthetic return slot and verifies rejection before ESP moves.
+- The Zydis CI job builds all three generated fixtures and checks decoder agreement.
+
+Indirect calls, alternate return destinations, segment overrides, memory operands for arithmetic and full program translation remain unsupported. The examples exercise synthetic functions only.

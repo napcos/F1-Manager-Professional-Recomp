@@ -117,7 +117,7 @@ if(BUILD_TESTING AND CMAKE_SYSTEM_NAME STREQUAL "Linux"
     add_test(NAME x87-native-tests COMMAND x87-native-tests)
 endif()
 
-# Ahead-of-time translation demo. Only a fixed synthetic example is built.
+# Ahead-of-time translation demo. Only fixed synthetic examples are built.
 add_executable(x86-emit src/emit.cpp)
 target_link_libraries(x86-emit PRIVATE recomp_x86)
 if(RECOMP_WITH_ZYDIS)
@@ -125,14 +125,22 @@ if(RECOMP_WITH_ZYDIS)
     target_compile_definitions(x86-emit PRIVATE RECOMP_CHECK_ZYDIS)
 endif()
 if(BUILD_TESTING AND NOT CMAKE_CROSSCOMPILING)
-    set(sum_source "${CMAKE_CURRENT_BINARY_DIR}/generated_sum.cpp")
-    add_custom_command(OUTPUT "${sum_source}"
-        COMMAND x86-emit "b8 00 00 00 00 85 c9 74 05 01 c8 49 75 fb c3" "${sum_source}"
-        DEPENDS x86-emit VERBATIM)
-    add_executable(translated-tests tests/test_translated.cpp "${sum_source}")
-    target_link_libraries(translated-tests PRIVATE recomp_cpu)
-    add_test(NAME translated-tests COMMAND translated-tests)
-    foreach(bad IN ITEMS "8b00c3" "b801" "eb7f" "90" "e800000000c3" "ebff")
+    function(translated_fixture target fixture hex)
+        set(output "${CMAKE_CURRENT_BINARY_DIR}/generated_${target}.cpp")
+        add_custom_command(OUTPUT "${output}"
+            COMMAND x86-emit "${hex}" "${output}"
+            DEPENDS x86-emit VERBATIM)
+        add_executable(${target} "${fixture}" "${output}")
+        target_link_libraries(${target} PRIVATE recomp_cpu)
+        add_test(NAME ${target} COMMAND ${target})
+    endfunction()
+    translated_fixture(translated-tests tests/test_translated.cpp
+        "b8 00 00 00 00 85 c9 74 05 01 c8 49 75 fb c3")
+    translated_fixture(translated-calls tests/test_calls.cpp
+        "8b 44 8b fc e8 04 00 00 00 89 43 08 c3 50 e8 04 00 00 00 5a 01 d0 c3 40 c3")
+    translated_fixture(translated-return tests/test_return.cpp
+        "e8 01 00 00 00 c3 89 04 24 c3")
+    foreach(bad IN ITEMS "8b04" "8b45" "8b050000" "8b8400" "b801" "eb7f" "90" "e87f000000c3" "ebff" "ffd0c3")
         add_test(NAME reject-${bad} COMMAND x86-emit "${bad}")
         set_tests_properties(reject-${bad} PROPERTIES WILL_FAIL TRUE)
     endforeach()
