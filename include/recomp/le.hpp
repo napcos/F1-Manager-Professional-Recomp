@@ -3,6 +3,7 @@
 #include <cstdint>
 #include <filesystem>
 #include <string>
+#include <optional>
 #include <vector>
 
 namespace recomp {
@@ -20,6 +21,13 @@ struct Header {
 struct FixupPage {
     std::size_t page, offset, size;
 };
+struct FixupRecord {
+    std::size_t page, file_offset, encoded_size;
+    std::uint8_t source_type, target_flags;
+    std::uint16_t target_object;
+    std::optional<std::uint32_t> target_offset;
+    std::vector<std::int32_t> source_offsets;
+};
 struct Image {
     Object object;
     Bytes bytes;
@@ -29,4 +37,5 @@ std::string sha256(const Bytes& data);
 Header inspect(const Bytes& data);
 std::vector<Image> load(const Bytes& data);
 std::vector<FixupPage> fixup_pages(const Bytes& data);
+std::vector<FixupRecord> decode_internal_fixups(const Bytes& data);
 }
