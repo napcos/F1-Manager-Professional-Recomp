@@ -81,3 +81,13 @@ if(BUILD_TESTING)
     target_link_libraries(cpu-tests PRIVATE recomp_cpu)
     add_test(NAME cpu-tests COMMAND cpu-tests)
 endif()
+
+# Compare the generic byte shift/rotate helpers with the host CPU on Linux.
+# The asm oracle is optional; the portable tests run on Windows/MSVC as well.
+if(BUILD_TESTING AND CMAKE_SYSTEM_NAME STREQUAL "Linux"
+   AND CMAKE_CXX_COMPILER_ID MATCHES "^(GNU|Clang)$")
+    add_executable(cpu-native-tests tests/test_cpu_native.cpp)
+    target_link_libraries(cpu-native-tests PRIVATE recomp_cpu)
+    target_compile_options(cpu-native-tests PRIVATE -mno-red-zone)
+    add_test(NAME cpu-native-tests COMMAND cpu-native-tests)
+endif()
