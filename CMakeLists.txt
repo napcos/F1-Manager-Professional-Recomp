@@ -1,6 +1,6 @@
 cmake_minimum_required(VERSION 3.16)
 project(RecompTools LANGUAGES CXX)
-add_library(recomp_le STATIC src/le.cpp src/sha256.cpp)
+add_library(recomp_le STATIC src/le.cpp src/sha256.cpp src/fixups.cpp)
 target_include_directories(recomp_le PUBLIC include)
 target_compile_features(recomp_le PUBLIC cxx_std_17)
 set_target_properties(recomp_le PROPERTIES CXX_EXTENSIONS OFF)
