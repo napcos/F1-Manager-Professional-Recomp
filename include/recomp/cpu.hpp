@@ -3,11 +3,19 @@
 #include "recomp/memory.hpp"
 #include <array>
 #include <cstdint>
+#include <stdexcept>
 
 namespace recomp::x86 {
 enum class Register : unsigned { eax, ecx, edx, ebx, esp, ebp, esi, edi };
 enum class Width : unsigned { byte=8, word=16, dword=32 };
 enum class Logic { bit_and, bit_or, bit_xor };
+enum class Signedness { unsigned_value, signed_value };
+struct Product {std::uint32_t low, high;};
+struct Division {std::uint32_t quotient, remainder;};
+class DivideError : public std::runtime_error {
+public:
+    using std::runtime_error::runtime_error;
+};
 enum class Shift { shl, shr, sar };
 enum class Rotate { rol, ror, rcl, rcr };
 // Order corresponds to the low nibble of the x86 Jcc condition encoding.
@@ -52,6 +60,10 @@ std::uint32_t rotate(CpuState&,Width,Rotate,std::uint32_t,unsigned count);
 void compare(CpuState&,Width,std::uint32_t,std::uint32_t);
 void test_bits(CpuState&,Width,std::uint32_t,std::uint32_t);
 bool condition(const CpuState&,Condition);
+Product multiply(CpuState&,Width,Signedness,std::uint32_t,std::uint32_t);
+Division divide(Width,Signedness,std::uint32_t high,std::uint32_t low,std::uint32_t divisor);
+void multiply_accumulator(CpuState&,Width,Signedness,std::uint32_t operand);
+void divide_accumulator(CpuState&,Width,Signedness,std::uint32_t operand);
 void push32(CpuState&,GuestMemory&,std::uint32_t);
 std::uint32_t pop32(CpuState&,const GuestMemory&);
 }
