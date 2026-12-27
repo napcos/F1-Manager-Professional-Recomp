@@ -35,7 +35,7 @@ if(BUILD_TESTING)
 endif()
 
 # Generic x86 analysis interface; Zydis is opt-in and not fetched automatically.
-add_library(recomp_x86 STATIC src/x86.cpp)
+add_library(recomp_x86 STATIC src/x86.cpp src/flow.cpp)
 target_include_directories(recomp_x86 PUBLIC include)
 target_compile_features(recomp_x86 PUBLIC cxx_std_17)
 set_target_properties(recomp_x86 PROPERTIES CXX_EXTENSIONS OFF)
@@ -44,6 +44,9 @@ if(BUILD_TESTING)
     add_executable(x86-tests tests/test_x86.cpp)
     target_link_libraries(x86-tests PRIVATE recomp_x86)
     add_test(NAME x86-tests COMMAND x86-tests)
+    add_executable(flow-tests tests/test_flow.cpp)
+    target_link_libraries(flow-tests PRIVATE recomp_x86)
+    add_test(NAME flow-tests COMMAND flow-tests)
 endif()
 
 option(RECOMP_WITH_ZYDIS "Build the optional Zydis 4 x86 decoder" OFF)

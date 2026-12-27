@@ -4,7 +4,7 @@ Independent static recompilation research project targeting native Linux and Win
 
 ## Progress
 
-**Status** — 143 portable checks passed locally on Linux x64, plus two native hardware comparisons. The relocation revision passed Linux x64, Windows x64 and the separate Ubuntu Zydis job in [run 52170278486](https://github.com/napcos/F1-Manager-Professional-Recomp/actions/runs/52170278486). The roadmap tracks game milestones separately from tool builds.
+**Status** — 157 portable checks passed locally on Linux x64, plus two native hardware comparisons. The relocation revision passed Linux x64, Windows x64 and the separate Ubuntu Zydis job in [run 52170278486](https://github.com/napcos/F1-Manager-Professional-Recomp/actions/runs/52170278486). The roadmap tracks game milestones separately from tool builds.
 
 | Milestone | Progress |
 |---|---:|
@@ -79,7 +79,7 @@ Fixup inspection reports boundaries and record byte counts. The records command 
 
 ## Optional x86 instruction scanner
 
-The new `recomp_x86` module provides a bounded, backend-independent linear scanner for explicit byte buffers. It validates instruction length, 32-bit address ranges and instruction limits. It does not discover functions, translate instructions or execute them.
+The new `recomp_x86` module provides a bounded, backend-independent linear scanner for explicit byte buffers. It validates instruction length, 32-bit address ranges and instruction limits. The optional control-flow analysis below groups reachable instructions into basic blocks. No translation or execution is performed.
 
 `RECOMP_WITH_ZYDIS=ON` selects an adapter to the installed Zydis 4 CMake package. No source download or vendoring is performed automatically. The adapter uses the documented 32-bit protected mode and mnemonic decoder API ([Zydis 4.1.1 documentation](https://doc.zydis.re/v4.1.1/html/Decoder_8h_source)).
 
@@ -141,3 +141,11 @@ The relocate command builds new object images at their preferred bases. It appli
 The 43 synthetic LE checks include 17 relocation tests. The command produces analysis data only. It does not execute or translate code.
 
 A local read-only inspection of the supplied LE sample counted 71,200 records across 352 nonempty pages (71,196 absolute offset records and four selectors). All three object images were assembled in temporary memory using synthetic selectors for a structural check. Actual DOS selector allocation, execution and equivalence remain unverified. No original binary or relocated image is distributed.
+
+## Control-flow analysis
+
+With Zydis enabled, run `./build-zydis/x86-tool --cfg "75 01 90 c3"`. The conditional branch at byte 0 leads to byte 3 or falls through to byte 2. Both paths reach the return at byte 3.
+
+The graph starts at the first byte of a supplied 32-bit code buffer. It follows direct near jumps and calls, assumes calls may return, splits blocks at reachable targets and skips unreachable bytes. Returns and selected traps end a path. External targets are reported, indirect and far transfers remain unresolved, and overlapping instruction streams are rejected. The default budget is 100,000 instructions. The analysis does not infer a complete program or resolve jump tables.
+
+Fourteen backend-independent checks cover graph structure and invalid inputs. The optional Zydis test also exercises conditional branches, backward jumps, direct calls and unresolved indirect jumps.
