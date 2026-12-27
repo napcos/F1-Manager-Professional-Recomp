@@ -1,0 +1,16 @@
+build/
+cmake-build-*/
+__pycache__/
+*.pyc
+*.iso
+*.ISO
+*.exe
+*.EXE
+*.bin
+*.BIN
+*.dll
+*.DLL
+original/
+assets/
+generated/
+output/
