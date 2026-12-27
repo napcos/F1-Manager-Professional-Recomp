@@ -1,4 +1,6 @@
 #include "recomp/le.hpp"
+#include <algorithm>
+#include <map>
 #include <stdexcept>
 #include <utility>
 
@@ -87,5 +89,74 @@ std::vector<FixupRecord> decode_internal_fixups(const Bytes& data) {
         }
     }
     return out;
+}
+
+// Flat 32-bit model, using the preferred LE object bases. Build a complete
+// write plan before changing any image. The input file is always immutable.
+std::vector<Image> load_relocated(const Bytes& data) {
+    const auto h=inspect(data);
+    auto images=load(data);
+    if(!h.page_size) throw std::runtime_error("Invalid LE page size");
+    std::map<std::size_t,std::size_t> owners;
+    std::map<std::uint32_t,std::uint64_t> ranges;
+    for(std::size_t i=0;i<images.size();++i) {
+        const auto& o=images[i].object;
+        const auto end=std::uint64_t(o.base)+o.size;
+        if(end>(std::uint64_t{1}<<32)) throw std::runtime_error("Object address wraps");
+        if(o.size && !ranges.emplace(o.base,end).second)
+            throw std::runtime_error("Duplicate object base");
+        if(o.pages && !owners.emplace(o.first_page,i).second)
+            throw std::runtime_error("Duplicate first page");
+    }
+    std::uint64_t last=0;
+    for(const auto& range:ranges) {
+        if(range.first<last) throw std::runtime_error("Overlapping object addresses");
+        last=range.second;
+    }
+    last=0;
+    for(const auto& owner:owners) {
+        if(owner.first<last) throw std::runtime_error("Ambiguous page ownership");
+        last=std::uint64_t(owner.first)+images[owner.second].object.pages;
+    }
+    struct Patch {std::size_t image; std::uint32_t offset,value;};
+    std::vector<Patch> patches;
+    if(!h.fixup_size && !h.fixup_table && !h.fixup_records) return images;
+    for(const auto& f:decode_internal_fixups(data)) {
+        const auto kind=f.source_type&15;
+        if((kind!=7 && kind!=8) || !f.target_offset)
+            throw std::runtime_error("Flat loader requires 32-bit offset or relative fixups");
+        auto owner=owners.upper_bound(f.page);
+        if(owner==owners.begin()) throw std::runtime_error("Unowned source page");
+        --owner;
+        const auto& src=images[owner->second].object;
+        const auto page=f.page-owner->first;
+        if(page>=src.pages) throw std::runtime_error("Source page in gap");
+        const auto& target=images.at(f.target_object-1).object;
+        if(*f.target_offset>=target.size) throw std::runtime_error("Target outside object");
+        const auto address=target.base+*f.target_offset;
+        for(auto delta:f.source_offsets) {
+            const auto offset=std::int64_t(page)*h.page_size+delta;
+            if(offset<0 || offset+4>src.size) throw std::runtime_error("Source outside object");
+            const auto pos=static_cast<std::uint32_t>(offset);
+            const auto value=kind==7?address:address-(src.base+pos+4u);
+            patches.push_back({owner->second,pos,value});
+        }
+    }
+    std::sort(patches.begin(),patches.end(),[](const Patch& a,const Patch& b){
+        return a.image!=b.image?a.image<b.image:a.offset<b.offset;
+    });
+    for(std::size_t i=1;i<patches.size();++i) {
+        const auto& a=patches[i-1];
+        const auto& b=patches[i];
+        if(a.image==b.image && b.offset-a.offset<4 &&
+           (a.offset!=b.offset || a.value!=b.value))
+            throw std::runtime_error("Conflicting fixups");
+    }
+    for(const auto& patch:patches) {
+        auto& dst=images[patch.image].bytes;
+        for(unsigned j=0;j<4;++j)
+            dst[patch.offset+j]=static_cast<std::uint8_t>(patch.value>>(8*j));
+    }
+    return images;
 }
 }
