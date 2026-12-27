@@ -93,7 +93,7 @@ std::vector<FixupRecord> decode_internal_fixups(const Bytes& data) {
 
 // Flat 32-bit model, using the preferred LE object bases. Build a complete
 // write plan before changing any image. The input file is always immutable.
-std::vector<Image> load_relocated(const Bytes& data) {
+std::vector<Image> load_relocated(const Bytes& data, const std::vector<std::uint16_t>& selectors) {
     const auto h=inspect(data);
     auto images=load(data);
     if(!h.page_size) throw std::runtime_error("Invalid LE page size");
@@ -118,13 +118,19 @@ std::vector<Image> load_relocated(const Bytes& data) {
         if(owner.first<last) throw std::runtime_error("Ambiguous page ownership");
         last=std::uint64_t(owner.first)+images[owner.second].object.pages;
     }
-    struct Patch {std::size_t image; std::uint32_t offset,value;};
+    struct Patch {std::size_t image; std::uint32_t offset,value; unsigned width;};
     std::vector<Patch> patches;
     if(!h.fixup_size && !h.fixup_table && !h.fixup_records) return images;
     for(const auto& f:decode_internal_fixups(data)) {
         const auto kind=f.source_type&15;
-        if((kind!=7 && kind!=8) || !f.target_offset)
-            throw std::runtime_error("Flat loader requires 32-bit offset or relative fixups");
+        const bool selector=kind==2;
+        const unsigned width=selector?2u:4u;
+        if(selector) {
+            if((f.source_type&0x10) || selectors.size()!=images.size() ||
+               !(selectors[f.target_object-1]&0xfffcu))
+                throw std::runtime_error("Missing or unsupported LE selector mapping");
+        } else if((kind!=7 && kind!=8) || !f.target_offset)
+            throw std::runtime_error("Unsupported flat fixup type");
         auto owner=owners.upper_bound(f.page);
         if(owner==owners.begin()) throw std::runtime_error("Unowned source page");
         --owner;
@@ -132,14 +138,14 @@ std::vector<Image> load_relocated(const Bytes& data) {
         const auto page=f.page-owner->first;
         if(page>=src.pages) throw std::runtime_error("Source page in gap");
         const auto& target=images.at(f.target_object-1).object;
-        if(*f.target_offset>=target.size) throw std::runtime_error("Target outside object");
-        const auto address=target.base+*f.target_offset;
+        if(!selector && *f.target_offset>=target.size) throw std::runtime_error("Target outside object");
+        const auto address=selector?std::uint32_t(selectors[f.target_object-1]):target.base+*f.target_offset;
         for(auto delta:f.source_offsets) {
             const auto offset=std::int64_t(page)*h.page_size+delta;
-            if(offset<0 || offset+4>src.size) throw std::runtime_error("Source outside object");
+            if(offset<0 || offset+width>src.size) throw std::runtime_error("Source outside object");
             const auto pos=static_cast<std::uint32_t>(offset);
-            const auto value=kind==7?address:address-(src.base+pos+4u);
-            patches.push_back({owner->second,pos,value});
+            const auto value=kind==8?address-(src.base+pos+4u):address;
+            patches.push_back({owner->second,pos,value,width});
         }
     }
     std::sort(patches.begin(),patches.end(),[](const Patch& a,const Patch& b){
@@ -148,13 +154,13 @@ std::vector<Image> load_relocated(const Bytes& data) {
     for(std::size_t i=1;i<patches.size();++i) {
         const auto& a=patches[i-1];
         const auto& b=patches[i];
-        if(a.image==b.image && b.offset-a.offset<4 &&
-           (a.offset!=b.offset || a.value!=b.value))
+        if(a.image==b.image && b.offset-a.offset<a.width &&
+           (a.offset!=b.offset || a.value!=b.value || a.width!=b.width))
             throw std::runtime_error("Conflicting fixups");
     }
     for(const auto& patch:patches) {
         auto& dst=images[patch.image].bytes;
-        for(unsigned j=0;j<4;++j)
+        for(unsigned j=0;j<patch.width;++j)
             dst[patch.offset+j]=static_cast<std::uint8_t>(patch.value>>(8*j));
     }
     return images;
