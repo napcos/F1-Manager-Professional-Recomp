@@ -69,6 +69,55 @@ int main() {
             verify(sub(c,Width::byte,a,b,carry!=0),diff,diff<0,(a%16)<(b%16+carry),signed_diff);
         }
     });
+    test("shift count zero and masked 32",[]{CpuState c;c.eflags=0x8d7;const auto before=c.eflags;
+        check(shift(c,Width::byte,Shift::shl,0x181,0)==0x81&&c.eflags==before);
+        check(shift(c,Width::dword,Shift::shr,0x12345678,32)==0x12345678&&c.eflags==before);});
+    test("SHL single flags",[]{CpuState c;check(shift(c,Width::byte,Shift::shl,0x80,1)==0);
+        check(c.has(flag::cf)&&c.has(flag::of)&&c.has(flag::zf)&&c.has(flag::pf)&&!c.has(flag::sf));});
+    test("SHR single flags",[]{CpuState c;check(shift(c,Width::word,Shift::shr,0x8001,1)==0x4000);
+        check(c.has(flag::cf)&&c.has(flag::of)&&!c.has(flag::sf));});
+    test("SAR sign extension",[]{CpuState c;c.eflags|=flag::of;
+        check(shift(c,Width::byte,Shift::sar,0x81,1)==0xc0);
+        check(c.has(flag::cf)&&c.has(flag::sf)&&!c.has(flag::of));
+        check(shift(c,Width::byte,Shift::sar,0x80,31)==0xff&&c.has(flag::cf));});
+    test("undefined shift flag policy",[]{CpuState c;c.eflags|=flag::cf|flag::af|flag::of;
+        check(shift(c,Width::byte,Shift::shr,1,8)==0);
+        check(c.has(flag::cf)&&c.has(flag::af)&&c.has(flag::of)&&c.has(flag::zf));});
+    test("rotate zero count",[]{CpuState c;c.eflags=0x8d7;auto before=c.eflags;
+        check(rotate(c,Width::dword,Rotate::rol,0x12345678,32)==0x12345678&&c.eflags==before);
+        check(rotate(c,Width::byte,Rotate::rcl,0x81,9)==0x81&&c.eflags==before);});
+    test("ROL single flags",[]{CpuState c;c.eflags|=flag::zf|flag::pf;
+        check(rotate(c,Width::byte,Rotate::rol,0x80,1)==1);
+        check(c.has(flag::cf)&&c.has(flag::of)&&c.has(flag::zf)&&c.has(flag::pf));});
+    test("ROR single flags",[]{CpuState c;check(rotate(c,Width::byte,Rotate::ror,1,1)==0x80);
+        check(c.has(flag::cf)&&c.has(flag::of));});
+    test("ordinary full-width rotate updates carry",[]{CpuState c; c.eflags|=flag::of;
+        check(rotate(c,Width::byte,Rotate::rol,1,8)==1&&c.has(flag::cf)&&c.has(flag::of));
+        check(rotate(c,Width::word,Rotate::ror,1,16)==1&&!c.has(flag::cf));});
+    test("RCL through carry",[]{CpuState c;c.eflags|=flag::cf;
+        check(rotate(c,Width::byte,Rotate::rcl,0x80,1)==1&&c.has(flag::cf)&&c.has(flag::of));});
+    test("RCR through carry",[]{CpuState c;c.eflags|=flag::cf;
+        check(rotate(c,Width::byte,Rotate::rcr,0,1)==0x80&&!c.has(flag::cf)&&c.has(flag::of));});
+    test("multi-bit rotate",[]{CpuState c;check(rotate(c,Width::dword,Rotate::ror,0x12345678,8)==0x78123456);
+        check(rotate(c,Width::word,Rotate::rol,0x1234,4)==0x2341);});
+    test("CMP and TEST do not write operands",[]{CpuState c;c.set(Register::eax,1);c.set(Register::ebx,2);
+        compare(c,Width::dword,c.get(Register::eax),c.get(Register::ebx));check(c.has(flag::cf)&&c.has(flag::sf));
+        test_bits(c,Width::dword,c.get(Register::eax),c.get(Register::ebx));check(c.has(flag::zf)&&!c.has(flag::cf));
+        check(c.get(Register::eax)==1&&c.get(Register::ebx)==2);});
+    test("all branch condition encodings",[]{CpuState c;
+        for(unsigned bits=0;bits<32;++bits) {
+            const bool o=bits&1,cf=bits&2,z=bits&4,s=bits&8,p=bits&16;
+            c.eflags=2|(o?flag::of:0)|(cf?flag::cf:0)|(z?flag::zf:0)|(s?flag::sf:0)|(p?flag::pf:0);
+            const bool expected[]={o,!o,cf,!cf,z,!z,cf||z,!cf&&!z,s,!s,p,!p,s!=o,s==o,z||s!=o,!z&&s==o};
+            for(unsigned cc=0;cc<16;++cc)check(condition(c,static_cast<Condition>(cc))==expected[cc]);
+        }
+        rejects([&]{condition(c,static_cast<Condition>(16));});});
+    test("signed versus unsigned conditions",[]{CpuState c;compare(c,Width::dword,0xffffffffu,1);
+        check(condition(c,Condition::a)&&condition(c,Condition::l));
+        compare(c,Width::dword,0x80000000u,1);
+        check(condition(c,Condition::l)&&condition(c,Condition::a));});
+    test("invalid shift and rotate",[]{CpuState c;rejects([&]{shift(c,Width::byte,static_cast<Shift>(99),1,0);});
+        rejects([&]{rotate(c,Width::byte,static_cast<Rotate>(99),1,0);});check(c.eflags==2);});
     std::cout<<passed<<" passed, "<<failed<<" failed\n";
     return failed?1:0;
 }
