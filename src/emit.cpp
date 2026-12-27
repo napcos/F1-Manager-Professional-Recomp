@@ -134,6 +134,9 @@ std::optional<Decoded> subset(const std::uint8_t* p,std::size_t n) {
     if(op==0x66 && n>=8 && p[1]==0x2e && p[2]==0x8e && p[3]==0x1d)
         return Decoded{8,"mov"};
     if(op==0xfc || op==0xfd) return Decoded{1,op==0xfc?"cld":"std"};
+    if(op==0xa4 || op==0xaa) return Decoded{1,op==0xa4?"movsb":"stosb"};
+    if(op==0xf3 && n>=2 && (p[1]==0xa4 || p[1]==0xaa))
+        return Decoded{2,p[1]==0xa4?"movsb":"stosb"};
     if(op==0xf3 && n>=2 && p[1]==0xae) return Decoded{2,"scasb"};
     if(op==0x3e && n>=6 && p[1]>=0xb8 && p[1]<=0xbf) return Decoded{6,"mov"};
     if(op==0x3c && n>=2) return Decoded{2,"cmp"};
@@ -189,6 +192,11 @@ void emit_operation(std::ostream& out,const std::uint8_t* p,std::size_t length) 
     }
     if(op==0xfc || op==0xfd) {
         out<<"    c.eflags "<<(op==0xfc?"&= ~":"|= ")<<"flag::df;\n";
+        return;
+    }
+    if(op==0xa4 || op==0xaa || (op==0xf3 && p[1]!=0xae)) {
+        out<<"    string_store(c, mem, budget, "<<(p[length-1]==0xa4?"true":"false")
+           <<", "<<(op==0xf3?"true":"false")<<");\n";
         return;
     }
     if(op==0xf3) {

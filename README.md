@@ -191,7 +191,8 @@ The generated code stores each continuation on the logical stack and checks it a
 - `translated-es` checks bounded ES loads and stores, including invalid selectors and address overflow.
 - `translated-scan` checks ES selector stores, forward and reverse byte scans, zero count and budget exhaustion.
 - `translated-slot` checks opt-in DS save and restore with read-only code and a bounded CS window.
-- The Zydis CI job builds all sixteen generated fixtures and checks decoder agreement.
+- `translated-strings` checks MOVSB and STOSB, REP, reverse traversal, partial faults and overlapping copies.
+- The Zydis CI job builds all seventeen generated fixtures and checks decoder agreement.
 
 The emitter accepts byte, word and dword MOV, arithmetic and comparisons in both ModR/M directions, group 1 immediates (80, 81 and sign-extended 83), immediate register MOV (B0–BF), and TEST (84, 85 and F6/F7 /0). A single 66 prefix selects word operands for supported wide forms. Addresses remain 32-bit and byte register codes 4–7 select AH through BH.
 
@@ -225,3 +226,9 @@ The emitter supports CLD, STD, REPE SCASB, and an inert DS prefix on immediate r
 A separate routine at object offset 0x119cd0 reads the same word through CS to restore DS. A second private experiment kept the entire code object read-only. After verifying the pair, the harness bound the relocated word with `CpuState::bind_ds_slot`. An ES store of DS to that exact address saves the selector in CPU state. A matching CS load (66 2E 8E 1D plus disp32) uses it after checking the CS window and mapping. Running the restore routine separately after clearing DS recovered selector 24 while the original word remained zero.
 
 This is an opt-in model for a dedicated slot. Ordinary reads still see the original bytes. Reset `saved_ds` before changing images or mappings. The probe does not establish that all possible accesses use this pair. Neither the loader nor ordinary guest write permissions are changed.
+
+## Command tail probe
+
+MOVSB reads DS:ESI and writes ES:EDI. STOSB writes AL to ES:EDI. Both use the configured selector windows. REP consumes one budget unit per completed transfer. On a fault, registers reflect the completed prefix only.
+
+An isolated Linux x64 probe appended a synthetic RET immediately after the second STOSB to inspect the result before continuing startup. An empty command tail yielded two zero bytes. A space followed by AB yielded AB followed by two zero bytes. This check covers the copy step only.
