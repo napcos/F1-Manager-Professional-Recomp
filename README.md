@@ -4,13 +4,13 @@ Independent static recompilation research project targeting native Linux and Win
 
 ## Progress
 
-**Status** — Eleven startup fragments from a privately supplied LE executable ran as compiled C++17 on Linux x64 with simulated DOS, DOS/4G and DPMI responses. An explicitly bound DS save slot allowed the ninth fragment to reach offset 482 with read-only code. A separate restore probe recovered DS. CI uses synthetic inputs only. No playable game build exists.
+**Status** — The initial eleven startup fragments from a privately supplied LE executable ran as compiled C++17 on Linux x64 with simulated DOS, DOS/4G and DPMI responses. An explicitly bound DS save slot allowed the ninth fragment to reach offset 482 with read-only code. A separate restore probe recovered DS. CI uses synthetic inputs only. No playable game build exists.
 
 | Milestone | Progress |
 |---|---:|
 | Binary analysis and reproducible inventory | 30% |
 | LE loader and fixups | 50% |
-| x86 static translation | Eleven startup fragments tested locally |
+| x86 static translation | The initial eleven startup fragments tested locally |
 | DOS runtime compatibility | DOS version, DOS/4G detection and DPMI base lookup |
 | Graphics, audio and input | 0% |
 | Linux build and validation | Native tools and startup probe |
@@ -194,7 +194,8 @@ The generated code stores each continuation on the logical stack and checks it a
 - `translated-strings` checks MOVSB and STOSB, REP, reverse traversal, partial faults and overlapping copies.
 - `translated-environment` checks DS selection, LODSB, POP DS, a bounded scan and a segment fault.
 - `translated-clear` checks reverse dword stores, partial faults and the call boundary.
-- The Zydis CI job builds all nineteen generated fixtures and checks decoder agreement.
+- `translated-indirect` checks register call exits, segment stack slots and immediate stores.
+- The Zydis CI job builds all twenty generated fixtures and checks decoder agreement.
 
 The emitter accepts byte, word and dword MOV, arithmetic and comparisons in both ModR/M directions, group 1 immediates (80, 81 and sign-extended 83), immediate register MOV (B0–BF), and TEST (84, 85 and F6/F7 /0). A single 66 prefix selects word operands for supported wide forms. Addresses remain 32-bit and byte register codes 4–7 select AH through BH.
 
@@ -202,7 +203,7 @@ The emitter supports implicit accumulator forms of MUL, IMUL, DIV and IDIV (F6/F
 
 LEA computes the effective address without reading memory. A failed read-modify-write leaves the destination and flags unchanged for that instruction. Earlier instructions remain committed.
 
-Indirect calls, alternate return destinations, most segment overrides and full program translation remain unsupported. The examples exercise synthetic functions only.
+Automatic indirect call dispatch, alternate return destinations, most segment overrides and full program translation remain unsupported. The examples exercise synthetic functions only.
 
 ## Fragment boundaries and DOS version probe
 
@@ -246,3 +247,9 @@ An optional DS window enables selector-based data addressing, including LODSB. O
 STOSD and REP STOSD check the entire four-byte destination before each write. Each completed REP iteration consumes one budget unit. The emitter also accepts AND AL,imm8. An external call ending a fragment raises GuestCall before pushing a return address. Both offsets are relative to the fragment start. No callee runs automatically.
 
 The private Linux probe ran the eleventh fragment at relative offset 587 for both command tails, two simulated GS values and environments with NO87=1 or XO87=1. All eight cases cleared exactly 4096 prefilled bytes with the adjacent sentinels intact. EBP reflected the NO87 setting. The next direct call targets object offset 0x12d5d2 with continuation 0x119c8c. The probe stopped before executing the call.
+
+## Initializer selection
+
+Fragment mode reports FF /2 register calls as GuestIndirectCall before modifying the stack. The target is a guest address, while next_offset is relative to the fragment. The emitter does not cast targets to host pointers or automatically invoke them. Ordinary mode still rejects indirect calls. Immediate MOV C6/C7 /0 and selector PUSH ES, PUSH DS and POP ES are supported. Segment pushes use zero-extended four-byte guest slots.
+
+In the private Linux probe a harness explicitly entered the routine at object offset 0x12d5d2. It selected a priority-1 entry from nine records. All eight configurations selected guest address 0x14c122. After checking that the target was a single RET, the harness simulated the call stack transition, ran the translated RET and checked the return address. The translated continuation marked the first entry complete and selected priority 2 at guest address 0x13d6b1 (object offset 0x12d6b1). Execution stopped before that second call. This is a manually connected probe, not general indirect dispatch.

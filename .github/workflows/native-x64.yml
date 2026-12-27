@@ -38,7 +38,7 @@ jobs:
       - name: Configure with Zydis
         run: cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DRECOMP_WITH_ZYDIS=ON -DBUILD_TESTING=ON
       - name: Build actual decoder and integration test
-        run: cmake --build build --parallel --target x86-tool zydis-tests translated-tests translated-calls translated-return translated-alu translated-carry translated-widths translated-products translated-wide translated-rotate translated-imul translated-dos translated-fragment translated-segments translated-es translated-scan translated-slot translated-strings translated-environment translated-clear
+        run: cmake --build build --parallel --target x86-tool zydis-tests translated-tests translated-calls translated-return translated-alu translated-carry translated-widths translated-products translated-wide translated-rotate translated-imul translated-dos translated-fragment translated-segments translated-es translated-scan translated-slot translated-strings translated-environment translated-clear translated-indirect
       - name: Verify decoded instructions and truncated input
         run: |
           ctest --test-dir build -R '^(zydis-tests|translated-.*|reject-.*)$' --no-tests=error --output-on-failure

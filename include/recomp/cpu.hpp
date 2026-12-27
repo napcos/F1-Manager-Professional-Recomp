@@ -27,6 +27,13 @@ public:
         : std::runtime_error("External guest call"),target_offset(target),next_offset(next) {}
     const std::uint32_t target_offset,next_offset;
 };
+// A register contains a guest address, not a fragment-relative offset.
+class GuestIndirectCall : public std::runtime_error {
+public:
+    GuestIndirectCall(std::uint32_t address,std::uint32_t next)
+        : std::runtime_error("Indirect guest call"),target_address(address),next_offset(next) {}
+    const std::uint32_t target_address,next_offset;
+};
 class GuestBranch : public std::runtime_error {
 public:
     explicit GuestBranch(std::uint32_t offset)

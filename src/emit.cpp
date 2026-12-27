@@ -104,6 +104,10 @@ std::optional<Operation> parse_operation(const std::uint8_t* p,std::size_t n) {
     } else if(op==0x84 || op==0x85 || ((op==0xf6 || op==0xf7) && ext==0)) {
         a.kind=8;
         if(op>=0xf6) a.immediate=a.bytes;
+    } else if((op==0xc6 || op==0xc7) && ext==0) {
+        a.family=Family::move;
+        a.name="mov";
+        a.immediate=a.bytes;
     } else if(op>=0x88 && op<=0x8b) {
         a.family=Family::move;
         a.reverse=(op&2)!=0;
@@ -150,6 +154,9 @@ std::optional<Decoded> subset(const std::uint8_t* p,std::size_t n) {
     if(op==0xf3 && n>=2 && p[1]==0xab) return Decoded{2,"stosd"};
     if(op==0x24 && n>=2) return Decoded{2,"and"};
     if(op==0xac) return Decoded{1,"lodsb"};
+    if(op==0x06 || op==0x1e) return Decoded{1,"push"};
+    if(op==0x07) return Decoded{1,"pop"};
+    if(op==0xff && n>=2 && (p[1]&0xf8)==0xd0) return Decoded{2,"call",Flow::call};
     if(op==0x1f) return Decoded{1,"pop"};
     if(op==0x0d && n>=5) return Decoded{5,"or"};
     if(op==0x3c && n>=2) return Decoded{2,"cmp"};
@@ -211,6 +218,14 @@ void emit_operation(std::ostream& out,const std::uint8_t* p,std::size_t length) 
     if(op==0xac) {
         out<<"    c.set_low8(Register::eax, mem.read8(c.ds_address(c.get(Register::esi), 1)));\n"
              "    c.set(Register::esi, c.get(Register::esi)+(c.has(flag::df)?0xffffffffu:1u));\n";
+        return;
+    }
+    if(op==0x06 || op==0x1e) {
+        out<<"    push32(c, mem, c.selector(Segment::"<<(op==0x06?"es":"ds")<<"));\n";
+        return;
+    }
+    if(op==0x07) {
+        out<<"    c.set_selector(Segment::es, static_cast<std::uint16_t>(pop32(c, mem)));\n";
         return;
     }
     if(op==0x1f) {
@@ -389,6 +404,12 @@ std::string translate(const Bytes& data,bool fragment) {
         return expected;
     };
 #endif
+    // Check the real call category before making indirect calls fragment exits.
+    if(fragment) decoder=[decode=decoder](const std::uint8_t* p,std::size_t n) {
+        auto d=decode(p,n);
+        if(d && d->flow==Flow::call && !d->displacement) d->flow=Flow::stop;
+        return d;
+    };
     const auto blocks=analyze(data,0,decoder,4096);
     std::vector<std::uint32_t> returns;
     for(const auto& block:blocks) {
@@ -417,6 +438,11 @@ std::string translate(const Bytes& data,bool fragment) {
             if(line.decoded.flow==Flow::next) emit_operation(out,data.data()+line.address,line.decoded.length);
         }
         const auto& last=block.instructions.back();
+        if(last.decoded.flow==Flow::stop && data[last.address]==0xff) {
+            out<<"    throw GuestIndirectCall(c.get("<<reg(data[last.address+1])<<"), "
+               <<last.address+2<<"u);\n";
+            continue;
+        }
         if(last.decoded.flow==Flow::stop) {
             out<<"    throw GuestInterrupt("<<unsigned(data[last.address+1])<<"u, "
                <<last.address+last.decoded.length<<"u);\n";
