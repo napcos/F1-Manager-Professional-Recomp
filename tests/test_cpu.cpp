@@ -1,0 +1,74 @@
+#include "recomp/cpu.hpp"
+#include <iostream>
+#include <stdexcept>
+
+using namespace recomp;
+using namespace recomp::x86;
+void check(bool v) {if(!v) throw std::runtime_error("Unexpected result");}
+template<class F> void rejects(F f) {
+    try{f();} catch (const std::exception&){return;}
+    throw std::runtime_error("Invalid operation accepted");
+}
+int main() {
+    int passed=0,failed=0;
+    auto test=[&](const char* name,auto f) {
+        try{f();++passed;std::cout<<"PASS "<<name<<"\n";}
+        catch(const std::exception& e){++failed;std::cerr<<"FAIL "<<name<<": "<<e.what()<<"\n";}
+    };
+    test("initial state",[]{CpuState c;check(c.eip==0&&c.eflags==2&&c.get(Register::eax)==0);});
+    test("partial registers",[]{CpuState c;c.set(Register::eax,0x12345678);
+        c.set_low8(Register::eax,0xab);check(c.get(Register::eax)==0x123456ab);
+        c.set_high8(Register::eax,0xcd);check(c.get(Register::eax)==0x1234cdab);
+        c.set_low16(Register::eax,0xbeef);check(c.get(Register::eax)==0x1234beef&&c.high8(Register::eax)==0xbe);
+        check(c.low8(Register::eax)==0xef&&c.low16(Register::eax)==0xbeef);});
+    test("legacy byte register restrictions",[]{CpuState c;rejects([&]{c.low8(Register::esp);});
+        rejects([&]{c.set_high8(Register::edi,1);});rejects([&]{c.get(static_cast<Register>(8));});});
+    test("unsigned carry",[]{CpuState c;check(add(c,Width::dword,0xffffffff,1)==0);
+        check(c.has(flag::cf)&&c.has(flag::zf)&&c.has(flag::pf)&&c.has(flag::af)&&!c.has(flag::of));});
+    test("signed overflow",[]{CpuState c;check(add(c,Width::dword,0x7fffffffu,1)==0x80000000u);
+        check(c.has(flag::of)&&c.has(flag::sf)&&!c.has(flag::cf));});
+    test("word mask",[]{CpuState c;check(add(c,Width::word,0x1234ffffu,1)==0&&c.has(flag::cf));});
+    test("adc",[]{CpuState c;check(add(c,Width::byte,0x7f,0,true)==0x80);
+        check(c.has(flag::of)&&!c.has(flag::cf));});
+    test("borrow",[]{CpuState c;check(sub(c,Width::dword,0,1)==0xffffffffu);
+        check(c.has(flag::cf)&&c.has(flag::af)&&c.has(flag::sf)&&!c.has(flag::of));});
+    test("signed subtraction",[]{CpuState c;check(sub(c,Width::dword,0x80000000u,1)==0x7fffffffu);
+        check(c.has(flag::of)&&!c.has(flag::cf));});
+    test("sbb",[]{CpuState c;check(sub(c,Width::byte,0,0xff,true)==0);
+        check(c.has(flag::cf)&&c.has(flag::zf));});
+    test("logic clears carry and overflow",[]{CpuState c;c.eflags=2|flag::cf|flag::of|flag::af|flag::df;
+        check(logic(c,Width::byte,Logic::bit_xor,0xff,0xff)==0&&c.has(flag::zf)&&c.has(flag::pf));
+        check(!c.has(flag::cf)&&!c.has(flag::of)&&c.has(flag::af)&&c.has(flag::df));});
+    test("logic and/or",[]{CpuState c;check(logic(c,Width::word,Logic::bit_and,0x12345678,0xff)==0x78);
+        check(logic(c,Width::byte,Logic::bit_or,0x80,1)==0x81&&c.has(flag::sf)&&c.has(flag::pf));});
+    test("inc preserves carry",[]{CpuState c;c.eflags|=flag::cf;check(inc(c,Width::byte,0x7f)==0x80);
+        check(c.has(flag::cf)&&c.has(flag::of));c.eflags&=~flag::cf;check(inc(c,Width::byte,0xff)==0&&!c.has(flag::cf));});
+    test("dec preserves carry",[]{CpuState c;check(dec(c,Width::byte,0)==0xff&&!c.has(flag::cf));
+        c.eflags|=flag::cf;check(dec(c,Width::byte,0x80)==0x7f&&c.has(flag::of)&&c.has(flag::cf));});
+    test("invalid width",[]{CpuState c;rejects([&]{add(c,static_cast<Width>(64),1,2);});check(c.eflags==2);});
+    test("stack LIFO",[]{CpuState c;GuestMemory m;m.map_zero(0x1000,16,Access::read_write);c.set(Register::esp,0x1010);
+        push32(c,m,0x11223344);push32(c,m,0xaabbccdd);check(c.get(Register::esp)==0x1008);
+        check(pop32(c,m)==0xaabbccdd&&pop32(c,m)==0x11223344&&c.get(Register::esp)==0x1010);});
+    test("stack failure preserves ESP",[]{CpuState c;GuestMemory m;c.set(Register::esp,0x1000);
+        rejects([&]{push32(c,m,1);});rejects([&]{pop32(c,m);});check(c.get(Register::esp)==0x1000);});
+    test("stack modular address arithmetic",[]{CpuState c;GuestMemory m;m.map_zero(0xfffffffcu,4,Access::read_write);
+        push32(c,m,9);check(c.get(Register::esp)==0xfffffffcu&&pop32(c,m)==9&&c.get(Register::esp)==0);});
+    test("exhaustive byte add/sub with carry",[]{
+        CpuState c;
+        for(unsigned a=0;a<256;++a)for(unsigned b=0;b<256;++b)for(unsigned carry=0;carry<2;++carry) {
+            const int sa=a<128?int(a):int(a)-256,sb=b<128?int(b):int(b)-256;
+            const int sum=int(a)+int(b)+int(carry),diff=int(a)-int(b)-int(carry);
+            const int signed_sum=sa+sb+int(carry),signed_diff=sa-sb-int(carry);
+            auto verify=[&](std::uint32_t r,int expected,bool cf,bool af,int signed_r){
+                check(r==static_cast<unsigned>(expected+256)%256);
+                unsigned ones=0;for(unsigned i=0;i<8;++i)ones+=(r>>i)&1;
+                check(c.has(flag::cf)==cf&&c.has(flag::af)==af&&c.has(flag::of)==(signed_r<-128||signed_r>127));
+                check(c.has(flag::zf)==(r==0)&&c.has(flag::sf)==(r>=128)&&c.has(flag::pf)==(ones%2==0));
+            };
+            verify(add(c,Width::byte,a,b,carry!=0),sum,sum>255,(a%16+b%16+carry)>15,signed_sum);
+            verify(sub(c,Width::byte,a,b,carry!=0),diff,diff<0,(a%16)<(b%16+carry),signed_diff);
+        }
+    });
+    std::cout<<passed<<" passed, "<<failed<<" failed\n";
+    return failed?1:0;
+}
