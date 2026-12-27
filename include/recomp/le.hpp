@@ -37,7 +37,8 @@ Bytes read_file(const std::filesystem::path& path);
 std::string sha256(const Bytes& data);
 Header inspect(const Bytes& data);
 std::vector<Image> load(const Bytes& data);
-std::vector<Image> load_relocated(const Bytes& data);
+std::vector<Image> load_relocated(const Bytes& data,
+    const std::vector<std::uint16_t>& selectors = {});
 std::vector<FixupPage> fixup_pages(const Bytes& data);
 std::vector<FixupRecord> decode_internal_fixups(const Bytes& data);
 }
