@@ -4,7 +4,7 @@ Independent static recompilation research project targeting native Linux and Win
 
 ## Progress
 
-**Status:** preliminary generic LE tooling; 52 checks passed (26 LE + 12 generic scanner + 13 checked memory + 1 native ABI check) on Linux with GCC (C++17); CMake and Windows builds are not yet verified. Percentages are estimates of research milestones, not game compatibility.
+**Status:** preliminary generic LE tooling; 71 checks passed (26 LE + 12 generic scanner + 13 checked memory + 19 CPU + 1 native ABI check) on Linux with GCC (C++17); CMake and Windows builds are not yet verified. Percentages are estimates of research milestones, not game compatibility.
 
 | Milestone | Progress |
 |---|---:|
@@ -103,4 +103,10 @@ Local GCC verification: LE tool and all three test executables are ELF64 x86-64;
 
 The new `recomp_memory` C++17 library uses a sparse map of 32-bit logical addresses with native x64 storage. It supports explicit zero-initialized or data-initialized regions, read-only/read-write permissions, little-endian 8/16/32-bit accesses, adjacent-region accesses, unmapping, and a configurable memory budget. Out-of-range, overlapping, unmapped, and prohibited accesses fail explicitly; writes are preflighted so an invalid cross-region write does not partially modify memory. No guest address is reinterpreted as a native pointer and no executable host memory is allocated.
 
-The 13 new synthetic tests passed locally via GCC on x86-64, also with address and undefined-behavior sanitizers (leak detection disabled due to the execution environment). The previous 39 checks also passed. Linux and Windows CI for the new memory module must be checked separately. It is an independent generic component and has not been connected to any proprietary game code or execution engine.
+The 13 new synthetic tests passed locally via GCC on x86-64, also with address and undefined-behavior sanitizers (leak detection disabled due to the execution environment). The previous 39 checks also passed. Linux and Windows CI for the memory revision succeeded in GitHub Actions run 52168099612. It is an independent generic component and has not been connected to any proprietary game code or execution engine.
+
+## Generic x86 CPU state
+
+The `recomp_cpu` C++17 library models the eight legacy 32-bit general-purpose registers, EIP, EFLAGS storage and partial-register access. It provides width-masked 8/16/32-bit addition and subtraction with explicit carry/borrow inputs, INC/DEC preserving carry, AND/OR/XOR, and 32-bit stack helpers backed by checked logical memory. The implemented arithmetic flags are CF, PF, AF, ZF, SF and OF; unrelated flags are preserved. Logical operations preserve AF as a deterministic policy because the architectural value is undefined. Stack helpers use flat, 32-bit modular address arithmetic and update ESP only after successful memory access.
+
+The 19 new local tests passed with GCC and with address/undefined-behavior sanitizers (leak detection disabled due to the execution environment). One test exhaustively checks all 8-bit operand pairs with both carry/borrow inputs for addition and subtraction (262,144 operations). The earlier 52 checks passed previously. CI has not yet been verified for this new CPU revision. This component is architectural state and arithmetic only, not an instruction dispatcher, a complete emulator, or a game recompiler. Segmentation, x87, interrupts, instruction decoding integration, and native game output are not implemented.
