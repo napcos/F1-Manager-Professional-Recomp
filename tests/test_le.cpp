@@ -66,6 +66,43 @@ int main() {
     test("source outside page",[]{rejects([]{decode_internal_fixups(records({7,0,16,0,1,20,0}));});});
     test("empty source list",[]{rejects([]{decode_internal_fixups(records({0x27,0,0,1,20,0}));});});
     test("record boundary isolated",[]{rejects([]{decode_internal_fixups(records({7,0,4,0,1,20},{0}));});});
+    test("absolute relocation and immutable input",[]{
+        const auto b=records({7,0,4,0,1,20,0});
+        const auto image=load_relocated(b).at(0).bytes;
+        check(image[4]==20&&image[5]==0&&image[6]==1&&image[7]==0&&b[484]==4);
+    });
+    test("negative relative displacement",[]{
+        const auto image=load_relocated(records({8,0,8,0,1,4,0})).at(0).bytes;
+        check(image[8]==0xf8&&image[9]==255&&image[10]==255&&image[11]==255);
+    });
+    test("source list write",[]{
+        const auto image=load_relocated(records({0x27,0,2,1,20,0,2,0,8,0})).at(0).bytes;
+        check(image[2]==20&&image[4]==1&&image[8]==20&&image[10]==1);
+    });
+    test("split duplicate relocation",[]{
+        const auto image=load_relocated(records({7,0,14,0,1,20,0},{7,0,254,255,1,20,0})).at(0).bytes;
+        check(image[14]==20&&image[16]==1&&image[17]==0);
+    });
+    test("source before start",[]{rejects([]{load_relocated(records({7,0,255,255,1,0,0}));});});
+    test("source past end",[]{auto b=records({}, {7,0,2,0,1,0,0});put(b,240,20);
+        rejects([&]{load_relocated(b);});});
+    test("invalid target offset",[]{rejects([]{load_relocated(records({7,0,4,0,1,40,0}));});});
+    test("selector rejected by flat loader",[]{rejects([]{load_relocated(records({2,0,4,0,1}));});});
+    test("conflicting duplicate",[]{rejects([]{load_relocated(records({7,0,14,0,1,0,0},{7,0,254,255,1,4,0}));});});
+    test("overlapping writes",[]{rejects([]{load_relocated(records({0x27,0,2,1,20,0,2,0,5,0}));});});
+    test("address wrap",[]{auto b=records({});put(b,244,0xfffffff0u);rejects([&]{load_relocated(b);});});
+    test("no records",[]{auto b=records({});check(load_relocated(b)[0].bytes==load(b)[0].bytes);});
+    test("cross-object relocation",[]{
+        auto b=records({7,0,4,0,2,3,0});
+        // Move the object table beyond the fixup records.
+        std::copy_n(b.begin()+240,24,b.begin()+320);
+        put(b,64+0x40,256);put(b,64+0x44,2);
+        put(b,320,16);put(b,336,1);
+        put(b,344,16);put(b,348,0x405000);put(b,356,2);put(b,360,1);
+        const auto images=load_relocated(b);
+        check(images[0].bytes[4]==3&&images[0].bytes[5]==0x50&&images[0].bytes[6]==0x40);
+        put(b,356,1);rejects([&]{load_relocated(b);});
+    });
     std::cout<<passed<<" passed, "<<failed<<" failed\n";
     return failed?1:0;
 }
