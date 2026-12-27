@@ -4,7 +4,7 @@ Independent static recompilation research project targeting native Linux and Win
 
 ## Progress
 
-**Status:** preliminary generic LE tooling; 26 synthetic tests passed on Linux with GCC (C++17); CMake and Windows builds are not yet verified. Percentages are estimates of research milestones, not game compatibility.
+**Status:** preliminary generic LE tooling; 38 synthetic tests passed (26 LE + 12 generic scanner) on Linux with GCC (C++17); CMake and Windows builds are not yet verified. Percentages are estimates of research milestones, not game compatibility.
 
 | Milestone | Progress |
 |---|---:|
@@ -29,7 +29,7 @@ Static recompilation feasibility is not yet established. No working game build e
 
 ## Native C++ tooling
 
-The Python prototypes have been replaced by C++17 source. No Python or third-party library is required for the tools.
+The Python prototypes have been replaced by C++17 source. No Python or third-party library is required for the default build. Zydis 4 is an optional dependency.
 
 - `include/recomp/le.hpp`: public LE analysis API.
 - `src/le.cpp`: MZ/LE header inspector, unrelocated page loader and fixup page-table validator.
@@ -75,3 +75,20 @@ ctest --test-dir build -C Release --output-on-failure
 The Windows executable may be located at `build/Release/le-tool.exe` with a multi-configuration generator.
 
 Fixup inspection reports boundaries and record byte counts. The records command decodes plain internal object references with 8/16-bit object ordinals, 16/32-bit encoded target offsets, selector-only forms, signed source offsets and source lists. Imported targets, chains, additive forms and entry-table references are not implemented and fail explicitly. The decoder does not modify any executable or apply fixups. Record field layout reference: [IBM OS/2 LX format description, section 3.13](https://www.os2site.com/sw/dev/info/lxomf.pdf); only the shared internal-record subset is implemented and LE-specific validation remains incomplete. The loader only supports ordinary and zero-filled pages and does not apply relocations. All tests use synthetic data; no native game executable or actual game compatibility has been verified. This is format-generic tooling, not a reconstruction of game logic or assets. Keep original input and generated object images out of Git.
+
+## Optional x86 instruction scanner
+
+The new `recomp_x86` module provides a bounded, backend-independent linear scanner for explicit byte buffers. It validates instruction length, 32-bit address ranges and instruction limits. It does not discover functions, translate instructions or execute them.
+
+`RECOMP_WITH_ZYDIS=ON` selects an adapter to the installed Zydis 4 CMake package. No source download or vendoring is performed automatically. The adapter uses the documented 32-bit protected mode and mnemonic decoder API ([Zydis 4.1.1 documentation](https://doc.zydis.re/v4.1.1/html/Decoder_8h_source)).
+
+With CMake and Zydis 4 development files installed:
+
+```sh
+cmake -S . -B build-zydis -DRECOMP_WITH_ZYDIS=ON
+cmake --build build-zydis
+ctest --test-dir build-zydis --output-on-failure
+./build-zydis/x86-tool "90 b8 01 00 00 00 c3"
+```
+
+The 12 generic scanner tests use a fake backend to exercise the interface; they do not validate actual x86 decoding. The 26 existing LE tests also passed via GCC. The optional Zydis adapter and its integration test were written but could not be linked or executed in the current environment because CMake and Zydis were unavailable. No native game executable has been generated.
