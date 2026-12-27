@@ -4,7 +4,7 @@ Independent static recompilation research project targeting native Linux and Win
 
 ## Progress
 
-**Status:** preliminary generic LE tooling; 38 synthetic tests passed (26 LE + 12 generic scanner) on Linux with GCC (C++17); CMake and Windows builds are not yet verified. Percentages are estimates of research milestones, not game compatibility.
+**Status:** preliminary generic LE tooling; 39 checks passed (26 LE + 12 generic scanner + 1 native ABI check) on Linux with GCC (C++17); CMake and Windows builds are not yet verified. Percentages are estimates of research milestones, not game compatibility.
 
 | Milestone | Progress |
 |---|---:|
@@ -58,7 +58,7 @@ g++ -std=c++17 -Wall -Wextra -Wpedantic -Werror -Iinclude src/le.cpp src/sha256.
 ### Build on Windows (Visual Studio C++ toolchain)
 
 ```powershell
-cmake -S . -B build
+cmake -S . -B build -A x64
 cmake --build build --config Release
 ctest --test-dir build -C Release --output-on-failure
 ```
@@ -92,3 +92,9 @@ ctest --test-dir build-zydis --output-on-failure
 ```
 
 The 12 generic scanner tests use a fake backend to exercise the interface; they do not validate actual x86 decoding. The 26 existing LE tests also passed via GCC. The optional Zydis adapter and its integration test were written but could not be linked or executed in the current environment because CMake and Zydis were unavailable. No native game executable has been generated.
+
+## Native x86-64 architecture requirement
+
+All supported build targets must use a native x86-64 ABI with 64-bit pointers. The CMake configuration checks the compiler target and pointer width; the shared public headers also reject i386, x32 and non-x86-64 architectures. 32-bit addresses used in LE metadata are guest values stored in fixed-width integers, not host pointers. No 32-bit compatibility library is intended to be required. Dependencies such as Zydis must be built for x64 too.
+
+Local GCC verification: LE tool and all three test executables are ELF64 x86-64; the LE tool links against the native 64-bit system libraries reported by ldd. An attempted -m32 syntax-only compilation of the host guard correctly failed. The Windows PE32+ build and optional Zydis backend remain unverified locally. The GitHub Actions matrix configures Linux and Windows x64 builds with the default dependency-free tools and tests; results must be checked before claiming Windows validation.
