@@ -20,7 +20,7 @@ struct Operand {
     std::size_t length;
     std::string address;
 };
-// ModR/M and optional SIB for flat 32-bit MOV. Unsigned sums wrap at 32 bits.
+// ModR/M and optional SIB for flat 32-bit operands. Unsigned sums wrap at 32 bits.
 Operand memory_operand(const std::uint8_t* p,std::size_t n) {
     const unsigned mode=p[1]>>6;
     unsigned base=p[1]&7;
@@ -47,6 +47,32 @@ Operand memory_operand(const std::uint8_t* p,std::size_t n) {
     return {pos,expr};
 }
 
+// Group 1 extension numbers match the binary opcodes in bits 5..3.
+struct Alu {
+    unsigned kind;
+    bool reverse;
+    unsigned immediate;
+    std::size_t length;
+};
+std::optional<Alu> parse_alu(const std::uint8_t* p,std::size_t n) {
+    if(n<2) return {};
+    const unsigned op=p[0],ext=(p[1]>>3)&7;
+    Alu a{};
+    if(op<=0x3b && ((op&7)==1 || (op&7)==3)) {
+        a.kind=op>>3;
+        a.reverse=(op&2)!=0;
+    } else if(op==0x81 || op==0x83) {
+        a.kind=ext;
+        a.immediate=op==0x81?4:1;
+    } else if(op==0x85 || (op==0xf7 && ext==0)) {
+        a.kind=8;
+        a.immediate=op==0xf7?4:0;
+    } else return {};
+    a.length=(p[1]>=0xc0?2u:memory_operand(p,n).length)+a.immediate;
+    if(a.length>n) return {};
+    return a;
+}
+
 std::optional<Decoded> subset(const std::uint8_t* p,std::size_t n) {
     if(!n) return {};
     const auto op=p[0];
@@ -67,16 +93,10 @@ std::optional<Decoded> subset(const std::uint8_t* p,std::size_t n) {
         const auto displacement=p[1]<128?int(p[1]):int(p[1])-256;
         return Decoded{2,"branch",op==0xeb?Flow::jump:Flow::conditional,displacement};
     }
-    if(p[1]<0xc0) return {};
-    switch(op) {
-
-        case 0x01:return Decoded{2,"add"};
-        case 0x29:return Decoded{2,"sub"};
-        case 0x39:return Decoded{2,"cmp"};
-        case 0x85:return Decoded{2,"test"};
-        case 0x31:return Decoded{2,"xor"};
-        default:return {};
-    }
+    if(op==0x8d && p[1]<0xc0) return Decoded{memory_operand(p,n).length,"lea"};
+    constexpr const char* names[]={"add","or","adc","sbb","and","sub","xor","cmp","test"};
+    if(auto a=parse_alu(p,n)) return Decoded{a->length,names[a->kind]};
+    return {};
 }
 
 std::string reg(unsigned code) {
@@ -110,18 +130,46 @@ void emit_operation(std::ostream& out,const std::uint8_t* p,std::size_t length) 
         else out<<"    c.set("<<src<<", mem.read32("<<addr<<"));\n";
         return;
     }
-    const auto args="c.get("+dest+"), c.get("+src+")";
-    switch(op) {
-        case 0x8b:out<<"    c.set("<<src<<", c.get("<<dest<<"));\n";break;
-        case 0x89:out<<"    c.set("<<dest<<", c.get("<<src<<"));\n";break;
-        case 0x01:case 0x29:
-            out<<"    c.set("<<dest<<", "<<(op==1?"add":"sub")
-               <<"(c, Width::dword, "<<args<<"));\n";break;
-        case 0x31:out<<"    c.set("<<dest<<", logic(c, Width::dword, Logic::bit_xor, "<<args<<"));\n";break;
-        case 0x39:case 0x85:
-            out<<"    "<<(op==0x39?"compare":"test_bits")<<"(c, Width::dword, "<<args<<");\n";break;
-        default:throw std::runtime_error("Unhandled arithmetic opcode");
+    if(op==0x8d) {
+        out<<"    c.set("<<src<<", "<<memory_operand(p,length).address<<");\n";
+        return;
     }
+    if(op==0x8b || op==0x89) {
+        out<<"    c.set("<<(op==0x8b?src:dest)<<", c.get("<<(op==0x8b?dest:src)<<"));\n";
+        return;
+    }
+    const auto a=parse_alu(p,length).value();
+    const bool memory=p[1]<0xc0;
+    out<<"    {\n";
+    if(memory) out<<"        const auto address="<<memory_operand(p,length).address<<";\n";
+    std::string lhs=memory?"mem.read32(address)":"c.get("+dest+")";
+    std::string rhs="c.get("+src+")";
+    if(a.reverse) std::swap(lhs,rhs);
+    if(a.immediate) {
+        const auto byte=p[length-1];
+        const auto value=a.immediate==4?little32(p+length-4):
+                         (byte<128?unsigned(byte):unsigned(byte)-256u);
+        rhs=std::to_string(value)+"u";
+    }
+    out<<"        const auto lhs="<<lhs<<";\n        const auto rhs="<<rhs<<";\n";
+    if(a.kind>=7) {
+        out<<"        "<<(a.kind==7?"compare":"test_bits")<<"(c, Width::dword, lhs, rhs);\n";
+    } else {
+        // A faulting store must not publish the arithmetic flags.
+        const bool store=memory && !a.reverse;
+        if(store) out<<"        CpuState staged=c;\n";
+        constexpr const char* fn[]={"add","logic","add","sub","logic","sub","logic"};
+        out<<"        const auto result="<<fn[a.kind]<<"("<<(store?"staged":"c")<<", Width::dword, ";
+        if(a.kind==1) out<<"Logic::bit_or, ";
+        if(a.kind==4) out<<"Logic::bit_and, ";
+        if(a.kind==6) out<<"Logic::bit_xor, ";
+        out<<"lhs, rhs";
+        if(a.kind==2 || a.kind==3) out<<", c.has(flag::cf)";
+        out<<");\n";
+        if(store) out<<"        mem.write32(address, result);\n        c.eflags=staged.eflags;\n";
+        else out<<"        c.set("<<(a.reverse?src:dest)<<", result);\n";
+    }
+    out<<"    }\n";
 }
 
 std::string translate(const Bytes& data) {

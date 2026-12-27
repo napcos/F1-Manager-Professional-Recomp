@@ -140,7 +140,11 @@ if(BUILD_TESTING AND NOT CMAKE_CROSSCOMPILING)
         "8b 44 8b fc e8 04 00 00 00 89 43 08 c3 50 e8 04 00 00 00 5a 01 d0 c3 40 c3")
     translated_fixture(translated-return tests/test_return.cpp
         "e8 01 00 00 00 c3 89 04 24 c3")
-    foreach(bad IN ITEMS "8b04" "8b45" "8b050000" "8b8400" "b801" "eb7f" "90" "e87f000000c3" "ebff" "ffd0c3")
+    translated_fixture(translated-alu tests/test_alu.cpp
+        "01 44 8b fc 83 6b 08 ff 03 43 04 81 73 08 78 56 34 12 8d 54 8b fc 39 02 c3")
+    translated_fixture(translated-carry tests/test_carry.cpp
+        "13 03 83 d9 00 83 e1 0f 81 c9 80 00 00 00 f7 03 00 00 00 80 8d 93 00 10 00 00 c3")
+    foreach(bad IN ITEMS "8dc0c3" "834304" "8103000000" "f7030102" "f713c3" "8b04" "8b45" "8b050000" "8b8400" "b801" "eb7f" "90" "e87f000000c3" "ebff" "ffd0c3")
         add_test(NAME reject-${bad} COMMAND x86-emit "${bad}")
         set_tests_properties(reject-${bad} PROPERTIES WILL_FAIL TRUE)
     endforeach()
