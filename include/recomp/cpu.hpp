@@ -1,0 +1,45 @@
+#pragma once
+#include "recomp/host.hpp"
+#include "recomp/memory.hpp"
+#include <array>
+#include <cstdint>
+
+namespace recomp::x86 {
+enum class Register : unsigned { eax, ecx, edx, ebx, esp, ebp, esi, edi };
+enum class Width : unsigned { byte=8, word=16, dword=32 };
+enum class Logic { bit_and, bit_or, bit_xor };
+namespace flag {
+constexpr std::uint32_t cf=1u<<0, pf=1u<<2, af=1u<<4, zf=1u<<6,
+                        sf=1u<<7, df=1u<<10, of=1u<<11;
+constexpr std::uint32_t arithmetic=cf|pf|af|zf|sf|of;
+}
+
+// Architectural data only; no instruction dispatch or game-specific logic.
+class CpuState {
+public:
+    std::uint32_t eip=0;
+    std::uint32_t eflags=2;
+    std::uint32_t get(Register reg) const;
+    void set(Register reg,std::uint32_t value);
+    std::uint16_t low16(Register reg) const;
+    void set_low16(Register reg,std::uint16_t value);
+    std::uint8_t low8(Register reg) const;
+    void set_low8(Register reg,std::uint8_t value);
+    std::uint8_t high8(Register reg) const;
+    void set_high8(Register reg,std::uint8_t value);
+    bool has(std::uint32_t flag) const noexcept {return (eflags&flag)!=0;}
+private:
+    // Order matches the legacy x86 register encoding.
+    std::array<std::uint32_t,8> regs_{};
+};
+
+// Results are width-masked. Flags outside the documented arithmetic subset
+// remain unchanged. Logic operations preserve undefined AF deterministically.
+std::uint32_t add(CpuState&,Width,std::uint32_t,std::uint32_t,bool carry=false);
+std::uint32_t sub(CpuState&,Width,std::uint32_t,std::uint32_t,bool borrow=false);
+std::uint32_t logic(CpuState&,Width,Logic,std::uint32_t,std::uint32_t);
+std::uint32_t inc(CpuState&,Width,std::uint32_t);
+std::uint32_t dec(CpuState&,Width,std::uint32_t);
+void push32(CpuState&,GuestMemory&,std::uint32_t);
+std::uint32_t pop32(CpuState&,const GuestMemory&);
+}
