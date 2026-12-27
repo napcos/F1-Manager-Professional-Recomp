@@ -4,17 +4,17 @@ Independent static recompilation research project targeting native Linux and Win
 
 ## Progress
 
-**Status** — The first synthetic x86 loop translates to C++17 and passes a native Linux x64 test. The existing 157 portable checks and two hardware comparisons cover the underlying tools. The relocation revision passed Linux x64, Windows x64 and the separate Ubuntu Zydis job in [run 52170278486](https://github.com/napcos/F1-Manager-Professional-Recomp/actions/runs/52170278486). The roadmap tracks game milestones separately from tool builds.
+**Status** — Four startup fragments from a privately supplied LE executable were translated to C++17 and run locally on Linux x64 with synthetic selectors and a simulated DOS 6.22 profile. The run reached a second INT 21h request with AX=FF00h and DX=0078h. That service remains unresolved. CI uses synthetic inputs only. No playable game build exists.
 
 | Milestone | Progress |
 |---|---:|
 | Binary analysis and reproducible inventory | 30% |
 | LE loader and fixups | 50% |
-| x86 static translation | Synthetic loops, memory and nested calls |
-| DOS runtime compatibility | 0% |
+| x86 static translation | Four startup fragments tested locally |
+| DOS runtime compatibility | Configurable version reply only |
 | Graphics, audio and input | 0% |
-| Linux build and validation | 0% |
-| Windows build and validation | 0% |
+| Linux build and validation | Native tools and startup probe |
+| Windows build and validation | Native tools and synthetic tests |
 | Original-game parity | 0% |
 
 ## Roadmap
@@ -140,7 +140,7 @@ The relocate command builds new object images at their preferred bases. It appli
 
 The 43 synthetic LE checks include 17 relocation tests. The command produces analysis data only. It does not execute or translate code.
 
-A local read-only inspection of the supplied LE sample counted 71,200 records across 352 nonempty pages (71,196 absolute offset records and four selectors). All three object images were assembled in temporary memory using synthetic selectors for a structural check. Actual DOS selector allocation, execution and equivalence remain unverified. No original binary or relocated image is distributed.
+A local read-only inspection of the supplied LE sample counted 71,200 records across 352 nonempty pages (71,196 absolute offset records and four selectors). All three object images were assembled in temporary memory using synthetic selectors for a structural check. Actual DOS selector allocation and equivalence remain unverified. No original binary or relocated image is distributed.
 
 ## Control-flow analysis
 
@@ -166,7 +166,7 @@ On Linux the following command prints the generated source without writing files
 ./build/x86-emit "b8 00 00 00 00 85 c9 74 05 01 c8 49 75 fb c3"
 ```
 
-The example sums 1 through ECX into EAX modulo 2^32. The test compares inputs 0 through 256 and 100000 with expected results, verifies register preservation and checks a block execution budget. Twenty-eight negative cases cover truncated operands, targets outside the buffer, missing returns, indirect calls and overlapping instructions.
+The example sums 1 through ECX into EAX modulo 2^32. The test compares inputs 0 through 256 and 100000 with expected results, verifies register preservation and checks a block execution budget. Thirty-four negative cases cover truncated operands, targets outside the buffer, missing returns, indirect calls and overlapping instructions.
 
 The emitter accepts a restricted set of encodings for 32-bit register MOV, immediate MOV, LEA, ADD, ADC, SUB, SBB, AND, OR, XOR, CMP, TEST, INC, DEC, short JMP/Jcc, NOP and near RET. It generates direct C++ operations and labels from reachable blocks. An outer RET ends the synthetic function and returns EAX. The optional Zydis build cross-checks instruction boundaries and control flow. Cross-compilation skips running the build-time generator. Only synthetic examples are used.
 
@@ -185,7 +185,9 @@ The generated code stores each continuation on the logical stack and checks it a
 - `translated-wide` checks EDX:EAX against an independent 64-bit calculation.
 - `translated-rotate` chains carry across byte and word rotates, then checks dword rotation for 64 CL values.
 - `translated-imul` checks signed immediate extension, read-only sources, partial destinations and overflow.
-- The Zydis CI job builds all ten generated fixtures and checks decoder agreement.
+- `translated-dos` checks direct accumulator transfers, virtual IF and DOS version responses.
+- `translated-fragment` checks both exits of a short conditional jump.
+- The Zydis CI job builds all twelve generated fixtures and checks decoder agreement.
 
 The emitter accepts byte, word and dword MOV, arithmetic and comparisons in both ModR/M directions, group 1 immediates (80, 81 and sign-extended 83), immediate register MOV (B0–BF), and TEST (84, 85 and F6/F7 /0). A single 66 prefix selects word operands for supported wide forms. Addresses remain 32-bit and byte register codes 4–7 select AH through BH.
 
@@ -194,3 +196,11 @@ The emitter supports implicit accumulator forms of MUL, IMUL, DIV and IDIV (F6/F
 LEA computes the effective address without reading memory. A failed read-modify-write leaves the destination and flags unchanged for that instruction. Earlier instructions remain committed.
 
 Indirect calls, alternate return destinations, segment overrides and full program translation remain unsupported. The examples exercise synthetic functions only.
+
+## Fragment boundaries and DOS version probe
+
+`x86-emit --fragment "fa 66 3d 00 00 75 07"` emits a synthetic fragment. A direct short jump or conditional exit outside the supplied bytes raises GuestBranch with a relative target offset modulo 2^32. Without this option, external branches are rejected. External calls and incomplete straight-line blocks are always rejected.
+
+INT imm8 ends the fragment with GuestInterrupt carrying the vector and the next offset. CLI and STI update only the virtual interrupt flag. There is no host interrupt delivery, timing model or automatic resumption. Callers must dispatch exits explicitly and cannot resume a pending translated call stack across fragments. Direct accumulator memory transfers A0–A3 and immediate comparisons 3C/3D support byte, word and dword operands with flat 32-bit addresses.
+
+`recomp::dos::reply_version` handles INT 21h with AH=30h and AL=0 or 1. The caller supplies major, minor, OEM and flags. The serial number is zero. Unknown requests return false without modifying the CPU. The private probe used synthetic selectors 8, 16 and 24, a zero-initialized CPU with ESP from the LE stack object, and the profile {6,22,255,0}. The four fragment offsets relative to the LE entry were 0, 159, 250 and 308. This establishes one observed startup path only. Original bytes, relocated images and generated game code stay local.

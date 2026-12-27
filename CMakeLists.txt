@@ -128,7 +128,7 @@ if(BUILD_TESTING AND NOT CMAKE_CROSSCOMPILING)
     function(translated_fixture target fixture hex)
         set(output "${CMAKE_CURRENT_BINARY_DIR}/generated_${target}.cpp")
         add_custom_command(OUTPUT "${output}"
-            COMMAND x86-emit "${hex}" "${output}"
+            COMMAND x86-emit ${ARGN} "${hex}" "${output}"
             DEPENDS x86-emit VERBATIM)
         add_executable(${target} "${fixture}" "${output}")
         target_link_libraries(${target} PRIVATE recomp_cpu)
@@ -154,7 +154,12 @@ if(BUILD_TESTING AND NOT CMAKE_CROSSCOMPILING)
         "d0 03 c0 d4 01 66 d1 da d3 ce c3")
     translated_fixture(translated-imul tests/test_imul.cpp
         "66 6b 0b fd 69 53 02 00 01 00 00 0f af c6 c3")
-    foreach(bad IN ITEMS "0faf" "660faf04" "6b03" "69c00200" "c00b"
+    translated_fixture(translated-dos tests/test_dos.cpp
+        "fa a2 00 10 00 00 66 a3 01 10 00 00 a3 03 10 00 00 a0 00 10 00 00 66 a1 01 10 00 00 a1 03 10 00 00 fb cd 21")
+    translated_fixture(translated-fragment tests/test_fragment.cpp
+        "fa 66 3d 00 00 75 07" --fragment)
+    foreach(bad IN ITEMS "cd" "66a30102" "a00000" "663d00" "3c" "3d000000"
+        "0faf" "660faf04" "6b03" "69c00200" "c00b"
         "66" "66b801" "6681c001" "f6" "66f774" "c1e0" "d3f0c3" "66d1"
         "8dc0c3" "834304" "8103000000" "f7030102" "f713c3" "8b04" "8b45" "8b050000" "8b8400" "b801" "eb7f" "90" "e87f000000c3" "ebff" "ffd0c3")
         add_test(NAME reject-${bad} COMMAND x86-emit "${bad}")

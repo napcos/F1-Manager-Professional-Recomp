@@ -116,6 +116,13 @@ std::optional<Operation> parse_operation(const std::uint8_t* p,std::size_t n) {
 std::optional<Decoded> subset(const std::uint8_t* p,std::size_t n) {
     if(!n) return {};
     const auto op=p[0];
+    if(op==0x3c && n>=2) return Decoded{2,"cmp"};
+    if(op==0x3d && n>=5) return Decoded{5,"cmp"};
+    if(op==0x66 && n>=4 && p[1]==0x3d) return Decoded{4,"cmp"};
+    if(op==0xcd && n>=2) return Decoded{2,"int",Flow::stop};
+    if(op==0xfa || op==0xfb) return Decoded{1,op==0xfa?"cli":"sti"};
+    if(op>=0xa0 && op<=0xa3 && n>=5) return Decoded{5,"mov"};
+    if(op==0x66 && n>=6 && (p[1]==0xa1 || p[1]==0xa3)) return Decoded{6,"mov"};
     if(op==0xc3) return Decoded{1,"ret",Flow::ret};
     if(op==0x90) return Decoded{1,"nop"};
     if(op>=0xb8 && op<=0xbf && n>=5) return Decoded{5,"mov"};
@@ -156,6 +163,26 @@ std::string write_reg(unsigned code,unsigned bytes) {
 void emit_operation(std::ostream& out,const std::uint8_t* p,std::size_t length) {
     const auto op=p[0];
     if(op==0x90) return;
+    if(op==0xfa || op==0xfb) {
+        out<<"    c.eflags "<<(op==0xfa?"&= ~":"|= ")<<"flag::interrupt_enable;\n";
+        return;
+    }
+    const auto code=op==0x66?p[1]:op;
+    if(code==0x3c || code==0x3d) {
+        const unsigned bytes=op==0x66?2:code==0x3c?1:4;
+        std::uint32_t value=0;
+        for(unsigned i=0;i<bytes;++i) value|=std::uint32_t(p[length-bytes+i])<<(8*i);
+        out<<"    compare(c, Width::"<<(bytes==1?"byte":bytes==2?"word":"dword")
+           <<", "<<read_reg(0,bytes)<<", "<<value<<"u);\n";
+        return;
+    }
+    if(code>=0xa0 && code<=0xa3) {
+        const unsigned bytes=op==0x66?2:(code&1)?4:1;
+        const auto address=little32(p+length-4);
+        if(code&2) out<<"    mem.write"<<8*bytes<<"("<<address<<"u, "<<read_reg(0,bytes)<<");\n";
+        else out<<"    "<<write_reg(0,bytes)<<"mem.read"<<8*bytes<<"("<<address<<"u));\n";
+        return;
+    }
     if(op>=0xb0 && op<=0xb7) {
         out<<"    "<<write_reg(op,1)<<unsigned(p[1])<<"u);\n";
         return;
@@ -247,7 +274,7 @@ void emit_operation(std::ostream& out,const std::uint8_t* p,std::size_t length) 
     out<<"    }\n";
 }
 
-std::string translate(const Bytes& data) {
+std::string translate(const Bytes& data,bool fragment) {
     if(data.empty()) throw std::invalid_argument("Empty input");
     Decoder decoder=subset;
 #ifdef RECOMP_CHECK_ZYDIS
@@ -278,7 +305,7 @@ std::string translate(const Bytes& data) {
     out<<"#include \"recomp/cpu.hpp\"\n#include <cstddef>\n#include <stdexcept>\n"
           "using namespace recomp::x86;\n"
           "std::uint32_t translated(CpuState& c, recomp::GuestMemory& mem, std::size_t budget) {\n"
-          "    (void)mem;\n";
+          "    (void)c; (void)mem;\n";
     if(!returns.empty()) out<<"    std::vector<std::uint32_t> returns;\n";
     out<<"    goto block_0;\n";
     for(const auto& block:blocks) {
@@ -289,6 +316,11 @@ std::string translate(const Bytes& data) {
             if(line.decoded.flow==Flow::next) emit_operation(out,data.data()+line.address,line.decoded.length);
         }
         const auto& last=block.instructions.back();
+        if(last.decoded.flow==Flow::stop) {
+            out<<"    throw GuestInterrupt("<<unsigned(data[last.address+1])<<"u, "
+               <<last.address+last.decoded.length<<"u);\n";
+            continue;
+        }
         if(last.decoded.flow==Flow::ret) {
             if(returns.empty()) out<<"    return c.get(Register::eax);\n";
             else out<<"    goto return_site;\n";
@@ -301,12 +333,15 @@ std::string translate(const Bytes& data) {
             continue;
         }
         for(const auto& edge:block.edges) {
-            if(!edge.target || *edge.target>=data.size())
+            if(!edge.target || (*edge.target>=data.size() &&
+               (!fragment || last.decoded.flow==Flow::next)))
                 throw std::runtime_error("Unresolved target or missing return");
             out<<"    ";
             if(last.decoded.flow==Flow::conditional && edge.kind==EdgeKind::branch)
                 out<<"if (condition(c, static_cast<Condition>("<<unsigned(data[last.address]&15)<<"))) ";
-            out<<"goto block_"<<*edge.target<<";\n";
+            if(*edge.target>=data.size())
+                out<<"throw GuestBranch("<<*edge.target<<"u);\n";
+            else out<<"goto block_"<<*edge.target<<";\n";
         }
     }
     if(!returns.empty()) {
@@ -328,17 +363,19 @@ std::string translate(const Bytes& data) {
 }
 
 int main(int argc,char** argv) {
-    if(argc!=2 && argc!=3) {
-        std::cerr<<"Usage: x86-emit \"hex bytes\" [output.cpp]\n";
+    const bool fragment=argc>1 && std::string(argv[1])=="--fragment";
+    const int input=fragment?2:1;
+    if(argc!=input+1 && argc!=input+2) {
+        std::cerr<<"Usage: x86-emit [--fragment] \"hex bytes\" [output.cpp]\n";
         return 2;
     }
     try {
-        const auto source=translate(recomp::x86::parse_hex(argv[1]));
-        if(argc==2) std::cout<<source;
+        const auto source=translate(recomp::x86::parse_hex(argv[input]),fragment);
+        if(argc==input+1) std::cout<<source;
         else {
             std::ofstream file;
             file.exceptions(std::ios::failbit|std::ios::badbit);
-            file.open(argv[2]);
+            file.open(argv[input+1]);
             file<<source;
             file.close();
         }

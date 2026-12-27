@@ -16,6 +16,20 @@ class DivideError : public std::runtime_error {
 public:
     using std::runtime_error::runtime_error;
 };
+// A translated INT ends the current fragment. Offsets are relative to its input.
+class GuestBranch : public std::runtime_error {
+public:
+    explicit GuestBranch(std::uint32_t offset)
+        : std::runtime_error("Branch outside fragment"),target_offset(offset) {}
+    const std::uint32_t target_offset;
+};
+class GuestInterrupt : public std::runtime_error {
+public:
+    GuestInterrupt(std::uint8_t number,std::uint32_t next)
+        : std::runtime_error("Guest software interrupt"),vector(number),next_offset(next) {}
+    const std::uint8_t vector;
+    const std::uint32_t next_offset;
+};
 enum class Shift { shl, shr, sar };
 enum class Rotate { rol, ror, rcl, rcr };
 // Order corresponds to the low nibble of the x86 Jcc condition encoding.
@@ -24,7 +38,7 @@ enum class Condition : unsigned {
 };
 namespace flag {
 constexpr std::uint32_t cf=1u<<0, pf=1u<<2, af=1u<<4, zf=1u<<6,
-                        sf=1u<<7, df=1u<<10, of=1u<<11;
+                        sf=1u<<7, interrupt_enable=1u<<9, df=1u<<10, of=1u<<11;
 constexpr std::uint32_t arithmetic=cf|pf|af|zf|sf|of;
 }
 
