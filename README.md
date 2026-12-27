@@ -4,13 +4,13 @@ Independent static recompilation research project targeting native Linux and Win
 
 ## Progress
 
-**Status** — 157 portable checks passed locally on Linux x64, plus two native hardware comparisons. The relocation revision passed Linux x64, Windows x64 and the separate Ubuntu Zydis job in [run 52170278486](https://github.com/napcos/F1-Manager-Professional-Recomp/actions/runs/52170278486). The roadmap tracks game milestones separately from tool builds.
+**Status** — The first synthetic x86 loop translates to C++17 and passes a native Linux x64 test. The existing 157 portable checks and two hardware comparisons cover the underlying tools. The relocation revision passed Linux x64, Windows x64 and the separate Ubuntu Zydis job in [run 52170278486](https://github.com/napcos/F1-Manager-Professional-Recomp/actions/runs/52170278486). The roadmap tracks game milestones separately from tool builds.
 
 | Milestone | Progress |
 |---|---:|
 | Binary analysis and reproducible inventory | 30% |
 | LE loader and fixups | 50% |
-| x86 static translation | 0% |
+| x86 static translation | Synthetic loop prototype |
 | DOS runtime compatibility | 0% |
 | Graphics, audio and input | 0% |
 | Linux build and validation | 0% |
@@ -79,7 +79,7 @@ Fixup inspection reports boundaries and record byte counts. The records command 
 
 ## Optional x86 instruction scanner
 
-The new `recomp_x86` module provides a bounded, backend-independent linear scanner for explicit byte buffers. It validates instruction length, 32-bit address ranges and instruction limits. The optional control-flow analysis below groups reachable instructions into basic blocks. No translation or execution is performed.
+The new `recomp_x86` module provides a bounded, backend-independent linear scanner for explicit byte buffers. It validates instruction length, 32-bit address ranges and instruction limits. The optional control-flow analysis below groups reachable instructions into basic blocks. The scanner and graph builder feed the separate demo emitter below.
 
 `RECOMP_WITH_ZYDIS=ON` selects an adapter to the installed Zydis 4 CMake package. No source download or vendoring is performed automatically. The adapter uses the documented 32-bit protected mode and mnemonic decoder API ([Zydis 4.1.1 documentation](https://doc.zydis.re/v4.1.1/html/Decoder_8h_source)).
 
@@ -149,3 +149,23 @@ With Zydis enabled, run `./build-zydis/x86-tool --cfg "75 01 90 c3"`. The condit
 The graph starts at the first byte of a supplied 32-bit code buffer. It follows direct near jumps and calls, assumes calls may return, splits blocks at reachable targets and skips unreachable bytes. Returns and selected traps end a path. External targets are reported, indirect and far transfers remain unresolved, and overlapping instruction streams are rejected. The default budget is 100,000 instructions. The analysis does not infer a complete program or resolve jump tables.
 
 Fourteen backend-independent checks cover graph structure and invalid inputs. The optional Zydis test also exercises conditional branches, backward jumps, direct calls and unresolved indirect jumps.
+
+## First ahead-of-time translation demo
+
+Build the default CMake project with testing enabled. CMake runs `x86-emit` on a fixed 15-byte, register-only 32-bit test function, compiles the resulting `generated_sum.cpp` with the native compiler and links it with the CPU helpers. Run the demonstration from the project root using
+
+```sh
+cmake -S . -B build -DBUILD_TESTING=ON
+cmake --build build --config Release
+ctest --test-dir build -C Release -R 'translated-tests|reject-' --output-on-failure
+```
+
+On Linux the following command prints the generated source without writing files.
+
+```sh
+./build/x86-emit "b8 00 00 00 00 85 c9 74 05 01 c8 49 75 fb c3"
+```
+
+The example sums 1 through ECX into EAX modulo 2^32. The test compares inputs 0 through 256 and 100000 with expected results, verifies register preservation and checks a block execution budget. Six negative tests cover unsupported addressing, truncation, invalid targets, missing return, calls and overlapping instructions.
+
+The emitter accepts a restricted set of encodings for 32-bit register MOV, immediate MOV, ADD, SUB, XOR, CMP, TEST, INC, DEC, short JMP/Jcc, NOP and near RET. It generates direct C++ operations and labels from reachable blocks. RET ends the synthetic function and returns EAX. Memory operands, guest call stacks, full EIP semantics, general executable translation and DOS services remain outside this demo. The optional Zydis build cross-checks instruction boundaries and control flow. Cross-compilation skips running the build-time generator. Only synthetic examples are used.

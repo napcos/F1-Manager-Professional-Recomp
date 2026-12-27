@@ -116,3 +116,24 @@ if(BUILD_TESTING AND CMAKE_SYSTEM_NAME STREQUAL "Linux"
     target_link_libraries(x87-native-tests PRIVATE recomp_x87)
     add_test(NAME x87-native-tests COMMAND x87-native-tests)
 endif()
+
+# Ahead-of-time translation demo. Only a fixed synthetic example is built.
+add_executable(x86-emit src/emit.cpp)
+target_link_libraries(x86-emit PRIVATE recomp_x86)
+if(RECOMP_WITH_ZYDIS)
+    target_link_libraries(x86-emit PRIVATE recomp_zydis)
+    target_compile_definitions(x86-emit PRIVATE RECOMP_CHECK_ZYDIS)
+endif()
+if(BUILD_TESTING AND NOT CMAKE_CROSSCOMPILING)
+    set(sum_source "${CMAKE_CURRENT_BINARY_DIR}/generated_sum.cpp")
+    add_custom_command(OUTPUT "${sum_source}"
+        COMMAND x86-emit "b8 00 00 00 00 85 c9 74 05 01 c8 49 75 fb c3" "${sum_source}"
+        DEPENDS x86-emit VERBATIM)
+    add_executable(translated-tests tests/test_translated.cpp "${sum_source}")
+    target_link_libraries(translated-tests PRIVATE recomp_cpu)
+    add_test(NAME translated-tests COMMAND translated-tests)
+    foreach(bad IN ITEMS "8b00c3" "b801" "eb7f" "90" "e800000000c3" "ebff")
+        add_test(NAME reject-${bad} COMMAND x86-emit "${bad}")
+        set_tests_properties(reject-${bad} PROPERTIES WILL_FAIL TRUE)
+    endforeach()
+endif()
