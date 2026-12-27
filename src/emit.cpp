@@ -19,6 +19,7 @@ std::uint32_t little32(const std::uint8_t* p) {
 struct Operand {
     std::size_t length;
     std::string address;
+    bool stack;
 };
 // ModR/M and optional SIB for flat 32-bit operands. Unsigned sums wrap at 32 bits.
 Operand memory_operand(const std::uint8_t* p,std::size_t n) {
@@ -44,7 +45,7 @@ Operand memory_operand(const std::uint8_t* p,std::size_t n) {
         const auto v=p[pos++];
         expr+="+"+std::to_string(v<128?unsigned(v):unsigned(v)-256u)+"u";
     }
-    return {pos,expr};
+    return {pos,expr,!absolute && (base==4 || base==5)};
 }
 
 enum class Family { segment, binary, move, product, imul, shift, rotate };
@@ -64,12 +65,18 @@ std::optional<Operation> parse_operation(const std::uint8_t* p,std::size_t n) {
     n-=prefix;
     if(n<2) return {};
     if(p[0]==0x26) {
-        if(n<3 || p[1]<0x88 || p[1]>0x8c || p[2]>=0xc0) return {};
-        auto a=parse_operation(p+1,n-1);
-        if(!a || (prefix && a->bytes!=4 && p[1]!=0x8c)) return {};
+        const unsigned skip=n>1 && p[1]==0x66?2:1;
+        if(n<skip+2 || (prefix && skip==2)) return {};
+        const auto opcode=p[skip];
+        if(opcode<0x88 || opcode>0x8e || opcode==0x8d || p[skip+1]>=0xc0) return {};
+        auto a=parse_operation(p+skip,n-skip);
+        if(!a) return {};
         a->es=true;
-        if(prefix) a->bytes=2;
-        a->length+=1+prefix;
+        if(prefix || skip==2) {
+            if(a->bytes==1) return {};
+            a->bytes=2;
+        }
+        a->length+=skip+prefix;
         return a;
     }
     const bool escaped=p[0]==0x0f;
@@ -139,6 +146,9 @@ std::optional<Decoded> subset(const std::uint8_t* p,std::size_t n) {
         return Decoded{2,p[1]==0xa4?"movsb":"stosb"};
     if(op==0xf3 && n>=2 && p[1]==0xae) return Decoded{2,"scasb"};
     if(op==0x3e && n>=6 && p[1]>=0xb8 && p[1]<=0xbf) return Decoded{6,"mov"};
+    if(op==0xac) return Decoded{1,"lodsb"};
+    if(op==0x1f) return Decoded{1,"pop"};
+    if(op==0x0d && n>=5) return Decoded{5,"or"};
     if(op==0x3c && n>=2) return Decoded{2,"cmp"};
     if(op==0x3d && n>=5) return Decoded{5,"cmp"};
     if(op==0x66 && n>=4 && p[1]==0x3d) return Decoded{4,"cmp"};
@@ -186,6 +196,20 @@ std::string write_reg(unsigned code,unsigned bytes) {
 void emit_operation(std::ostream& out,const std::uint8_t* p,std::size_t length) {
     const auto op=p[0];
     if(op==0x90) return;
+    if(op==0xac) {
+        out<<"    c.set_low8(Register::eax, mem.read8(c.ds_address(c.get(Register::esi), 1)));\n"
+             "    c.set(Register::esi, c.get(Register::esi)+(c.has(flag::df)?0xffffffffu:1u));\n";
+        return;
+    }
+    if(op==0x1f) {
+        out<<"    c.set_selector(Segment::ds, static_cast<std::uint16_t>(pop32(c, mem)));\n";
+        return;
+    }
+    if(op==0x0d) {
+        out<<"    c.set(Register::eax, logic(c, Width::dword, Logic::bit_or, c.get(Register::eax), "
+           <<little32(p+1)<<"u));\n";
+        return;
+    }
     if(op==0x66 && p[1]==0x2e) {
         out<<"    c.restore_ds(mem, "<<little32(p+4)<<"u);\n";
         return;
@@ -222,9 +246,9 @@ void emit_operation(std::ostream& out,const std::uint8_t* p,std::size_t length) 
     }
     if(code>=0xa0 && code<=0xa3) {
         const unsigned bytes=op==0x66?2:(code&1)?4:1;
-        const auto address=little32(p+length-4);
-        if(code&2) out<<"    mem.write"<<8*bytes<<"("<<address<<"u, "<<read_reg(0,bytes)<<");\n";
-        else out<<"    "<<write_reg(0,bytes)<<"mem.read"<<8*bytes<<"("<<address<<"u));\n";
+        const auto address="c.ds_address("+std::to_string(little32(p+length-4))+"u, "+std::to_string(bytes)+"u)";
+        if(code&2) out<<"    mem.write"<<8*bytes<<"("<<address<<", "<<read_reg(0,bytes)<<");\n";
+        else out<<"    "<<write_reg(0,bytes)<<"mem.read"<<8*bytes<<"("<<address<<"));\n";
         return;
     }
     if(op>=0xb0 && op<=0xb7) {
@@ -258,6 +282,7 @@ void emit_operation(std::ostream& out,const std::uint8_t* p,std::size_t length) 
     const auto a=parse_operation(p,length).value();
     if(op==0x66) {++p; --length;}
     if(a.es || p[0]==0x0f) {++p; --length;}
+    if(a.es && p[0]==0x66) {++p; --length;}
     const bool memory=p[1]<0xc0,store=memory && !a.reverse;
     const auto width=a.bytes==1?"Width::byte":a.bytes==2?"Width::word":"Width::dword";
     const auto bits=std::to_string(a.bytes*8);
@@ -265,7 +290,13 @@ void emit_operation(std::ostream& out,const std::uint8_t* p,std::size_t length) 
     out<<"    {\n";
     if(a.es) out<<"        const auto address=c.es_address("<<memory_operand(p,length).address
                 <<", "<<a.bytes<<"u);\n";
-    else if(memory) out<<"        const auto address="<<memory_operand(p,length).address<<";\n";
+    else if(memory) {
+        const auto operand=memory_operand(p,length);
+        out<<"        const auto address=";
+        if(operand.stack) out<<operand.address;
+        else out<<"c.ds_address("<<operand.address<<", "<<a.bytes<<"u)";
+        out<<";\n";
+    }
     std::string lhs=memory?"mem.read"+bits+"(address)":read_reg(p[1],a.bytes);
     std::string rhs=read_reg(p[1]>>3,a.bytes);
     if(a.family==Family::segment) {

@@ -52,11 +52,17 @@ public:
     void set_selector(Segment s,std::uint16_t value) {selectors_.at(static_cast<unsigned>(s))=value;}
     struct Window {std::uint16_t selector; std::uint32_t base,limit;};
     Window es_window{},alternate_es_window{};
+    std::optional<Window> ds_window;
+    std::uint32_t ds_address(std::uint32_t offset,unsigned bytes) const {
+        if(!ds_window) return offset;
+        return data_address(Segment::ds,offset,bytes);
+    }
     std::uint32_t es_address(std::uint32_t offset,unsigned bytes) const {
         return data_address(Segment::es,offset,bytes);
     }
     std::uint32_t data_address(Segment segment,std::uint32_t offset,unsigned bytes) const {
-        const auto& w=selector(segment)==es_window.selector?es_window:alternate_es_window;
+        const auto& w=segment==Segment::ds && ds_window && selector(segment)==ds_window->selector
+                      ?*ds_window:selector(segment)==es_window.selector?es_window:alternate_es_window;
         if(!bytes || w.selector<4 || selector(segment)!=w.selector ||
            offset>w.limit || bytes-1>w.limit-offset ||
            std::uint64_t(w.base)+offset+bytes>0x100000000ULL)

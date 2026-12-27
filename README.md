@@ -4,13 +4,13 @@ Independent static recompilation research project targeting native Linux and Win
 
 ## Progress
 
-**Status** — Nine startup fragments from a privately supplied LE executable ran as compiled C++17 on Linux x64 with simulated DOS, DOS/4G and DPMI responses. An explicitly bound DS save slot allowed the ninth fragment to reach offset 482 with read-only code. A separate restore probe recovered DS. CI uses synthetic inputs only. No playable game build exists.
+**Status** — Ten startup fragments from a privately supplied LE executable ran as compiled C++17 on Linux x64 with simulated DOS, DOS/4G and DPMI responses. An explicitly bound DS save slot allowed the ninth fragment to reach offset 482 with read-only code. A separate restore probe recovered DS. CI uses synthetic inputs only. No playable game build exists.
 
 | Milestone | Progress |
 |---|---:|
 | Binary analysis and reproducible inventory | 30% |
 | LE loader and fixups | 50% |
-| x86 static translation | Nine startup fragments tested locally |
+| x86 static translation | Ten startup fragments tested locally |
 | DOS runtime compatibility | DOS version, DOS/4G detection and DPMI base lookup |
 | Graphics, audio and input | 0% |
 | Linux build and validation | Native tools and startup probe |
@@ -192,7 +192,8 @@ The generated code stores each continuation on the logical stack and checks it a
 - `translated-scan` checks ES selector stores, forward and reverse byte scans, zero count and budget exhaustion.
 - `translated-slot` checks opt-in DS save and restore with read-only code and a bounded CS window.
 - `translated-strings` checks MOVSB and STOSB, REP, reverse traversal, partial faults and overlapping copies.
-- The Zydis CI job builds all seventeen generated fixtures and checks decoder agreement.
+- `translated-environment` checks DS selection, LODSB, POP DS, a bounded scan and a segment fault.
+- The Zydis CI job builds all eighteen generated fixtures and checks decoder agreement.
 
 The emitter accepts byte, word and dword MOV, arithmetic and comparisons in both ModR/M directions, group 1 immediates (80, 81 and sign-extended 83), immediate register MOV (B0–BF), and TEST (84, 85 and F6/F7 /0). A single 66 prefix selects word operands for supported wide forms. Addresses remain 32-bit and byte register codes 4–7 select AH through BH.
 
@@ -217,7 +218,7 @@ The emitter supports 8C selector reads and 8E loads into DS, ES, FS and GS. Memo
 - [DOS/4G installation check](https://fd.lod.bz/rbil/interrup/dos_extenders/21ff00dx0078.html) uses INT 21h, AX=FF00h and DX=0078h. Pass std::nullopt to reply_dos4g for absent or a GS selector for present, including zero.
 - [DPMI segment base](https://www.delorie.com/djgpp/doc/dpmi/api/310006.html) uses INT 31h, AX=0006h and BX as an exact selector key. The caller supplies the base table. Success clears CF and returns CX:DX. A missing or null selector sets CF and AX=8022h.
 
-The private probe used synthetic selectors 8, 16 and 24, DS=24, ESP from the LE stack object and the DOS profile {6,22,255,0}. With DOS/4G present and GS set to either 0 or 32, the tested fragment offsets relative to the LE entry were 0, 159, 250, 308, 318, 322 and 346. A simulated DS base of zero led to the eighth fragment at offset 357. A synthetic ES window (selector 40, base 0x4000, inclusive limit 255) supplied a test word at offset 44 and execution reached offset 397. Explicit ES overrides on memory MOV 88–8C are supported, with optional 66 before 26. With DOS/4G absent the fifth fragment branched to offset 374. These observations depend on the simulated environment. Original bytes, relocated images and generated game code stay local.
+The private probe used synthetic selectors 8, 16 and 24, DS=24, ESP from the LE stack object and the DOS profile {6,22,255,0}. With DOS/4G present and GS set to either 0 or 32, the tested fragment offsets relative to the LE entry were 0, 159, 250, 308, 318, 322 and 346. A simulated DS base of zero led to the eighth fragment at offset 357. A synthetic ES window (selector 40, base 0x4000, inclusive limit 255) supplied a test word at offset 44 and execution reached offset 397. Explicit ES overrides support memory MOV 88–8C and 8E with either 66 and 26 prefix order. With DOS/4G absent the fifth fragment branched to offset 374. These observations depend on the simulated environment. Original bytes, relocated images and generated game code stay local.
 
 The emitter supports CLD, STD, REPE SCASB, and an inert DS prefix on immediate register MOV. Each scan comparison consumes one extra budget unit. Two explicit ES windows allow selector changes. In a private probe with an empty command tail, the ninth fragment attempted a selector write to read-only object 1 at offset 0x119cd9. Default permissions rejected it. Allowing just that word in a separate guest copy reached 0x119be6. The loader remains unchanged pending verification of the original DOS mapping.
 
@@ -232,3 +233,9 @@ This is an opt-in model for a dedicated slot. Ordinary reads still see the origi
 MOVSB reads DS:ESI and writes ES:EDI. STOSB writes AL to ES:EDI. Both use the configured selector windows. REP consumes one budget unit per completed transfer. On a fault, registers reflect the completed prefix only.
 
 An isolated Linux x64 probe appended a synthetic RET immediately after the second STOSB to inspect the result before continuing startup. An empty command tail yielded two zero bytes. A space followed by AB yielded AB followed by two zero bytes. This check covers the copy step only.
+
+## Environment scan
+
+The next private Linux x64 test ran the argument copy and environment scan together without the test RET. Both command tails and both simulated DOS/4G GS values reached object offset 0x119c4f. The synthetic environment contained X=Y and NO87=1. The probe checked EBP=1, restoration of ESP and DS, and the copied name A.EXE after one NUL separator.
+
+An optional DS window enables selector-based data addressing, including LODSB. Ordinary DS operands otherwise retain flat addressing. ESP and EBP based stack addresses stay flat. POP DS uses a four-byte stack slot. The emitter also accepts OR EAX,imm32 and ES-prefixed MOV into a supported segment register. These are limited startup semantics and do not implement protected-mode descriptor checks.
