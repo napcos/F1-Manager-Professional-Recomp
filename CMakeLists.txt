@@ -158,7 +158,12 @@ if(BUILD_TESTING AND NOT CMAKE_CROSSCOMPILING)
         "fa a2 00 10 00 00 66 a3 01 10 00 00 a3 03 10 00 00 a0 00 10 00 00 66 a1 01 10 00 00 a1 03 10 00 00 fb cd 21")
     translated_fixture(translated-fragment tests/test_fragment.cpp
         "fa 66 3d 00 00 75 07" --fragment)
-    foreach(bad IN ITEMS "cd" "66a30102" "a00000" "663d00" "3c" "3d000000"
+    translated_fixture(translated-segments tests/test_segments.cpp
+        "66 8c ee 8c 07 8e 27 8c e1 66 8c db 66 b8 06 00 cd 31")
+    translated_fixture(translated-es tests/test_es.cpp
+        "66 26 8b 43 06 26 89 03 c3")
+    foreach(bad IN ITEMS "8ec8c3" "8ed0c3" "8cf0c3" "668e04"
+        "cd" "66a30102" "a00000" "663d00" "3c" "3d000000"
         "0faf" "660faf04" "6b03" "69c00200" "c00b"
         "66" "66b801" "6681c001" "f6" "66f774" "c1e0" "d3f0c3" "66d1"
         "8dc0c3" "834304" "8103000000" "f7030102" "f713c3" "8b04" "8b45" "8b050000" "8b8400" "b801" "eb7f" "90" "e87f000000c3" "ebff" "ffd0c3")

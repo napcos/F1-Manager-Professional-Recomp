@@ -7,6 +7,8 @@
 
 namespace recomp::x86 {
 enum class Register : unsigned { eax, ecx, edx, ebx, esp, ebp, esi, edi };
+// Encoding order for the ModR/M segment field. Only selector values are modeled.
+enum class Segment : unsigned { es, cs, ss, ds, fs, gs };
 enum class Width : unsigned { byte=8, word=16, dword=32 };
 enum class Logic { bit_and, bit_or, bit_xor };
 enum class Signedness { unsigned_value, signed_value };
@@ -45,6 +47,18 @@ constexpr std::uint32_t arithmetic=cf|pf|af|zf|sf|of;
 // Architectural data only; no instruction dispatch or game-specific logic.
 class CpuState {
 public:
+    std::uint16_t selector(Segment s) const {return selectors_.at(static_cast<unsigned>(s));}
+    void set_selector(Segment s,std::uint16_t value) {selectors_.at(static_cast<unsigned>(s))=value;}
+    struct Window {std::uint16_t selector; std::uint32_t base,limit;};
+    Window es_window{};
+    std::uint32_t es_address(std::uint32_t offset,unsigned bytes) const {
+        const auto& w=es_window;
+        if(!bytes || w.selector<4 || selector(Segment::es)!=w.selector ||
+           offset>w.limit || bytes-1>w.limit-offset ||
+           std::uint64_t(w.base)+offset+bytes>0x100000000ULL)
+            throw std::runtime_error("Invalid ES access");
+        return w.base+offset;
+    }
     std::uint32_t eip=0;
     std::uint32_t eflags=2;
     std::uint32_t get(Register reg) const;
@@ -59,6 +73,7 @@ public:
 private:
     // Order matches the legacy x86 register encoding.
     std::array<std::uint32_t,8> regs_{};
+    std::array<std::uint16_t,6> selectors_{};
 };
 
 // Results are width-masked. Flags outside the documented arithmetic subset

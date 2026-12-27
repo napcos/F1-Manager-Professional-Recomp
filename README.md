@@ -4,14 +4,14 @@ Independent static recompilation research project targeting native Linux and Win
 
 ## Progress
 
-**Status** — Four startup fragments from a privately supplied LE executable were translated to C++17 and run locally on Linux x64 with synthetic selectors and a simulated DOS 6.22 profile. The run reached a second INT 21h request with AX=FF00h and DX=0078h. That service remains unresolved. CI uses synthetic inputs only. No playable game build exists.
+**Status** — Eight startup fragments from a privately supplied LE executable ran as compiled C++17 on Linux x64 with simulated DOS, DOS/4G and DPMI responses. The probe stopped before an ES-relative memory access. CI uses synthetic inputs only. No playable game build exists.
 
 | Milestone | Progress |
 |---|---:|
 | Binary analysis and reproducible inventory | 30% |
 | LE loader and fixups | 50% |
-| x86 static translation | Four startup fragments tested locally |
-| DOS runtime compatibility | Configurable version reply only |
+| x86 static translation | Eight startup fragments tested locally |
+| DOS runtime compatibility | DOS version, DOS/4G detection and DPMI base lookup |
 | Graphics, audio and input | 0% |
 | Linux build and validation | Native tools and startup probe |
 | Windows build and validation | Native tools and synthetic tests |
@@ -166,7 +166,7 @@ On Linux the following command prints the generated source without writing files
 ./build/x86-emit "b8 00 00 00 00 85 c9 74 05 01 c8 49 75 fb c3"
 ```
 
-The example sums 1 through ECX into EAX modulo 2^32. The test compares inputs 0 through 256 and 100000 with expected results, verifies register preservation and checks a block execution budget. Thirty-four negative cases cover truncated operands, targets outside the buffer, missing returns, indirect calls and overlapping instructions.
+The example sums 1 through ECX into EAX modulo 2^32. The test compares inputs 0 through 256 and 100000 with expected results, verifies register preservation and checks a block execution budget. Thirty-eight negative cases cover truncated operands, targets outside the buffer, missing returns, indirect calls and overlapping instructions.
 
 The emitter accepts a restricted set of encodings for 32-bit register MOV, immediate MOV, LEA, ADD, ADC, SUB, SBB, AND, OR, XOR, CMP, TEST, INC, DEC, short JMP/Jcc, NOP and near RET. It generates direct C++ operations and labels from reachable blocks. An outer RET ends the synthetic function and returns EAX. The optional Zydis build cross-checks instruction boundaries and control flow. Cross-compilation skips running the build-time generator. Only synthetic examples are used.
 
@@ -187,7 +187,9 @@ The generated code stores each continuation on the logical stack and checks it a
 - `translated-imul` checks signed immediate extension, read-only sources, partial destinations and overflow.
 - `translated-dos` checks direct accumulator transfers, virtual IF and DOS version responses.
 - `translated-fragment` checks both exits of a short conditional jump.
-- The Zydis CI job builds all twelve generated fixtures and checks decoder agreement.
+- `translated-segments` checks selector transfers, DOS/4G queries and successful and failed DPMI base requests.
+- `translated-es` checks bounded ES loads and stores, including invalid selectors and address overflow.
+- The Zydis CI job builds all fourteen generated fixtures and checks decoder agreement.
 
 The emitter accepts byte, word and dword MOV, arithmetic and comparisons in both ModR/M directions, group 1 immediates (80, 81 and sign-extended 83), immediate register MOV (B0–BF), and TEST (84, 85 and F6/F7 /0). A single 66 prefix selects word operands for supported wide forms. Addresses remain 32-bit and byte register codes 4–7 select AH through BH.
 
@@ -195,7 +197,7 @@ The emitter supports implicit accumulator forms of MUL, IMUL, DIV and IDIV (F6/F
 
 LEA computes the effective address without reading memory. A failed read-modify-write leaves the destination and flags unchanged for that instruction. Earlier instructions remain committed.
 
-Indirect calls, alternate return destinations, segment overrides and full program translation remain unsupported. The examples exercise synthetic functions only.
+Indirect calls, alternate return destinations, most segment overrides and full program translation remain unsupported. The examples exercise synthetic functions only.
 
 ## Fragment boundaries and DOS version probe
 
@@ -203,4 +205,13 @@ Indirect calls, alternate return destinations, segment overrides and full progra
 
 INT imm8 ends the fragment with GuestInterrupt carrying the vector and the next offset. CLI and STI update only the virtual interrupt flag. There is no host interrupt delivery, timing model or automatic resumption. Callers must dispatch exits explicitly and cannot resume a pending translated call stack across fragments. Direct accumulator memory transfers A0–A3 and immediate comparisons 3C/3D support byte, word and dword operands with flat 32-bit addresses.
 
-`recomp::dos::reply_version` handles INT 21h with AH=30h and AL=0 or 1. The caller supplies major, minor, OEM and flags. The serial number is zero. Unknown requests return false without modifying the CPU. The private probe used synthetic selectors 8, 16 and 24, a zero-initialized CPU with ESP from the LE stack object, and the profile {6,22,255,0}. The four fragment offsets relative to the LE entry were 0, 159, 250 and 308. This establishes one observed startup path only. Original bytes, relocated images and generated game code stay local.
+`recomp::dos::reply_version` handles INT 21h with AH=30h and AL=0 or 1. The caller supplies major, minor, OEM and flags. The serial number is zero. Unknown requests return false without modifying the CPU.
+
+## Selector and extender probes
+
+The emitter supports 8C selector reads and 8E loads into DS, ES, FS and GS. Memory transfers use two bytes. A 32-bit register destination is zero-extended. Selectors are guest values only. Descriptor validation, privilege checks, automatic segment bases and interrupt delivery remain outside this model.
+
+- [DOS/4G installation check](https://fd.lod.bz/rbil/interrup/dos_extenders/21ff00dx0078.html) uses INT 21h, AX=FF00h and DX=0078h. Pass std::nullopt to reply_dos4g for absent or a GS selector for present, including zero.
+- [DPMI segment base](https://www.delorie.com/djgpp/doc/dpmi/api/310006.html) uses INT 31h, AX=0006h and BX as an exact selector key. The caller supplies the base table. Success clears CF and returns CX:DX. A missing or null selector sets CF and AX=8022h.
+
+The private probe used synthetic selectors 8, 16 and 24, DS=24, ESP from the LE stack object and the DOS profile {6,22,255,0}. With DOS/4G present and GS set to either 0 or 32, the tested fragment offsets relative to the LE entry were 0, 159, 250, 308, 318, 322 and 346. A simulated DS base of zero led to the eighth fragment at offset 357. A synthetic ES window (selector 40, base 0x4000, inclusive limit 255) supplied a test word at offset 44 and execution reached offset 397. Only explicit ES overrides on memory MOV 88–8B are supported, with optional 66 before 26. With DOS/4G absent the fifth fragment branched to offset 374. These observations depend on the simulated environment. Original bytes, relocated images and generated game code stay local.

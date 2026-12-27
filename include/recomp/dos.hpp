@@ -1,5 +1,6 @@
 #pragma once
 #include "recomp/cpu.hpp"
+#include <optional>
 
 namespace recomp::dos {
 struct Version {
@@ -18,6 +19,17 @@ inline bool reply_version(x86::CpuState& c,const x86::GuestInterrupt& event,Vers
     c.set_low8(Register::ebx,0);
     c.set_high8(Register::ebx,request?v.flags:v.oem);
     c.set_low16(Register::ecx,0);
+    return true;
+}
+
+// nullopt means absent. A present extender may report a zero kernel selector.
+inline bool reply_dos4g(x86::CpuState& c,const x86::GuestInterrupt& event,
+                        std::optional<std::uint16_t> kernel) {
+    using x86::Register;
+    if(event.vector!=0x21 || c.low16(Register::eax)!=0xff00 ||
+       c.low16(Register::edx)!=0x0078) return false;
+    c.set_low8(Register::eax,kernel?1:0);
+    if(kernel) c.set_selector(x86::Segment::gs,*kernel);
     return true;
 }
 }

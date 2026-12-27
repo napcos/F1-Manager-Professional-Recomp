@@ -47,11 +47,11 @@ Operand memory_operand(const std::uint8_t* p,std::size_t n) {
     return {pos,expr};
 }
 
-enum class Family { binary, move, product, imul, shift, rotate };
+enum class Family { segment, binary, move, product, imul, shift, rotate };
 struct Operation {
     Family family=Family::binary;
     unsigned kind=0, bytes=4, immediate=0;
-    bool reverse=false;
+    bool reverse=false,es=false;
     std::size_t length=0;
     const char* name=nullptr;
 };
@@ -63,6 +63,15 @@ std::optional<Operation> parse_operation(const std::uint8_t* p,std::size_t n) {
     p+=prefix;
     n-=prefix;
     if(n<2) return {};
+    if(p[0]==0x26) {
+        if(n<3 || p[1]<0x88 || p[1]>0x8b || p[2]>=0xc0) return {};
+        auto a=parse_operation(p+1,n-1);
+        if(!a || (prefix && a->bytes!=4)) return {};
+        a->es=true;
+        if(prefix) a->bytes=2;
+        a->length+=1+prefix;
+        return a;
+    }
     const bool escaped=p[0]==0x0f;
     if(escaped) {
         if(n<3 || p[1]!=0xaf) return {};
@@ -72,8 +81,14 @@ std::optional<Operation> parse_operation(const std::uint8_t* p,std::size_t n) {
     const unsigned op=p[0],ext=(p[1]>>3)&7;
     Operation a;
     a.bytes=(op&1)?(prefix?2:4):1;
-    if(prefix && a.bytes==1) return {};
-    if(op<=0x3b && (op&7)<=3) {
+    if(op==0x8c || op==0x8e) {
+        if(ext>=6 || (op==0x8e && (ext==1 || ext==2))) return {};
+        a.family=Family::segment;
+        a.name="mov";
+        a.kind=ext;
+        a.bytes=(op==0x8c && p[1]>=0xc0 && !prefix)?4:2;
+    } else if(prefix && a.bytes==1) return {};
+    else if(op<=0x3b && (op&7)<=3) {
         a.kind=op>>3;
         a.reverse=(op&2)!=0;
     } else if(op==0x80 || op==0x81 || op==0x83) {
@@ -213,15 +228,26 @@ void emit_operation(std::ostream& out,const std::uint8_t* p,std::size_t length) 
     }
     const auto a=parse_operation(p,length).value();
     if(op==0x66) {++p; --length;}
-    if(p[0]==0x0f) {++p; --length;}
+    if(a.es || p[0]==0x0f) {++p; --length;}
     const bool memory=p[1]<0xc0,store=memory && !a.reverse;
     const auto width=a.bytes==1?"Width::byte":a.bytes==2?"Width::word":"Width::dword";
     const auto bits=std::to_string(a.bytes*8);
     const auto dest=a.reverse?p[1]>>3:p[1];
     out<<"    {\n";
-    if(memory) out<<"        const auto address="<<memory_operand(p,length).address<<";\n";
+    if(a.es) out<<"        const auto address=c.es_address("<<memory_operand(p,length).address
+                <<", "<<a.bytes<<"u);\n";
+    else if(memory) out<<"        const auto address="<<memory_operand(p,length).address<<";\n";
     std::string lhs=memory?"mem.read"+bits+"(address)":read_reg(p[1],a.bytes);
     std::string rhs=read_reg(p[1]>>3,a.bytes);
+    if(a.family==Family::segment) {
+        constexpr const char* names[]={"es","cs","ss","ds","fs","gs"};
+        const auto segment=std::string("Segment::")+names[a.kind];
+        if(p[0]==0x8e) out<<"        c.set_selector("<<segment<<", "<<lhs<<");\n";
+        else if(memory) out<<"        mem.write16(address, c.selector("<<segment<<"));\n";
+        else out<<"        "<<write_reg(p[1],a.bytes)<<"c.selector("<<segment<<"));\n";
+        out<<"    }\n";
+        return;
+    }
     if(a.reverse) std::swap(lhs,rhs);
     if(a.immediate) {
         std::uint32_t value=0;
