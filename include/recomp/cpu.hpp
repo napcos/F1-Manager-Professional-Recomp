@@ -8,6 +8,12 @@ namespace recomp::x86 {
 enum class Register : unsigned { eax, ecx, edx, ebx, esp, ebp, esi, edi };
 enum class Width : unsigned { byte=8, word=16, dword=32 };
 enum class Logic { bit_and, bit_or, bit_xor };
+enum class Shift { shl, shr, sar };
+enum class Rotate { rol, ror, rcl, rcr };
+// Order corresponds to the low nibble of the x86 Jcc condition encoding.
+enum class Condition : unsigned {
+    o, no, b, ae, e, ne, be, a, s, ns, p, np, l, ge, le, g
+};
 namespace flag {
 constexpr std::uint32_t cf=1u<<0, pf=1u<<2, af=1u<<4, zf=1u<<6,
                         sf=1u<<7, df=1u<<10, of=1u<<11;
@@ -40,6 +46,12 @@ std::uint32_t sub(CpuState&,Width,std::uint32_t,std::uint32_t,bool borrow=false)
 std::uint32_t logic(CpuState&,Width,Logic,std::uint32_t,std::uint32_t);
 std::uint32_t inc(CpuState&,Width,std::uint32_t);
 std::uint32_t dec(CpuState&,Width,std::uint32_t);
+// Undefined flags are preserved as a deterministic software policy.
+std::uint32_t shift(CpuState&,Width,Shift,std::uint32_t,unsigned count);
+std::uint32_t rotate(CpuState&,Width,Rotate,std::uint32_t,unsigned count);
+void compare(CpuState&,Width,std::uint32_t,std::uint32_t);
+void test_bits(CpuState&,Width,std::uint32_t,std::uint32_t);
+bool condition(const CpuState&,Condition);
 void push32(CpuState&,GuestMemory&,std::uint32_t);
 std::uint32_t pop32(CpuState&,const GuestMemory&);
 }
