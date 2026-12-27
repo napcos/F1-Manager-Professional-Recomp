@@ -120,7 +120,7 @@ Sixteen additional portable tests passed with GCC and with ASan/UBSan (leak dete
 
 ## Integer multiply/divide and x87 data-state
 
-Generic 8/16/32-bit MUL/IMUL and DIV/IDIV helpers use fixed-width integers for double-width products and dividends. The accumulator forms model AX, DX:AX and EDX:EAX, including partial-register preservation. MUL/IMUL update CF/OF, preserving undefined arithmetic flags by software policy; DIV/IDIV preserve undefined flags and reject zero divisors and quotient overflow before modifying registers. Signed division uses unsigned magnitudes to avoid native signed overflow even at INT64_MIN / -1. The multiply helper models the implicit-accumulator forms, not every IMUL encoding.
+Generic 8/16/32-bit MUL/IMUL and DIV/IDIV helpers use fixed-width integers for double-width products and dividends. The accumulator forms model AX, DX:AX and EDX:EAX, including partial-register preservation. MUL/IMUL update CF/OF, preserving undefined arithmetic flags by software policy; DIV/IDIV preserve undefined flags and reject zero divisors and quotient overflow before modifying registers. Signed division uses unsigned magnitudes to avoid native signed overflow even at INT64_MIN / -1. The emitter also uses the low half of the signed product for two- and three-operand IMUL.
 
 The separate `recomp_x87` library stores the extended-precision payload as an explicit 64-bit significand plus 16-bit sign/exponent, with 10-byte little-endian serialization, physical register tags, TOP, control word storage, and checked push/pop. It does not depend on host `long double`. The control word reset value and tag layout follow [Intel's x87 architecture description](https://cdrdv2-public.intel.com/671200/325462-sdm-vol-1-2abcd-3abcd.pdf). The checked stack is not an implementation of architectural FLD/FST, exception masks, or x87 floating-point arithmetic. The separate arithmetic helpers are described below.
 
@@ -166,7 +166,7 @@ On Linux the following command prints the generated source without writing files
 ./build/x86-emit "b8 00 00 00 00 85 c9 74 05 01 c8 49 75 fb c3"
 ```
 
-The example sums 1 through ECX into EAX modulo 2^32. The test compares inputs 0 through 256 and 100000 with expected results, verifies register preservation and checks a block execution budget. Twenty-three negative cases cover truncated operands, targets outside the buffer, missing returns, indirect calls and overlapping instructions.
+The example sums 1 through ECX into EAX modulo 2^32. The test compares inputs 0 through 256 and 100000 with expected results, verifies register preservation and checks a block execution budget. Twenty-eight negative cases cover truncated operands, targets outside the buffer, missing returns, indirect calls and overlapping instructions.
 
 The emitter accepts a restricted set of encodings for 32-bit register MOV, immediate MOV, LEA, ADD, ADC, SUB, SBB, AND, OR, XOR, CMP, TEST, INC, DEC, short JMP/Jcc, NOP and near RET. It generates direct C++ operations and labels from reachable blocks. An outer RET ends the synthetic function and returns EAX. The optional Zydis build cross-checks instruction boundaries and control flow. Cross-compilation skips running the build-time generator. Only synthetic examples are used.
 
@@ -183,12 +183,14 @@ The generated code stores each continuation on the logical stack and checks it a
 - `translated-widths` checks AH, CX, unaligned memory, signed shifts and counts from 0 to 63.
 - `translated-products` checks byte division faults and signed word arithmetic with a negative remainder.
 - `translated-wide` checks EDX:EAX against an independent 64-bit calculation.
-- The Zydis CI job builds all eight generated fixtures and checks decoder agreement.
+- `translated-rotate` chains carry across byte and word rotates, then checks dword rotation for 64 CL values.
+- `translated-imul` checks signed immediate extension, read-only sources, partial destinations and overflow.
+- The Zydis CI job builds all ten generated fixtures and checks decoder agreement.
 
 The emitter accepts byte, word and dword MOV, arithmetic and comparisons in both ModR/M directions, group 1 immediates (80, 81 and sign-extended 83), immediate register MOV (B0–BF), and TEST (84, 85 and F6/F7 /0). A single 66 prefix selects word operands for supported wide forms. Addresses remain 32-bit and byte register codes 4–7 select AH through BH.
 
-MUL, IMUL, DIV and IDIV use the implicit accumulator forms (F6/F7 /4–7). A zero divisor or quotient overflow raises DivideError before updating the accumulator pair. SHL, SHR and SAR accept counts of one, CL or an immediate byte (D0–D3, C0/C1). All three operand widths use the same x64 runtime.
+The emitter supports implicit accumulator forms of MUL, IMUL, DIV and IDIV (F6/F7 /4–7). IMUL also supports 16- and 32-bit register destinations with a register or memory source (0F AF), plus immediate forms (69 and sign-extended 6B). A zero divisor or quotient overflow raises DivideError before updating the accumulator pair. ROL, ROR, RCL, RCR, SHL, SHR and SAR accept counts of one, CL or an immediate byte (D0–D3, C0/C1). All three operand widths use the same x64 runtime.
 
 LEA computes the effective address without reading memory. A failed read-modify-write leaves the destination and flags unchanged for that instruction. Earlier instructions remain committed.
 
-Indirect calls, alternate return destinations, segment overrides, multi-operand IMUL and full program translation remain unsupported. The examples exercise synthetic functions only.
+Indirect calls, alternate return destinations, segment overrides and full program translation remain unsupported. The examples exercise synthetic functions only.

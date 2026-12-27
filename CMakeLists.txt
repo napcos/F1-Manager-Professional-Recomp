@@ -150,7 +150,12 @@ if(BUILD_TESTING AND NOT CMAKE_CROSSCOMPILING)
         "f6 e3 f6 f1 66 f7 2e 66 f7 7e 02 c3")
     translated_fixture(translated-wide tests/test_wide.cpp
         "f7 e3 f7 f1 c3")
-    foreach(bad IN ITEMS "66" "66b801" "6681c001" "f6" "66f774" "c1e0" "d3f0c3" "66d1"
+    translated_fixture(translated-rotate tests/test_rotate.cpp
+        "d0 03 c0 d4 01 66 d1 da d3 ce c3")
+    translated_fixture(translated-imul tests/test_imul.cpp
+        "66 6b 0b fd 69 53 02 00 01 00 00 0f af c6 c3")
+    foreach(bad IN ITEMS "0faf" "660faf04" "6b03" "69c00200" "c00b"
+        "66" "66b801" "6681c001" "f6" "66f774" "c1e0" "d3f0c3" "66d1"
         "8dc0c3" "834304" "8103000000" "f7030102" "f713c3" "8b04" "8b45" "8b050000" "8b8400" "b801" "eb7f" "90" "e87f000000c3" "ebff" "ffd0c3")
         add_test(NAME reject-${bad} COMMAND x86-emit "${bad}")
         set_tests_properties(reject-${bad} PROPERTIES WILL_FAIL TRUE)

@@ -47,7 +47,7 @@ Operand memory_operand(const std::uint8_t* p,std::size_t n) {
     return {pos,expr};
 }
 
-enum class Family { binary, move, product, shift };
+enum class Family { binary, move, product, imul, shift, rotate };
 struct Operation {
     Family family=Family::binary;
     unsigned kind=0, bytes=4, immediate=0;
@@ -63,6 +63,12 @@ std::optional<Operation> parse_operation(const std::uint8_t* p,std::size_t n) {
     p+=prefix;
     n-=prefix;
     if(n<2) return {};
+    const bool escaped=p[0]==0x0f;
+    if(escaped) {
+        if(n<3 || p[1]!=0xaf) return {};
+        ++p;
+        --n;
+    }
     const unsigned op=p[0],ext=(p[1]>>3)&7;
     Operation a;
     a.bytes=(op&1)?(prefix?2:4):1;
@@ -80,15 +86,21 @@ std::optional<Operation> parse_operation(const std::uint8_t* p,std::size_t n) {
         a.family=Family::move;
         a.reverse=(op&2)!=0;
         a.name="mov";
+    } else if(escaped || op==0x69 || op==0x6b) {
+        a.family=Family::imul;
+        a.name="imul";
+        a.reverse=true;
+        if(!escaped) a.immediate=op==0x69?a.bytes:1;
     } else if((op==0xf6 || op==0xf7) && ext>=4) {
         constexpr const char* names[]={"mul","imul","div","idiv"};
         a.family=Family::product;
         a.kind=ext-4;
         a.name=names[a.kind];
     } else if((op==0xc0 || op==0xc1 || (op>=0xd0 && op<=0xd3)) &&
-              (ext==4 || ext==5 || ext==7)) {
-        a.family=Family::shift;
-        a.name=ext==4?"shl":ext==5?"shr":"sar";
+              ext!=6) {
+        constexpr const char* names[]={"rol","ror","rcl","rcr","shl","shr",nullptr,"sar"};
+        a.family=ext<4?Family::rotate:Family::shift;
+        a.name=names[ext];
         if(op<=0xc1) a.immediate=1;
     } else return {};
     if(a.family==Family::binary) {
@@ -97,7 +109,7 @@ std::optional<Operation> parse_operation(const std::uint8_t* p,std::size_t n) {
     }
     a.length=(p[1]>=0xc0?2u:memory_operand(p,n).length)+a.immediate;
     if(a.length>n) return {};
-    a.length+=prefix;
+    a.length+=prefix+unsigned(escaped);
     return a;
 }
 
@@ -174,6 +186,7 @@ void emit_operation(std::ostream& out,const std::uint8_t* p,std::size_t length) 
     }
     const auto a=parse_operation(p,length).value();
     if(op==0x66) {++p; --length;}
+    if(p[0]==0x0f) {++p; --length;}
     const bool memory=p[1]<0xc0,store=memory && !a.reverse;
     const auto width=a.bytes==1?"Width::byte":a.bytes==2?"Width::word":"Width::dword";
     const auto bits=std::to_string(a.bytes*8);
@@ -187,7 +200,8 @@ void emit_operation(std::ostream& out,const std::uint8_t* p,std::size_t length) 
         std::uint32_t value=0;
         for(unsigned i=0;i<a.immediate;++i)
             value|=std::uint32_t(p[length-a.immediate+i])<<(8*i);
-        if(p[0]==0x83 && value>=128) value|=0xffffff00u;
+        if((p[0]==0x83 || p[0]==0x6b) && value>=128) value|=0xffffff00u;
+        if(a.family==Family::imul) lhs=rhs; // Source is r/m, not the old destination.
         rhs=std::to_string(value)+"u";
     }
     if(a.family==Family::product) {
@@ -195,9 +209,12 @@ void emit_operation(std::ostream& out,const std::uint8_t* p,std::size_t length) 
            <<", Signedness::"<<((a.kind&1)?"signed_value":"unsigned_value")<<", "<<lhs<<");\n    }\n";
         return;
     }
-    if(a.family==Family::shift && !a.immediate)
+    if((a.family==Family::shift || a.family==Family::rotate) && !a.immediate)
         rhs=p[0]>=0xd2?"c.low8(Register::ecx)":"1u";
-    if(a.family==Family::move) {
+    if(a.family==Family::imul) {
+        out<<"        const auto result=multiply(c, "<<width<<", Signedness::signed_value, "
+           <<lhs<<", "<<rhs<<").low;\n";
+    } else if(a.family==Family::move) {
         out<<"        const auto result="<<rhs<<";\n";
     } else {
         out<<"        const auto lhs="<<lhs<<";\n        const auto rhs="<<rhs<<";\n";
@@ -208,9 +225,11 @@ void emit_operation(std::ostream& out,const std::uint8_t* p,std::size_t length) 
         // A faulting store must not publish the arithmetic flags.
         if(store) out<<"        CpuState staged=c;\n";
         constexpr const char* fn[]={"add","logic","add","sub","logic","sub","logic"};
-        out<<"        const auto result="<<(a.family==Family::shift?"shift":fn[a.kind])
+        out<<"        const auto result="<<(a.family==Family::shift?"shift":
+            a.family==Family::rotate?"rotate":fn[a.kind])
            <<"("<<(store?"staged":"c")<<", "<<width<<", ";
         if(a.family==Family::shift) out<<"Shift::"<<a.name<<", ";
+        if(a.family==Family::rotate) out<<"Rotate::"<<a.name<<", ";
         if(a.kind==1) out<<"Logic::bit_or, ";
         if(a.kind==4) out<<"Logic::bit_and, ";
         if(a.kind==6) out<<"Logic::bit_xor, ";
