@@ -4,7 +4,7 @@ Independent static recompilation research project targeting native Linux and Win
 
 ## Progress
 
-**Status:** preliminary generic LE tooling; 39 checks passed (26 LE + 12 generic scanner + 1 native ABI check) on Linux with GCC (C++17); CMake and Windows builds are not yet verified. Percentages are estimates of research milestones, not game compatibility.
+**Status:** preliminary generic LE tooling; 52 checks passed (26 LE + 12 generic scanner + 13 checked memory + 1 native ABI check) on Linux with GCC (C++17); CMake and Windows builds are not yet verified. Percentages are estimates of research milestones, not game compatibility.
 
 | Milestone | Progress |
 |---|---:|
@@ -97,4 +97,10 @@ The 12 generic scanner tests use a fake backend to exercise the interface; they 
 
 All supported build targets must use a native x86-64 ABI with 64-bit pointers. The CMake configuration checks the compiler target and pointer width; the shared public headers also reject i386, x32 and non-x86-64 architectures. 32-bit addresses used in LE metadata are guest values stored in fixed-width integers, not host pointers. No 32-bit compatibility library is intended to be required. Dependencies such as Zydis must be built for x64 too.
 
-Local GCC verification: LE tool and all three test executables are ELF64 x86-64; the LE tool links against the native 64-bit system libraries reported by ldd. An attempted -m32 syntax-only compilation of the host guard correctly failed. The Windows PE32+ build and optional Zydis backend remain unverified locally. The GitHub Actions matrix configures Linux and Windows x64 builds with the default dependency-free tools and tests; results must be checked before claiming Windows validation.
+Local GCC verification: LE tool and all three test executables are ELF64 x86-64; the LE tool links against the native 64-bit system libraries reported by ldd. An attempted -m32 syntax-only compilation of the host guard correctly failed. Both Windows x64 and Linux x64 build and test jobs for commit 9da27ce succeeded in GitHub Actions run 52167805158. The optional Zydis backend remains unverified. The GitHub Actions matrix configures Linux and Windows x64 builds with the default dependency-free tools and tests; results must be checked before claiming Windows validation.
+
+## Checked logical memory model
+
+The new `recomp_memory` C++17 library uses a sparse map of 32-bit logical addresses with native x64 storage. It supports explicit zero-initialized or data-initialized regions, read-only/read-write permissions, little-endian 8/16/32-bit accesses, adjacent-region accesses, unmapping, and a configurable memory budget. Out-of-range, overlapping, unmapped, and prohibited accesses fail explicitly; writes are preflighted so an invalid cross-region write does not partially modify memory. No guest address is reinterpreted as a native pointer and no executable host memory is allocated.
+
+The 13 new synthetic tests passed locally via GCC on x86-64, also with address and undefined-behavior sanitizers (leak detection disabled due to the execution environment). The previous 39 checks also passed. Linux and Windows CI for the new memory module must be checked separately. It is an independent generic component and has not been connected to any proprietary game code or execution engine.
