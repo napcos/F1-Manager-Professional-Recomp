@@ -104,6 +104,105 @@ std::uint32_t dec(CpuState& c,Width w,std::uint32_t value) {
     commit(c,cf,flag::cf);
     return r;
 }
+std::uint32_t shift(CpuState& c,Width w,Shift op,std::uint32_t value,unsigned count) {
+    const auto n=bits(w);
+    const auto m=mask(n);
+    const auto sign=std::uint32_t{1}<<(n-1);
+    auto r=value&m;
+    const auto original=r;
+    count&=31u;
+    if (op!=Shift::shl && op!=Shift::shr && op!=Shift::sar)
+        throw std::invalid_argument("Invalid shift operation");
+    if (!count) return r;
+    bool cf=false;
+    for (unsigned i=0;i<count;++i) {
+        switch(op) {
+            case Shift::shl:cf=(r&sign)!=0;r=(r<<1)&m;break;
+            case Shift::shr:cf=(r&1)!=0;r>>=1;break;
+            case Shift::sar:cf=(r&1)!=0;r=(r>>1)|(r&sign);break;
+        }
+    }
+    auto f=common_flags(r,n);
+    auto update=flag::zf|flag::sf|flag::pf;
+    // CF is undefined for SHL/SHR counts at least as large as the operand.
+    if (op==Shift::sar || count<n) {
+        update|=flag::cf;
+        if(cf) f|=flag::cf;
+    }
+    if(count==1) {
+        update|=flag::of;
+        const bool overflow=op==Shift::shl?((r&sign)!=0)!=cf:
+                            op==Shift::shr?(original&sign)!=0:false;
+        if(overflow) f|=flag::of;
+    }
+    commit(c,f,update);
+    return r;
+}
+std::uint32_t rotate(CpuState& c,Width w,Rotate op,std::uint32_t value,unsigned count) {
+    const auto n=bits(w);
+    const auto m=mask(n);
+    const auto sign=std::uint32_t{1}<<(n-1);
+    auto r=value&m;
+    count&=31u;
+    if (op!=Rotate::rol && op!=Rotate::ror && op!=Rotate::rcl && op!=Rotate::rcr)
+        throw std::invalid_argument("Invalid rotate operation");
+    if (!count) return r;
+    const bool through=op==Rotate::rcl || op==Rotate::rcr;
+    const auto effective=count%(through?n+1:n);
+    if(through && !effective) return r;
+    bool cf=c.has(flag::cf);
+    for(unsigned i=0;i<effective;++i) {
+        bool outgoing=false;
+        switch(op) {
+            case Rotate::rol:outgoing=(r&sign)!=0;r=((r<<1)&m)|unsigned(outgoing);break;
+            case Rotate::ror:outgoing=(r&1)!=0;r=(r>>1)|(outgoing?sign:0u);break;
+            case Rotate::rcl:outgoing=(r&sign)!=0;r=((r<<1)&m)|unsigned(cf);break;
+            case Rotate::rcr:outgoing=(r&1)!=0;r=(r>>1)|(cf?sign:0u);break;
+        }
+        cf=outgoing;
+    }
+    // Ordinary rotates refresh CF even when rotating by a full operand width.
+    if(!through) cf=op==Rotate::rol?(r&1)!=0:(r&sign)!=0;
+    auto f=cf?flag::cf:0u;
+    auto update=flag::cf;
+    if(count==1) {
+        update|=flag::of;
+        const bool msb=(r&sign)!=0;
+        const bool other=(op==Rotate::rol||op==Rotate::rcl)?cf:(r&(sign>>1))!=0;
+        if(msb!=other) f|=flag::of;
+    }
+    commit(c,f,update);
+    return r;
+}
+void compare(CpuState& c,Width w,std::uint32_t a,std::uint32_t b) {
+    (void)sub(c,w,a,b);
+}
+void test_bits(CpuState& c,Width w,std::uint32_t a,std::uint32_t b) {
+    (void)logic(c,w,Logic::bit_and,a,b);
+}
+bool condition(const CpuState& c,Condition cc) {
+    const bool of=c.has(flag::of),cf=c.has(flag::cf),zf=c.has(flag::zf);
+    const bool sf=c.has(flag::sf),pf=c.has(flag::pf);
+    switch(cc) {
+        case Condition::o:return of;
+        case Condition::no:return !of;
+        case Condition::b:return cf;
+        case Condition::ae:return !cf;
+        case Condition::e:return zf;
+        case Condition::ne:return !zf;
+        case Condition::be:return cf||zf;
+        case Condition::a:return !cf&&!zf;
+        case Condition::s:return sf;
+        case Condition::ns:return !sf;
+        case Condition::p:return pf;
+        case Condition::np:return !pf;
+        case Condition::l:return sf!=of;
+        case Condition::ge:return sf==of;
+        case Condition::le:return zf||sf!=of;
+        case Condition::g:return !zf&&sf==of;
+    }
+    throw std::invalid_argument("Invalid branch condition");
+}
 void push32(CpuState& c,GuestMemory& m,std::uint32_t value) {
     const auto next=c.get(Register::esp)-std::uint32_t{4};
     m.write32(next,value);
