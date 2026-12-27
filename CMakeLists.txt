@@ -162,6 +162,8 @@ if(BUILD_TESTING AND NOT CMAKE_CROSSCOMPILING)
         "66 8c ee 8c 07 8e 27 8c e1 66 8c db 66 b8 06 00 cd 31")
     translated_fixture(translated-es tests/test_es.cpp
         "66 26 8b 43 06 26 89 03 c3")
+    translated_fixture(translated-scan tests/test_scan.cpp
+        "66 26 8c 5b 04 3e b8 07 00 00 00 fc f3 ae c3")
     foreach(bad IN ITEMS "8ec8c3" "8ed0c3" "8cf0c3" "668e04"
         "cd" "66a30102" "a00000" "663d00" "3c" "3d000000"
         "0faf" "660faf04" "6b03" "69c00200" "c00b"

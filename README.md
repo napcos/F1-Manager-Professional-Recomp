@@ -4,7 +4,7 @@ Independent static recompilation research project targeting native Linux and Win
 
 ## Progress
 
-**Status** — Eight startup fragments from a privately supplied LE executable ran as compiled C++17 on Linux x64 with simulated DOS, DOS/4G and DPMI responses. The probe stopped before an ES-relative memory access. CI uses synthetic inputs only. No playable game build exists.
+**Status** — Eight startup fragments from a privately supplied LE executable ran as compiled C++17 on Linux x64 with simulated DOS, DOS/4G and DPMI responses. A ninth fragment reached offset 482 only with an experimental two-byte write permission override in the private guest copy. CI uses synthetic inputs only. No playable game build exists.
 
 | Milestone | Progress |
 |---|---:|
@@ -189,7 +189,8 @@ The generated code stores each continuation on the logical stack and checks it a
 - `translated-fragment` checks both exits of a short conditional jump.
 - `translated-segments` checks selector transfers, DOS/4G queries and successful and failed DPMI base requests.
 - `translated-es` checks bounded ES loads and stores, including invalid selectors and address overflow.
-- The Zydis CI job builds all fourteen generated fixtures and checks decoder agreement.
+- `translated-scan` checks ES selector stores, forward and reverse byte scans, zero count and budget exhaustion.
+- The Zydis CI job builds all fifteen generated fixtures and checks decoder agreement.
 
 The emitter accepts byte, word and dword MOV, arithmetic and comparisons in both ModR/M directions, group 1 immediates (80, 81 and sign-extended 83), immediate register MOV (B0–BF), and TEST (84, 85 and F6/F7 /0). A single 66 prefix selects word operands for supported wide forms. Addresses remain 32-bit and byte register codes 4–7 select AH through BH.
 
@@ -214,4 +215,6 @@ The emitter supports 8C selector reads and 8E loads into DS, ES, FS and GS. Memo
 - [DOS/4G installation check](https://fd.lod.bz/rbil/interrup/dos_extenders/21ff00dx0078.html) uses INT 21h, AX=FF00h and DX=0078h. Pass std::nullopt to reply_dos4g for absent or a GS selector for present, including zero.
 - [DPMI segment base](https://www.delorie.com/djgpp/doc/dpmi/api/310006.html) uses INT 31h, AX=0006h and BX as an exact selector key. The caller supplies the base table. Success clears CF and returns CX:DX. A missing or null selector sets CF and AX=8022h.
 
-The private probe used synthetic selectors 8, 16 and 24, DS=24, ESP from the LE stack object and the DOS profile {6,22,255,0}. With DOS/4G present and GS set to either 0 or 32, the tested fragment offsets relative to the LE entry were 0, 159, 250, 308, 318, 322 and 346. A simulated DS base of zero led to the eighth fragment at offset 357. A synthetic ES window (selector 40, base 0x4000, inclusive limit 255) supplied a test word at offset 44 and execution reached offset 397. Only explicit ES overrides on memory MOV 88–8B are supported, with optional 66 before 26. With DOS/4G absent the fifth fragment branched to offset 374. These observations depend on the simulated environment. Original bytes, relocated images and generated game code stay local.
+The private probe used synthetic selectors 8, 16 and 24, DS=24, ESP from the LE stack object and the DOS profile {6,22,255,0}. With DOS/4G present and GS set to either 0 or 32, the tested fragment offsets relative to the LE entry were 0, 159, 250, 308, 318, 322 and 346. A simulated DS base of zero led to the eighth fragment at offset 357. A synthetic ES window (selector 40, base 0x4000, inclusive limit 255) supplied a test word at offset 44 and execution reached offset 397. Explicit ES overrides on memory MOV 88–8C are supported, with optional 66 before 26. With DOS/4G absent the fifth fragment branched to offset 374. These observations depend on the simulated environment. Original bytes, relocated images and generated game code stay local.
+
+The emitter supports CLD, STD, REPE SCASB, and an inert DS prefix on immediate register MOV. Each scan comparison consumes one extra budget unit. Two explicit ES windows allow selector changes. In a private probe with an empty command tail, the ninth fragment attempted a selector write to read-only object 1 at offset 0x119cd9. Default permissions rejected it. Allowing just that word in a separate guest copy reached 0x119be6. The loader remains unchanged pending verification of the original DOS mapping.

@@ -50,9 +50,9 @@ public:
     std::uint16_t selector(Segment s) const {return selectors_.at(static_cast<unsigned>(s));}
     void set_selector(Segment s,std::uint16_t value) {selectors_.at(static_cast<unsigned>(s))=value;}
     struct Window {std::uint16_t selector; std::uint32_t base,limit;};
-    Window es_window{};
+    Window es_window{},alternate_es_window{};
     std::uint32_t es_address(std::uint32_t offset,unsigned bytes) const {
-        const auto& w=es_window;
+        const auto& w=selector(Segment::es)==es_window.selector?es_window:alternate_es_window;
         if(!bytes || w.selector<4 || selector(Segment::es)!=w.selector ||
            offset>w.limit || bytes-1>w.limit-offset ||
            std::uint64_t(w.base)+offset+bytes>0x100000000ULL)
@@ -87,6 +87,19 @@ std::uint32_t dec(CpuState&,Width,std::uint32_t);
 std::uint32_t shift(CpuState&,Width,Shift,std::uint32_t,unsigned count);
 std::uint32_t rotate(CpuState&,Width,Rotate,std::uint32_t,unsigned count);
 void compare(CpuState&,Width,std::uint32_t,std::uint32_t);
+// Each completed comparison consumes one unit, including a mismatch.
+inline void repe_scasb(CpuState& c,const GuestMemory& mem,std::size_t& budget) {
+    while(const auto count=c.get(Register::ecx)) {
+        if(!budget) throw std::runtime_error("Scan budget exhausted");
+        const auto pos=c.get(Register::edi);
+        const auto byte=mem.read8(c.es_address(pos,1));
+        compare(c,Width::byte,c.low8(Register::eax),byte);
+        c.set(Register::edi,c.has(flag::df)?pos-1u:pos+1u);
+        c.set(Register::ecx,count-1u);
+        --budget;
+        if(!c.has(flag::zf)) break;
+    }
+}
 void test_bits(CpuState&,Width,std::uint32_t,std::uint32_t);
 bool condition(const CpuState&,Condition);
 Product multiply(CpuState&,Width,Signedness,std::uint32_t,std::uint32_t);

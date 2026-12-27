@@ -64,9 +64,9 @@ std::optional<Operation> parse_operation(const std::uint8_t* p,std::size_t n) {
     n-=prefix;
     if(n<2) return {};
     if(p[0]==0x26) {
-        if(n<3 || p[1]<0x88 || p[1]>0x8b || p[2]>=0xc0) return {};
+        if(n<3 || p[1]<0x88 || p[1]>0x8c || p[2]>=0xc0) return {};
         auto a=parse_operation(p+1,n-1);
-        if(!a || (prefix && a->bytes!=4)) return {};
+        if(!a || (prefix && a->bytes!=4 && p[1]!=0x8c)) return {};
         a->es=true;
         if(prefix) a->bytes=2;
         a->length+=1+prefix;
@@ -131,6 +131,9 @@ std::optional<Operation> parse_operation(const std::uint8_t* p,std::size_t n) {
 std::optional<Decoded> subset(const std::uint8_t* p,std::size_t n) {
     if(!n) return {};
     const auto op=p[0];
+    if(op==0xfc || op==0xfd) return Decoded{1,op==0xfc?"cld":"std"};
+    if(op==0xf3 && n>=2 && p[1]==0xae) return Decoded{2,"scasb"};
+    if(op==0x3e && n>=6 && p[1]>=0xb8 && p[1]<=0xbf) return Decoded{6,"mov"};
     if(op==0x3c && n>=2) return Decoded{2,"cmp"};
     if(op==0x3d && n>=5) return Decoded{5,"cmp"};
     if(op==0x66 && n>=4 && p[1]==0x3d) return Decoded{4,"cmp"};
@@ -178,6 +181,18 @@ std::string write_reg(unsigned code,unsigned bytes) {
 void emit_operation(std::ostream& out,const std::uint8_t* p,std::size_t length) {
     const auto op=p[0];
     if(op==0x90) return;
+    if(op==0xfc || op==0xfd) {
+        out<<"    c.eflags "<<(op==0xfc?"&= ~":"|= ")<<"flag::df;\n";
+        return;
+    }
+    if(op==0xf3) {
+        out<<"    repe_scasb(c, mem, budget);\n";
+        return;
+    }
+    if(op==0x3e) {
+        emit_operation(out,p+1,length-1);
+        return;
+    }
     if(op==0xfa || op==0xfb) {
         out<<"    c.eflags "<<(op==0xfa?"&= ~":"|= ")<<"flag::interrupt_enable;\n";
         return;
