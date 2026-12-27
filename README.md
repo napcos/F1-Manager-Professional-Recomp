@@ -4,12 +4,12 @@ Independent static recompilation research project targeting native Linux and Win
 
 ## Progress
 
-**Status** — 126 portable checks passed locally on Linux x64, plus two native hardware comparisons. The previous revision passed Linux and Windows CI. The roadmap tracks game milestones separately from tool builds.
+**Status** — 143 portable checks passed locally on Linux x64, plus two native hardware comparisons. The relocation revision passed Linux x64, Windows x64 and the separate Ubuntu Zydis job in [run 52170278486](https://github.com/napcos/F1-Manager-Professional-Recomp/actions/runs/52170278486). The roadmap tracks game milestones separately from tool builds.
 
 | Milestone | Progress |
 |---|---:|
 | Binary analysis and reproducible inventory | 30% |
-| LE loader and fixups | 30% |
+| LE loader and fixups | 50% |
 | x86 static translation | 0% |
 | DOS runtime compatibility | 0% |
 | Graphics, audio and input | 0% |
@@ -36,7 +36,7 @@ The Python prototypes have been replaced by C++17 source. No Python or third-par
 - `src/sha256.cpp`: portable SHA-256.
 - `src/fixups.cpp`: bounded, read-only internal-record decoder.
 - `src/main.cpp`: unified CLI.
-- `tests/test_le.cpp`: twenty-six synthetic tests.
+- `tests/test_le.cpp`: forty-three synthetic tests.
 - `CMakeLists.txt`: cross-platform build configuration.
 
 ### Build on Linux (Arch/CachyOS)
@@ -70,11 +70,12 @@ ctest --test-dir build -C Release --output-on-failure
 ./build/le-tool fixups program.exe
 ./build/le-tool records program.exe
 ./build/le-tool load program.exe output
+./build/le-tool relocate program.exe relocated-output
 ```
 
 The Windows executable may be located at `build/Release/le-tool.exe` with a multi-configuration generator.
 
-Fixup inspection reports boundaries and record byte counts. The records command decodes plain internal object references with 8/16-bit object ordinals, 16/32-bit encoded target offsets, selector-only forms, signed source offsets and source lists. Imported targets, chains, additive forms and entry-table references are not implemented and fail explicitly. The decoder does not modify any executable or apply fixups. Record field layout reference: [IBM OS/2 LX format description, section 3.13](https://www.os2site.com/sw/dev/info/lxomf.pdf); only the shared internal-record subset is implemented and LE-specific validation remains incomplete. The loader only supports ordinary and zero-filled pages and does not apply relocations. All tests use synthetic data; no native game executable or actual game compatibility has been verified. This is format-generic tooling, not a reconstruction of game logic or assets. Keep original input and generated object images out of Git.
+Fixup inspection reports boundaries and record byte counts. The records command decodes plain internal object references with 8/16-bit object ordinals, 16/32-bit encoded target offsets, selector-only forms, signed source offsets and source lists. Imported targets, chains, additive forms and entry-table references are not implemented and fail explicitly. The records command is read-only. Record field layout reference: [IBM OS/2 LX format description, section 3.13](https://www.os2site.com/sw/dev/info/lxomf.pdf); only the shared internal-record subset is implemented and LE-specific validation remains incomplete. The load command keeps the original unrelocated behavior. The separate relocate command applies the supported flat subset. Portable LE unit tests use synthetic data; no native game executable or actual game compatibility has been verified. This is format-generic tooling, not a reconstruction of game logic or assets. Keep original input and generated object images out of Git.
 
 ## Optional x86 instruction scanner
 
@@ -91,13 +92,13 @@ ctest --test-dir build-zydis --output-on-failure
 ./build-zydis/x86-tool "90 b8 01 00 00 00 c3"
 ```
 
-The 12 generic scanner tests use a fake backend to exercise the interface; they do not validate actual x86 decoding. The 26 existing LE tests also passed via GCC. The optional Zydis adapter and its integration test were written but could not be linked or executed in the current environment because CMake and Zydis were unavailable. No native game executable has been generated.
+The 12 generic scanner tests use a fake backend to exercise the interface; they do not validate actual x86 decoding. Ubuntu 24.04 CI now installs libzydis-dev and verifies the actual decoder with NOP, MOV, RET and truncated input. This check is separate from the default Windows and Linux builds.
 
 ## Native x86-64 architecture requirement
 
 All supported build targets must use a native x86-64 ABI with 64-bit pointers. The CMake configuration checks the compiler target and pointer width; the shared public headers also reject i386, x32 and non-x86-64 architectures. 32-bit addresses used in LE metadata are guest values stored in fixed-width integers, not host pointers. No 32-bit compatibility library is intended to be required. Dependencies such as Zydis must be built for x64 too.
 
-Local GCC verification: LE tool and all three test executables are ELF64 x86-64; the LE tool links against the native 64-bit system libraries reported by ldd. An attempted -m32 syntax-only compilation of the host guard correctly failed. Both Windows x64 and Linux x64 build and test jobs for commit 9da27ce succeeded in GitHub Actions run 52167805158. The optional Zydis backend remains unverified. The GitHub Actions matrix configures Linux and Windows x64 builds with the default dependency-free tools and tests; results must be checked before claiming Windows validation.
+Local GCC verification: LE tool and all three test executables are ELF64 x86-64; the LE tool links against the native 64-bit system libraries reported by ldd. An attempted -m32 syntax-only compilation of the host guard correctly failed. Both Windows x64 and Linux x64 build and test jobs for commit 9da27ce succeeded in GitHub Actions run 52167805158. The optional Zydis backend has since passed the dedicated Ubuntu CI job. The GitHub Actions matrix configures Linux and Windows x64 builds with the default dependency-free tools and tests; results must be checked before claiming Windows validation.
 
 ## Checked logical memory model
 
@@ -132,3 +133,11 @@ The C++17 helpers in `src/x87_math.cpp` operate on explicit Extended80 values. T
 Unsupported operands, division by zero, reserved precision and results outside the normalized range raise C++ errors. NaNs, infinities, subnormals, architectural exception handling and x87 status flag updates remain open. No instruction dispatch or game execution is included.
 
 Fifteen portable tests passed with GCC and UBSan. The Linux x64 hardware comparison checked the 10-byte result of 12,288 operations across all supported precision and rounding settings, with a fixed seed and moderate exponents. All matched. This checks result bytes only. The optional native comparison uses GNU-style inline assembly and runs on Linux x86-64.
+
+## Flat LE relocation support
+
+The relocate command builds new object images at their preferred bases. It applies ordinary internal absolute 32-bit and self-relative 32-bit fixups, including source lists and matching duplicate records for page crossings. The input file stays unchanged. Source and target boundaries, object ownership and conflicting writes are checked before output. The library accepts ordinary selector fixups when the caller provides a selector vector indexed by object ordinal minus one. The CLI has no selector table and rejects these records. Alias selectors, segmented pointers, chains, imports and additive forms remain unsupported. Targets outside the declared object are rejected. Only use fresh output directories and keep generated images private.
+
+The 43 synthetic LE checks include 17 relocation tests. The command produces analysis data only. It does not execute or translate code.
+
+A local read-only inspection of the supplied LE sample counted 71,200 records across 352 nonempty pages (71,196 absolute offset records and four selectors). All three object images were assembled in temporary memory using synthetic selectors for a structural check. Actual DOS selector allocation, execution and equivalence remain unverified. No original binary or relocated image is distributed.
