@@ -4,7 +4,7 @@ Independent static recompilation research project targeting native Linux and Win
 
 ## Progress
 
-**Status:** preliminary generic LE tooling; 111 portable checks passed (26 LE + 12 generic scanner + 13 checked memory + 48 CPU + 11 x87 data-state + 1 native ABI check), plus a native Linux verification suite on Linux with GCC (C++17); CMake and Windows builds are not yet verified. Percentages are estimates of research milestones, not game compatibility.
+**Status** — 126 portable checks passed locally on Linux x64, plus two native hardware comparisons. The previous revision passed Linux and Windows CI. The roadmap tracks game milestones separately from tool builds.
 
 | Milestone | Progress |
 |---|---:|
@@ -121,6 +121,14 @@ Sixteen additional portable tests passed with GCC and with ASan/UBSan (leak dete
 
 Generic 8/16/32-bit MUL/IMUL and DIV/IDIV helpers use fixed-width integers for double-width products and dividends. The accumulator forms model AX, DX:AX and EDX:EAX, including partial-register preservation. MUL/IMUL update CF/OF, preserving undefined arithmetic flags by software policy; DIV/IDIV preserve undefined flags and reject zero divisors and quotient overflow before modifying registers. Signed division uses unsigned magnitudes to avoid native signed overflow even at INT64_MIN / -1. The multiply helper models the implicit-accumulator forms, not every IMUL encoding.
 
-The separate `recomp_x87` library stores the extended-precision payload as an explicit 64-bit significand plus 16-bit sign/exponent, with 10-byte little-endian serialization, physical register tags, TOP, control word storage, and checked push/pop. It does not depend on host `long double`. The control word reset value and tag layout follow [Intel's x87 architecture description](https://cdrdv2-public.intel.com/671200/325462-sdm-vol-1-2abcd-3abcd.pdf). The checked stack is not an implementation of architectural FLD/FST, exception masks, or x87 floating-point arithmetic. No floating-point instructions or rounding are implemented yet.
+The separate `recomp_x87` library stores the extended-precision payload as an explicit 64-bit significand plus 16-bit sign/exponent, with 10-byte little-endian serialization, physical register tags, TOP, control word storage, and checked push/pop. It does not depend on host `long double`. The control word reset value and tag layout follow [Intel's x87 architecture description](https://cdrdv2-public.intel.com/671200/325462-sdm-vol-1-2abcd-3abcd.pdf). The checked stack is not an implementation of architectural FLD/FST, exception masks, or x87 floating-point arithmetic. The separate arithmetic helpers are described below.
 
-The 13 additional CPU tests and 11 x87 data-state tests passed locally via GCC and UBSan. The CPU test includes every pair of 8-bit inputs for signed and unsigned multiplication (131,072 operations). New CI results are pending; the previous shift/rotate revision passed Linux and Windows x64. No native game executable has been generated.
+The 13 additional CPU tests and 11 x87 data-state tests passed locally via GCC and UBSan. The CPU test includes every pair of 8-bit inputs for signed and unsigned multiplication (131,072 operations). This revision passed CI in run 52169446273. No native game executable has been generated.
+
+## Finite x87 arithmetic
+
+The C++17 helpers in `src/x87_math.cpp` operate on explicit Extended80 values. They support addition, subtraction, multiplication and division for normalized finite inputs and signed zeros. The implementation uses bounded integer intermediates and selects 24, 53 or 64 significand bits and four rounding directions from the control word. It also converts signed 64-bit integers in both directions. The checked stack helper updates ST(0) only after a successful operation.
+
+Unsupported operands, division by zero, reserved precision and results outside the normalized range raise C++ errors. NaNs, infinities, subnormals, architectural exception handling and x87 status flag updates remain open. No instruction dispatch or game execution is included.
+
+Fifteen portable tests passed with GCC and UBSan. The Linux x64 hardware comparison checked the 10-byte result of 12,288 operations across all supported precision and rounding settings, with a fixed seed and moderate exponents. All matched. This checks result bytes only. The optional native comparison uses GNU-style inline assembly and runs on Linux x86-64.
