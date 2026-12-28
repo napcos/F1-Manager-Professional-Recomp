@@ -2,6 +2,7 @@
 
 #ifdef _WIN32
 #include "input.hpp"
+#include "stretch.hpp"
 
 #define WIN32_LEAN_AND_MEAN
 #ifndef NOMINMAX
@@ -11,13 +12,28 @@
 #include <windowsx.h>
 
 #include <algorithm>
+#include <condition_variable>
 #include <cstdlib>
+#include <mutex>
+#include <thread>
 #include <vector>
 
 namespace {
 HWND handle = nullptr;
-std::vector<std::uint8_t> picture;
-int picture_width = 0, picture_height = 0;
+
+struct Picture {
+    std::vector<std::uint8_t> pixels;
+    int width = 0, height = 0;
+};
+
+// What the game's thread hands to the one that paints.
+struct Shared {
+    std::mutex mutex;
+    std::condition_variable changed;
+    Picture picture;
+    bool repaint = false;
+};
+Shared& shared = *new Shared; // never destroyed: the painter runs until the program ends
 
 // The picture keeps the 4:3 shape of the monitors of the time.
 RECT target() {
@@ -28,28 +44,54 @@ RECT target() {
     return {left, top, left + width, top + height};
 }
 
-void paint(HDC dc) {
+void paint(HDC dc, const Picture& picture) {
+    static Stretcher stretcher;
     RECT client;
     GetClientRect(handle, &client);
     const RECT to = target();
     const auto black = static_cast<HBRUSH>(GetStockObject(BLACK_BRUSH));
-    if (picture.empty()) {
+    const int width = to.right - to.left, height = to.bottom - to.top;
+    if (picture.pixels.empty() || width <= 0 || height <= 0) {
         FillRect(dc, &client, black);
         return;
     }
     const RECT bars[] = {{0, 0, client.right, to.top}, {0, to.bottom, client.right, client.bottom},
                          {0, to.top, to.left, to.bottom}, {to.right, to.top, client.right, to.bottom}};
     for (const auto& bar : bars) FillRect(dc, &bar, black);
+    const auto& pixels = stretcher.run(picture.pixels.data(), picture.width, picture.height, width, height);
     BITMAPINFO info{};
     info.bmiHeader.biSize = sizeof info.bmiHeader;
-    info.bmiHeader.biWidth = picture_width;
-    info.bmiHeader.biHeight = picture_height;
+    info.bmiHeader.biWidth = width;
+    info.bmiHeader.biHeight = height;
     info.bmiHeader.biPlanes = 1;
-    info.bmiHeader.biBitCount = 24;
-    SetStretchBltMode(dc, HALFTONE);
-    SetBrushOrgEx(dc, 0, 0, nullptr);
-    StretchDIBits(dc, to.left, to.top, to.right - to.left, to.bottom - to.top, 0, 0, picture_width, picture_height,
-                  picture.data(), &info, DIB_RGB_COLORS, SRCCOPY);
+    info.bmiHeader.biBitCount = 32;
+    SetDIBitsToDevice(dc, to.left, to.top, static_cast<DWORD>(width), static_cast<DWORD>(height), 0, 0, 0, static_cast<UINT>(height),
+                      pixels.data(), &info, DIB_RGB_COLORS);
+}
+
+// A thread of its own, so that a slow window system does not slow the game
+// down. It skips pictures that it has no time for.
+void paint_pictures() {
+    Picture picture;
+    for (;;) {
+        {
+            std::unique_lock lock(shared.mutex);
+            shared.changed.wait(lock, [] { return shared.repaint; });
+            shared.repaint = false;
+            picture = shared.picture;
+        }
+        const HDC dc = GetDC(handle);
+        paint(dc, picture);
+        ReleaseDC(handle, dc);
+    }
+}
+
+void repaint() {
+    {
+        const std::lock_guard lock(shared.mutex);
+        shared.repaint = true;
+    }
+    shared.changed.notify_one();
 }
 
 LRESULT CALLBACK procedure(HWND w, UINT message, WPARAM wide, LPARAM value) {
@@ -58,12 +100,10 @@ LRESULT CALLBACK procedure(HWND w, UINT message, WPARAM wide, LPARAM value) {
         std::exit(0);
     case WM_ERASEBKGND:
         return 1;
-    case WM_PAINT: {
-        PAINTSTRUCT paint_area;
-        paint(BeginPaint(w, &paint_area));
-        EndPaint(w, &paint_area);
+    case WM_PAINT:
+        ValidateRect(w, nullptr);
+        repaint();
         return 0;
-    }
     case WM_SETCURSOR:
         if (LOWORD(value) != HTCLIENT) break;
         SetCursor(nullptr); // the game draws its own
@@ -92,6 +132,7 @@ LRESULT CALLBACK procedure(HWND w, UINT message, WPARAM wide, LPARAM value) {
 
 bool window::open() {
     WNDCLASSW type{};
+    type.style = CS_HREDRAW | CS_VREDRAW; // a new size moves the whole picture
     type.lpfnWndProc = procedure;
     type.hInstance = GetModuleHandleW(nullptr);
     type.hCursor = LoadCursor(nullptr, IDC_ARROW);
@@ -101,17 +142,23 @@ bool window::open() {
     AdjustWindowRect(&size, WS_OVERLAPPEDWINDOW, FALSE);
     handle = CreateWindowW(type.lpszClassName, L"F1 Manager Professional", WS_OVERLAPPEDWINDOW | WS_VISIBLE, CW_USEDEFAULT,
                            CW_USEDEFAULT, size.right - size.left, size.bottom - size.top, nullptr, nullptr, type.hInstance, nullptr);
+    if (handle) std::thread(paint_pictures).detach();
     return handle != nullptr;
 }
 
 void window::show(const std::uint8_t* pixels, int width, int height) {
     if (!handle) return;
-    picture.assign(pixels, pixels + ((width * 3 + 3) & ~3) * height);
-    picture_width = width;
-    picture_height = height;
-    const HDC dc = GetDC(handle);
-    paint(dc);
-    ReleaseDC(handle, dc);
+    const std::size_t size = static_cast<std::size_t>((width * 3 + 3) & ~3) * static_cast<std::size_t>(height);
+    {
+        // Only the game's thread writes the picture, so reading it here needs no lock.
+        auto& picture = shared.picture;
+        if (picture.width == width && picture.height == height && std::equal(pixels, pixels + size, picture.pixels.begin())) return;
+        const std::lock_guard lock(shared.mutex);
+        picture.pixels.assign(pixels, pixels + size);
+        picture.width = width;
+        picture.height = height;
+    }
+    repaint();
 }
 
 void window::handle_events() {
