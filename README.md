@@ -4,7 +4,7 @@ Independent static recompilation research project targeting native Linux and Win
 
 ## Progress
 
-**Status** — The initial eleven startup fragments from a privately supplied LE executable ran as compiled C++17 on Linux x64 with simulated DOS, DOS/4G and DPMI responses. An explicitly bound DS save slot allowed the ninth fragment to reach offset 482 with read-only code. A separate restore probe recovered DS. A separate native probe now runs all nine entries, verifies the caller state and reaches the application at 0x1251c through startup options, configuration and version reads. CI uses synthetic inputs only. No playable game build exists.
+**Status** — The initial eleven startup fragments from a privately supplied LE executable ran as compiled C++17 on Linux x64 with simulated DOS, DOS/4G and DPMI responses. An explicitly bound DS save slot allowed the ninth fragment to reach offset 482 with read-only code. A separate restore probe recovered DS. A separate native probe now runs all nine entries, verifies the caller state and reaches the application at 0x1251c through startup options, configuration and version reads, the banner and simulated device detection. CI uses synthetic inputs only. No playable game build exists.
 
 | Milestone | Progress |
 |---|---:|
@@ -345,3 +345,14 @@ build/probe/initializer-probe /path/to/F1.EXE /path/to/save/F1.CFG /path/to/save
 ```
 
 The optional third input must be exactly 14 bytes. Without it, a synthetic version and date are used. The translated code requests four bytes and then ten bytes from the same simulated DOS handle. The probe checks both fields, the two zero writes, stream closure and stack restoration at 0x126c0. This is the checkpoint before the startup banner. File data comes from explicit local inputs or synthetic fixtures. Guest-selected paths are never used for host filesystem access.
+
+### Banner, mouse, delay and CD-ROM checks
+
+The probe resumes at 0x126c0. The emitter supports ADD EAX,imm32 and MOVZX r32,r/m16. The following four stages use translated guest control flow with simulated host services.
+
+1. Capture the startup banner in memory. A limited formatter accepts literal text and the observed string substitutions. The probe checks message order, version, date and the optional NOVIDEO line.
+2. Run the mouse reset query through the guest interrupt wrapper. The simulated INT 33h response selects either a detected driver or the original failure path.
+3. Translate the calibrated delay loop using the simulated DOS clock. Verify the number of polls without sleeping in real time.
+4. Run the MSCDEX installation query with simulated INT 2Fh responses for zero, one or two drives. Check the first drive letter and status. Successful runs stop at guest address 0x213b7 before the next initialization message.
+
+Of 3,840 cases, 2,496 pass the RAM guard. Device profiles rotate across these cases. There are 624 expected exits for an absent mouse, 624 for absent MSCDEX and 1,248 successful detections. Exit requests stop at the runtime exit entry. The probe does not access physical devices, mount a CD-ROM, render the banner on screen or execute the full game.

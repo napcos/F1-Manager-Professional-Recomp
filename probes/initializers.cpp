@@ -126,6 +126,122 @@ Address32 buffer_alloc(CpuState& c,GuestMemory& m,std::size_t) {
     return answer(c,base);
 }
 
+// Service stubs for the single-threaded startup probe. Capture only the
+// observed string formats and never interpret guest bytes as host formats.
+struct Startup {
+    bool mouse;
+    unsigned drives,first;
+    unsigned mouse_calls=0,cd_calls=0,flushes=0;
+    std::vector<Address32> messages;
+    std::string banner;
+};
+Startup startup{};
+unsigned outcomes[3]{};
+
+std::string guest_text(const GuestMemory& m,Address32 p) {
+    std::string text;
+    for(unsigned i=0;i<256;++i) {
+        const auto ch=m.read8(p+i);
+        if(!ch) return text;
+        text.push_back(static_cast<char>(ch));
+    }
+    throw std::runtime_error("Unterminated guest text");
+}
+Address32 capture(CpuState& c,GuestMemory& m,std::size_t) {
+    require(c.get(Register::eax)==0x18fffe,"Unexpected output stream");
+    const auto fmt=c.get(Register::edx);
+    auto slot=m.read32(c.get(Register::ebx));
+    const auto text=guest_text(m,fmt);
+    std::string line;
+    unsigned substitutions=0;
+    for(std::size_t i=0;i<text.size();++i) {
+        if(text[i]!='%') {line+=text[i];continue;}
+        require(++i<text.size() && text[i]=='s',"Unexpected banner format");
+        const auto arg=m.read32(slot);
+        require((fmt==0x1802cf && arg==(substitutions?0x1aba68u:0x1aba48u)) ||
+                (fmt==0x180717 && arg==0x292d74),"Unexpected banner argument");
+        line+=guest_text(m,arg);
+        slot+=4;
+        ++substitutions;
+    }
+    require(substitutions==(fmt==0x1802cf?2u:fmt==0x180717?1u:0u),"Substitution count");
+    startup.messages.push_back(fmt);
+    startup.banner+=line;
+    return answer(c,static_cast<Address32>(line.size()));
+}
+Address32 devices(CpuState& c,GuestMemory& m,std::size_t) {
+    const auto vector=c.get(Register::esi),regs=c.get(Register::edx);
+    require(regs==c.get(Register::edi),"Unexpected device register block");
+    if(vector==0x33 && !m.read32(regs)) {
+        ++startup.mouse_calls;
+        m.write32(regs,startup.mouse?0xffff:0);
+        m.write32(regs+4,startup.mouse?2:0);
+    } else if(vector==0x2f && m.read16(regs)==0x1500 && !m.read16(regs+4)) {
+        ++startup.cd_calls;
+        m.write16(regs+4,static_cast<std::uint16_t>(startup.drives));
+        m.write16(regs+8,static_cast<std::uint16_t>(startup.first));
+    } else throw std::runtime_error("Unexpected device service");
+    return 0;
+}
+void check_devices(FragmentTable& table,CpuState& c,GuestMemory& m,bool no_video,
+                   unsigned profile,unsigned ticks) {
+    startup={};
+    startup.mouse=profile!=0;
+    startup.drives=profile<2?0:profile-1;
+    startup.first=profile==3?5:3;
+    table.at(0x13e4aa)=devices;
+    table.emplace(0x13cd7c,capture);
+    table.emplace(0x13d8cb,[](CpuState& s,GuestMemory& mem,std::size_t) {
+        require(s.get(Register::eax)==0x292d44 && s.get(Register::edx)==0x18451c,"Path format");
+        auto text=guest_text(mem,s.get(Register::edx));
+        mem.write(s.get(Register::eax),Bytes(text.begin(),text.end()));
+        return answer(s,static_cast<Address32>(text.size()));
+    });
+    table.emplace(0x1291b4,[](CpuState& s,GuestMemory&,std::size_t) {
+        require(s.get(Register::eax)==0x18fffe,"Unexpected flush");
+        ++startup.flushes;
+        return answer(s,0);
+    });
+    struct Done {bool success;};
+    table.emplace(0x1291ca,[](CpuState& s,GuestMemory&,std::size_t)->Address32 {
+        require(s.get(Register::eax)==1,"Unexpected exit status");
+        throw Done{false};
+    });
+    table.emplace(0x213b7,[](CpuState&,GuestMemory&,std::size_t)->Address32 {throw Done{true};});
+    for(auto pc:{0x12726u,0x11277u,0x2138au})
+        table.emplace(pc,[](CpuState&,GuestMemory&,std::size_t)->Address32 {
+            throw std::runtime_error("Unexpected startup return");
+        });
+    unsigned polls=0;
+    try {
+        dispatch(table,0x126c0,c,m,300,500,[&](CpuState& s,const GuestInterrupt& e) {
+            return dos::reply_time(s,e,(ticks+25*polls++)%8640000);
+        });
+        throw std::runtime_error("Missing device checkpoint");
+    } catch(const Done& result) {
+        require(result.success==(startup.drives!=0),"Device branch mismatch");
+    }
+    std::vector<Address32> expected{0x180295,0x1802cf,0x1802ff,0x180317};
+    if(no_video) expected.push_back(0x180351);
+    expected.push_back(startup.mouse?0x180072:0x18008e);
+    if(startup.mouse) {
+        expected.push_back(0x1806e0);
+        expected.push_back(startup.drives?0x180717:0x1806f6);
+        require(m.read32(0x18f284)==unsigned(!startup.drives),"MSCDEX status");
+        require(m.read32(0x292d78)==startup.first &&
+                guest_text(m,0x292d74)==std::string(1,char('A'+startup.first))+":","Drive letter");
+    }
+    require(startup.messages==expected && !startup.banner.empty(),"Banner order");
+    require(startup.banner.find(guest_text(m,0x1aba48))!=std::string::npos &&
+            startup.banner.find(guest_text(m,0x1aba68))!=std::string::npos,"Missing version or date");
+    if(startup.drives) require(startup.banner.find(guest_text(m,0x292d74))!=std::string::npos,
+                               "Missing drive in banner");
+    require(startup.mouse_calls==1 && startup.cd_calls==unsigned(startup.mouse) &&
+            startup.flushes==unsigned(startup.mouse),"Device calls");
+    require(polls==(!startup.mouse?0u:startup.drives?5u:3u),"Delay calibration");
+    ++outcomes[!startup.mouse?0:startup.drives?2:1];
+}
+
 void run(const std::vector<Image>& images,unsigned ticks,unsigned entries,
          unsigned mode,const Arguments& args,bool dpmi,bool missing,unsigned limit,unsigned page_count,bool absent=false) {
     allocations=releases=0;
@@ -353,7 +469,8 @@ void run(const std::vector<Image>& images,unsigned ticks,unsigned entries,
     struct VersionComplete {};
     Input cfg{config},info{version};
     bool reading_version=false;
-    table.emplace(0x126c0,[](CpuState&,GuestMemory&,std::size_t)->Address32 {throw VersionComplete{};});
+    const auto banner=table.at(0x126c0);
+    table.at(0x126c0)=[](CpuState&,GuestMemory&,std::size_t)->Address32 {throw VersionComplete{};};
     try {
         dispatch(table,0x1266f,c,m,600,500,[&](CpuState& s,const GuestInterrupt& e) {
             if(reading_version) return info.service(s,m,e);
@@ -374,6 +491,9 @@ void run(const std::vector<Image>& images,unsigned ticks,unsigned entries,
             m.read(0x1aba68,10)==Bytes(version.begin()+4,version.end()) &&
             !m.read8(0x1aba4d) && !m.read8(0x1aba73),"Version or date mismatch");
     require(c.get(Register::esp)==saved_sp && c.get(Register::ebp)==frame,"Version stack mismatch");
+    table.at(0x126c0)=banner;
+    // Rotate device profiles across environment modes and open limits.
+    check_devices(table,c,m,args.no_video,(mode+entries+limit)%4,ticks);
     ++config_checks;
 }
 }
@@ -409,7 +529,8 @@ int main(int argc,char** argv) try {
                                     ++passed;
                                 }
     require(config_checks==2496,"Unexpected configuration coverage");
-    std::cout<<passed<<" cases passed option and memory checks, "<<config_checks<<" configuration and version reads through 0x126c0\n";
+    require(outcomes[0]==624 && outcomes[1]==624 && outcomes[2]==1248,"Device coverage");
+    std::cout<<passed<<" cases passed option and memory checks, "<<config_checks<<" banner and device checks, "<<outcomes[2]<<" reached 0x213b7\n";
 } catch(const std::exception& e) {
     std::cerr<<e.what()<<'\n';
     return 1;

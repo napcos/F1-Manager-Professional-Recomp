@@ -150,7 +150,7 @@ std::optional<Decoded> subset(const std::uint8_t* p,std::size_t n) {
         return Decoded{2+memory_operand(p+2,n-2).length,"mov"};
     if(op==0xc8 && n>=4 && p[3]==0) return Decoded{4,"enter"};
     if(op==0xc9) return Decoded{1,"leave"};
-    if(op==0x0f && n>=3 && p[1]==0xb6)
+    if(op==0x0f && n>=3 && (p[1]==0xb6 || p[1]==0xb7))
         return Decoded{p[2]>=0xc0?3u:1+memory_operand(p+1,n-1).length,"movzx"};
     if(op==0xf8) return Decoded{1,"clc"};
     if(op==0xff && n>=2 && p[1]<0xc0 && !(p[1]&0x38))
@@ -206,6 +206,7 @@ std::optional<Decoded> subset(const std::uint8_t* p,std::size_t n) {
         return Decoded{length,"call",Flow::call};
     }
     if(op==0x1f) return Decoded{1,"pop"};
+    if(op==0x05 && n>=5) return Decoded{5,"add"};
     if(op==0x0d && n>=5) return Decoded{5,"or"};
     if(op==0x3c && n>=2) return Decoded{2,"cmp"};
     if(op==0x3d && n>=5) return Decoded{5,"cmp"};
@@ -379,6 +380,11 @@ void emit_operation(std::ostream& out,const std::uint8_t* p,std::size_t length) 
         else out<<"    mem.write16("<<addr<<", c.fpu.control_word());\n";
         return;
     }
+    if(op==0x05) {
+        out<<"    c.set(Register::eax, add(c, Width::dword, c.get(Register::eax), "
+           <<little32(p+1)<<"u));\n";
+        return;
+    }
     if(op==0x0d || op==0x25) {
         out<<"    c.set(Register::eax, logic(c, Width::dword, Logic::"
            <<(op==0x25?"bit_and":"bit_or")<<", c.get(Register::eax), "
@@ -407,12 +413,15 @@ void emit_operation(std::ostream& out,const std::uint8_t* p,std::size_t length) 
              "      c.set(Register::ebp, mem.read32(frame)); c.set(Register::esp,frame+4u); }\n";
         return;
     }
-    if(op==0x0f && p[1]==0xb6) {
+    if(op==0x0f && (p[1]==0xb6 || p[1]==0xb7)) {
+        const unsigned width=p[1]==0xb6?1:2;
         out<<"    c.set("<<reg(p[2]>>3)<<", ";
-        if(p[2]>=0xc0) out<<read_reg(p[2],1);
+        if(p[2]>=0xc0) out<<read_reg(p[2],width);
         else {
             const auto operand=memory_operand(p+1,length-1);
-            out<<"mem.read8("<<(operand.stack?operand.address:"c.ds_address("+operand.address+", 1u)")<<")";
+            const auto address=operand.stack?operand.address:
+                "c.ds_address("+operand.address+", "+std::to_string(width)+"u)";
+            out<<"mem.read"<<8*width<<"("<<address<<")";
         }
         out<<");\n";
         return;
