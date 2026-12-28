@@ -1,5 +1,6 @@
 #include "video.hpp"
 
+#include "cheats.hpp"
 #include "interrupts.hpp"
 #include "menu.hpp"
 #include "state.hpp"
@@ -232,6 +233,7 @@ void video::start(const std::string& screenshot, bool trace) {
     interrupts::add_source([](interrupts::Call&) {
         window::handle_events();
         menu::run_if_open();
+        cheats::keep();
         refresh();
         return false;
     });
