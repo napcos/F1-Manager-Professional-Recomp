@@ -4,7 +4,7 @@ Independent static recompilation research project targeting native Linux and Win
 
 ## Progress
 
-**Status** — The initial eleven startup fragments from a privately supplied LE executable ran as compiled C++17 on Linux x64 with simulated DOS, DOS/4G and DPMI responses. An explicitly bound DS save slot allowed the ninth fragment to reach offset 482 with read-only code. A separate restore probe recovered DS. A separate native probe now runs the original initializer loop through all nine entries and returns to the caller. CI uses synthetic inputs only. No playable game build exists.
+**Status** — The initial eleven startup fragments from a privately supplied LE executable ran as compiled C++17 on Linux x64 with simulated DOS, DOS/4G and DPMI responses. An explicitly bound DS save slot allowed the ninth fragment to reach offset 482 with read-only code. A separate restore probe recovered DS. A separate native probe now runs all nine entries, verifies the caller state and reaches the application at 0x1251c through its first cleanup routine. CI uses synthetic inputs only. No playable game build exists.
 
 | Milestone | Progress |
 |---|---:|
@@ -296,7 +296,7 @@ cmake --build build/probe --config Release --target initializer-probe
 (cd build/probe && ctest -C Release -R '^initializer-probe$' --output-on-failure)
 ```
 
-The generator validates the input, relocates the LE objects with simulated selectors and translates selected ranges. The probe starts at guest address 0x129c82, enters the original loop at 0x13d5d2 and stops at 0x129c8c after the loop returns. It checks all nine completion bytes, ESP, ES and FS. It does not execute the entire program from its LE entry point.
+The generator validates the input, relocates the LE objects with simulated selectors and translates selected ranges. The probe starts at guest address 0x129c82, enters the original loop at 0x13d5d2 and checks the caller state at 0x129c8c before resuming execution. It checks all nine completion bytes, ESP, ES and FS. It does not execute the entire program from its LE entry point.
 
 | Entry | Guest address | Additional check |
 |---|---|---|
@@ -306,6 +306,12 @@ The generator validates the input, relocates the LE objects with simulated selec
 | 8 | 0x13cf72 | Hundredths since midnight |
 | 9 | 0x13ce2f | Four polls per simulated second |
 
-The 64 cases combine two clock start times (including midnight rollover), two environment sizes, four environment setup modes and four command tails including quoted arguments. The DOS clock advances 25 hundredths per read. The calibration result validates loop behavior only. The heap uses separate guest mappings with simulated allocation and release callbacks. The original heap, real timing and the post-loop startup path remain unverified.
+The 256 cases combine two clock start times (including midnight rollover), two environment sizes, four environment setup modes, four command tails including quoted arguments, two DPMI responses and two DOS cleanup outcomes. The DOS clock advances 25 hundredths per read. The calibration result validates loop behavior only. The heap uses separate guest mappings with simulated allocation and release callbacks. The original heap and real timing remain unverified.
 
 The new emitter paths include CLC, INC dword memory and repeated MOVSB/MOVSD. The dispatch interrupt callback is optional. Unhandled requests still raise GuestInterrupt. Default builds require no game data.
+
+### Application entry and cleanup
+
+After validating the nine entries, the probe supplies a synthetic stack boundary and resumes the translated caller. It exercises the DPMI absent and present paths, including a simulated version query and lock request on the latter. The application at guest address 0x1251c receives the argument count and vector in EAX and EDX. The probe verifies both values in the new frame after the first subroutine returns.
+
+The DOS interrupt handler accepts six specific temporary-file pointers in sequence. It never accesses the host filesystem for these requests. Each run simulates either six successful removals or six file-not-found responses and checks the translated error conversion in the latter case. Execution stops at 0x12536 before the next file operations. The emitter now handles ENTER with nesting level zero, LEAVE and MOVZX from byte to 32-bit register.

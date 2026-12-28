@@ -31,7 +31,7 @@ struct Returned {};
 struct Arguments {std::string tail; std::vector<std::string> expected;};
 
 void run(const std::vector<Image>& images,unsigned ticks,unsigned entries,
-         unsigned mode,const Arguments& args) {
+         unsigned mode,const Arguments& args,bool dpmi,bool missing) {
     allocations=releases=0;
     fail_at=mode==3?0:mode;
     GuestMemory m;
@@ -65,7 +65,8 @@ void run(const std::vector<Image>& images,unsigned ticks,unsigned entries,
     auto table=initializer_table();
     table.emplace(0x129920,allocate);
     table.emplace(0x1289a1,release);
-    table.emplace(0x129c8c,[](CpuState&,GuestMemory&,std::size_t)->Address32 {throw Returned{};});
+    const auto continuation=table.at(0x129c8c);
+    table.at(0x129c8c)=[](CpuState&,GuestMemory&,std::size_t)->Address32 {throw Returned{};};
     unsigned reads=0;
     try {
         dispatch(table,0x129c82,c,m,300,2000,[&](CpuState& state,const GuestInterrupt& e) {
@@ -97,6 +98,63 @@ void run(const std::vector<Image>& images,unsigned ticks,unsigned entries,
     }
     require(m.read32(0x2c6544)==count && m.read32(0x2c6548)==argv,"Argument globals mismatch");
     require(m.read32(0x2c2bf8)==ticks && m.read32(0x2c2bec)==4,"Timer mismatch");
+
+    // Resume with the exact state at the caller checkpoint. No host files
+    // are touched. Accept only the six known temporary name pointers.
+    m.write32(0x191c00,sp-0x4000);
+    table.at(0x129c8c)=continuation;
+    auto unexpected=[](CpuState&,GuestMemory&,std::size_t)->Address32 {
+        throw std::runtime_error("Unexpected application return");
+    };
+    table.emplace(0x129c93,unexpected);
+    table.emplace(0x13d5c8,unexpected);
+    m.write8(0x191c27,6); // Simulated DOS major version.
+    struct CleanupComplete {};
+    table.emplace(0x12536,[](CpuState&,GuestMemory&,std::size_t)->Address32 {
+        throw CleanupComplete{};
+    });
+    const Address32 names[]={0x1801a0,0x1801b2,0x1801c4,0x1801d6,0x1801e8,0x1801f9};
+    unsigned requests=0,queries=0,locks=0;
+    try {
+        dispatch(table,0x129c8c,c,m,120,500,[&](CpuState& state,const GuestInterrupt& e) {
+            const auto ax=state.low16(Register::eax);
+            if(e.vector==0x2f && ax==0x1686) {
+                ++queries;
+                if(dpmi) state.set_low16(Register::eax,0);
+                return true;
+            }
+            if(e.vector==0x31 && dpmi && ax==0x0400) {
+                state.set_low16(Register::eax,0x005a);
+                state.set_low16(Register::ebx,1);
+                state.set_low8(Register::ecx,4);
+                state.set_low16(Register::edx,0x0870);
+            } else if(e.vector==0x31 && dpmi && ax==0x0600) {
+                require(state.low16(Register::ebx)==0x9cd0 && state.low16(Register::ecx)==0x12 &&
+                        !state.low16(Register::esi) && state.low16(Register::edi)==11,"Lock range");
+                ++locks;
+            } else if(e.vector==0x21 && (ax>>8)==0x41) {
+                require(requests<6 && state.get(Register::edx)==names[requests],"Cleanup order");
+                ++requests;
+                if(missing) {
+                    state.set_low16(Register::eax,2); // File not found.
+                    state.eflags|=flag::cf;
+                    return true;
+                }
+            } else return false;
+            state.eflags&=~flag::cf;
+            return true;
+        });
+        throw std::runtime_error("Missing cleanup continuation");
+    } catch(const CleanupComplete&) {}
+    if(missing) require(m.read32(0x2c2bf4)==2 && m.read32(0x2c2bf0)==1,
+                        "DOS error conversion mismatch");
+    require(queries==1 && locks==unsigned(dpmi) && requests==6,"Service counts");
+    require(m.read32(0x198f40)==(dpmi?1u:0xffffffffu),"DPMI detection");
+    const auto frame=c.get(Register::ebp);
+    require(c.get(Register::esp)==frame-0x84 && m.read32(frame+20)==0x13d5c8,
+            "Application frame mismatch");
+    require(m.read32(frame-0x2c)==count && m.read32(frame-0x14)==argv,
+            "Application argument handoff");
 }
 }
 
@@ -109,11 +167,13 @@ int main(int argc,char** argv) try {
     for(auto time:{1234567u,8639950u})
         for(auto entries:{0u,3u})
             for(unsigned mode=0;mode<4;++mode)
-                for(const auto& args:cases) {
-                    run(images,time,entries,mode,args);
-                    ++passed;
-                }
-    std::cout<<passed<<" cases returned to 0x129c8c with all nine records complete\n";
+                for(bool dpmi:{false,true})
+                    for(bool missing:{false,true})
+                        for(const auto& args:cases) {
+                            run(images,time,entries,mode,args,dpmi,missing);
+                            ++passed;
+                        }
+    std::cout<<passed<<" cases reached 0x12536 after nine initializers and six simulated deletes\n";
 } catch(const std::exception& e) {
     std::cerr<<e.what()<<'\n';
     return 1;

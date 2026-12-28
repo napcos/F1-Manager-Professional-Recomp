@@ -146,6 +146,10 @@ std::optional<Decoded> subset(const std::uint8_t* p,std::size_t n) {
     const auto op=p[0];
     if(op==0x66 && n>=8 && p[1]==0x2e && p[2]==0x8e && p[3]==0x1d)
         return Decoded{8,"mov"};
+    if(op==0xc8 && n>=4 && p[3]==0) return Decoded{4,"enter"};
+    if(op==0xc9) return Decoded{1,"leave"};
+    if(op==0x0f && n>=3 && p[1]==0xb6)
+        return Decoded{p[2]>=0xc0?3u:1+memory_operand(p+1,n-1).length,"movzx"};
     if(op==0xf8) return Decoded{1,"clc"};
     if(op==0xff && n>=2 && p[1]<0xc0 && !(p[1]&0x38))
         return Decoded{memory_operand(p,n).length,"inc"};
@@ -364,6 +368,28 @@ void emit_operation(std::ostream& out,const std::uint8_t* p,std::size_t length) 
     }
     if(op==0x66 && p[1]==0x2e) {
         out<<"    c.restore_ds(mem, "<<little32(p+4)<<"u);\n";
+        return;
+    }
+    if(op==0xc8) {
+        const unsigned size=unsigned(p[1])+(unsigned(p[2])<<8);
+        out<<"    push32(c, mem, c.get(Register::ebp));\n"
+             "    c.set(Register::ebp, c.get(Register::esp));\n"
+             "    c.set(Register::esp, c.get(Register::esp)-"<<size<<"u);\n";
+        return;
+    }
+    if(op==0xc9) {
+        out<<"    { const auto frame=c.get(Register::ebp);\n"
+             "      c.set(Register::ebp, mem.read32(frame)); c.set(Register::esp,frame+4u); }\n";
+        return;
+    }
+    if(op==0x0f && p[1]==0xb6) {
+        out<<"    c.set("<<reg(p[2]>>3)<<", ";
+        if(p[2]>=0xc0) out<<read_reg(p[2],1);
+        else {
+            const auto operand=memory_operand(p+1,length-1);
+            out<<"mem.read8("<<(operand.stack?operand.address:"c.ds_address("+operand.address+", 1u)")<<")";
+        }
+        out<<");\n";
         return;
     }
     if(op==0xf8) {out<<"    c.eflags &= ~flag::cf;\n"; return;}
