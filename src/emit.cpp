@@ -194,6 +194,8 @@ std::optional<Decoded> subset(const std::uint8_t* p,std::size_t n) {
     if(op==0xd9 && n>=2 && p[1]<0xc0 && (p[1]&0x38)==0x38)
         return Decoded{memory_operand(p,n).length,"fnstcw"};
     if(op==0x25 && n>=5) return Decoded{5,"and"};
+    if(op==0x04 && n>=2) return Decoded{2,"add"};
+    if(op==0x2c && n>=2) return Decoded{2,"sub"};
     if(op==0x24 && n>=2) return Decoded{2,"and"};
     if(op==0xac) return Decoded{1,"lodsb"};
     if(op==0x06 || op==0x1e) return Decoded{1,"push"};
@@ -267,6 +269,12 @@ void emit_operation(std::ostream& out,const std::uint8_t* p,std::size_t length) 
     if(op==0x6a) {
         const auto value=p[1]<128?unsigned(p[1]):0xffffff00u|p[1];
         out<<"    push32(c, mem, "<<value<<"u);\n";
+        return;
+    }
+    if(op==0x04 || op==0x2c) {
+        out<<"    c.set_low8(Register::eax, static_cast<std::uint8_t>("
+           <<(op==0x04?"add":"sub")<<"(c, Width::byte, c.low8(Register::eax), "
+           <<unsigned(p[1])<<"u)));\n";
         return;
     }
     if(op==0x24 || op==0x0c) {

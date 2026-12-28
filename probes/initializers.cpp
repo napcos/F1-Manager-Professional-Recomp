@@ -48,10 +48,34 @@ Address32 open_config(CpuState& c,GuestMemory& m,std::size_t) {
     return answer(c,handle);
 }
 struct Returned {};
-struct Arguments {std::string tail; std::vector<std::string> expected;};
+struct Arguments {
+    std::string tail;
+    std::vector<std::string> expected;
+    bool no_video=false,no_ram_check=false;
+};
+
+// Model the register-block interface of the DOS extender. The translated
+// application reads the physical page count at offset 24 of the result.
+unsigned pages,queries_memory,buffers;
+Address32 memory_info(CpuState& c,GuestMemory& m,std::size_t) {
+    const auto regs=c.get(Register::edx);
+    require(c.get(Register::esi)==0x31 && m.read32(regs)==0x500 &&
+            m.read32(regs+20)==0x1b634c && m.read16(c.get(Register::ebx))==24,
+            "Unexpected DPMI memory query");
+    ++queries_memory;
+    m.write32(0x1b634c+24,pages);
+    m.write32(regs+24,0);
+    return 0;
+}
+Address32 buffer_alloc(CpuState& c,GuestMemory& m,std::size_t) {
+    require(c.get(Register::eax)==0x4b000 && buffers<2,"Unexpected buffer request");
+    const auto base=0x900000u+buffers++*0x50000u;
+    m.map_zero(base,0x4b000,Access::read_write);
+    return answer(c,base);
+}
 
 void run(const std::vector<Image>& images,unsigned ticks,unsigned entries,
-         unsigned mode,const Arguments& args,bool dpmi,bool missing,unsigned limit) {
+         unsigned mode,const Arguments& args,bool dpmi,bool missing,unsigned limit,unsigned page_count) {
     allocations=releases=0;
     fail_at=mode==3?0:mode;
     GuestMemory m;
@@ -187,7 +211,8 @@ void run(const std::vector<Image>& images,unsigned ticks,unsigned entries,
     table.emplace(0x1587d3,[](CpuState& s,GuestMemory&,std::size_t){return answer(s,0);});
 
     struct StreamsComplete {};
-    table.emplace(0x12592,[](CpuState&,GuestMemory&,std::size_t)->Address32 {throw StreamsComplete{};});
+    const auto parse=table.at(0x12592);
+    table.at(0x12592)=[](CpuState&,GuestMemory&,std::size_t)->Address32 {throw StreamsComplete{};};
     try {
         dispatch(table,0x12536,c,m,3000,500,[&](CpuState& state,const GuestInterrupt& e) {
             if(e.vector!=0x21) return false;
@@ -218,6 +243,39 @@ void run(const std::vector<Image>& images,unsigned ticks,unsigned entries,
         require((stream!=0)==(i<limit),"Unexpected stream result");
         if(stream) require(m.read32(0x430000+4*(5+i))==0x4000,"Unreleased descriptor");
     }
+    pages=page_count;
+    queries_memory=buffers=0;
+    c.set_selector(Segment::cs,8);
+    table.at(0x12592)=parse;
+    table.at(0x129920)=buffer_alloc;
+    table.emplace(0x13e4aa,memory_info);
+    struct Checkpoint {bool low;};
+    table.emplace(0x12626,[](CpuState&,GuestMemory&,std::size_t)->Address32 {throw Checkpoint{true};});
+    table.emplace(0x1266f,[](CpuState&,GuestMemory&,std::size_t)->Address32 {throw Checkpoint{false};});
+    // The translated comparison is against 6930 after truncating to hundredths of MiB.
+    const bool stop=pages<1775 && !args.no_ram_check;
+    unsigned aliases=0;
+    try {
+        dispatch(table,0x12592,c,m,200,2000,[&](CpuState& s,const GuestInterrupt& e) {
+            if(e.vector!=0x31 || s.low16(Register::eax)!=10) return false;
+            require(s.low16(Register::ebx)==8,"Unexpected alias source");
+            ++aliases;
+            s.set_low16(Register::eax,0x48);
+            s.eflags&=~flag::cf;
+            return true;
+        });
+        throw std::runtime_error("Missing RAM checkpoint");
+    } catch(const Checkpoint& point) {
+        require(point.low==stop,"Wrong memory branch");
+    }
+    require(m.read32(0x18c130)==unsigned(args.no_video) &&
+            m.read32(frame-0x10)==unsigned(!args.no_ram_check),"Option mismatch");
+    require(queries_memory==1 && buffers==(stop?0u:2u) && aliases==unsigned(!stop),
+            "Unexpected startup services");
+    require(c.get(Register::esp)==saved_sp && c.get(Register::ebp)==frame,"Argument stack mismatch");
+    if(!stop) require(m.read32(0x1ee764)==0x900000 && m.read32(0x1ee760)==0x950000 &&
+                      m.read16(0x1b4a14)==0x48,"Buffer or alias mismatch");
+
 
 }
 }
@@ -226,7 +284,13 @@ int main(int argc,char** argv) try {
     if(argc!=2) return 2;
     const auto images=initializer_images(argv[1]);
     const Arguments cases[]={{"",{}},{"A",{"A"}},{"abcd ef",{"abcd","ef"}},
-        {"  one \"two words\"  three",{"one","two words","three"}}};
+        {"  one \"two words\"  three",{"one","two words","three"}},
+        {"novideo",{"novideo"},true,false},
+        {"NoRamCheck",{"NoRamCheck"},false,true},
+        {"NOVIDEO noramcheck",{"NOVIDEO","noramcheck"},true,true},
+        {"NORAMCHECK NoVideo novideo",{"NORAMCHECK","NoVideo","novideo"},true,true},
+        {"-novideo /noramcheck",{"-novideo","/noramcheck"}},
+        {"NOVIDEOX NORAMCHECKX",{"NOVIDEOX","NORAMCHECKX"}}};
     unsigned passed=0;
     for(auto time:{1234567u,8639950u})
         for(auto entries:{0u,3u})
@@ -234,11 +298,12 @@ int main(int argc,char** argv) try {
                 for(bool dpmi:{false,true})
                     for(bool missing:{false,true})
                         for(unsigned limit:{0u,15u,20u})
-                            for(const auto& args:cases) {
-                                run(images,time,entries,mode,args,dpmi,missing,limit);
-                                ++passed;
-                            }
-    std::cout<<passed<<" cases reached 0x12592 after the stream loops\n";
+                            for(unsigned page_count:{1774u,1775u})
+                                for(const auto& args:cases) {
+                                    run(images,time,entries,mode,args,dpmi,missing,limit,page_count);
+                                    ++passed;
+                                }
+    std::cout<<passed<<" cases passed option and memory checks\n";
 } catch(const std::exception& e) {
     std::cerr<<e.what()<<'\n';
     return 1;
