@@ -1,3 +1,4 @@
+#include "recomp/attached_disc.hpp"
 #include "recomp/disc.hpp"
 #include <sstream>
 int main() {
@@ -18,14 +19,22 @@ int main() {
     record(17*sector,18,"MOVIE",true);
     record(18*sector,19,"WON.MOV;1",false);
     auto load=[&] {
-        std::istringstream input(bytes);
-        recomp::Disc disc(input);
+        // As the built program carries it.
+        std::ostringstream program;
+        program << "program" << bytes;
+        recomp::AttachedDisc::write_tail(program, bytes.size());
+        std::istringstream input(program.str());
+        const auto image=recomp::AttachedDisc::find(input);
+        if(image.offset!=7 || image.length!=bytes.size()) return false;
+        recomp::Disc disc(input,image.offset,image.length);
         const auto* file=disc.find("movie\\won.mov");
         char data[4]={};
         return file && disc.files().size()==1 && disc.sectors()==20 && !disc.find("MOVIE/LOST.MOV") &&
                disc.read(*file,2046,data,4)==2 && data[0]=='!' && data[1]=='?' &&
                disc.read(*file,2048,data,4)==0;
     };
+    std::istringstream plain(bytes);
+    if(recomp::AttachedDisc::find(plain).length) return 1;
     bytes[20*sector-2]='!';
     bytes[20*sector-1]='?';
     if(!load()) return 1;

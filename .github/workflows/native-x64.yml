@@ -29,7 +29,7 @@ jobs:
           choco install nasm -y --no-progress
           "C:\Program Files\NASM" | Out-File -FilePath $env:GITHUB_PATH -Append
       - name: Configure
-        run: cmake -S . -B build ${{ matrix.args }} -DBUILD_TESTING=ON
+        run: cmake -S . -B build ${{ matrix.args }} -DF1_TOOLS_ONLY=ON -DBUILD_TESTING=ON
       - name: Build
         run: cmake --build build --config Release --parallel
       - name: Test

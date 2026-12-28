@@ -70,17 +70,39 @@ else()
     target_compile_options(runtime PRIVATE $<$<COMPILE_LANGUAGE:CXX>:-fno-pie;-Wall;-Wextra>)
 endif()
 
-# The game itself. F1.EXE comes from the user's own copy; it and everything
-# generated from it stay in the build directory.
-set(F1_EXE "" CACHE FILEPATH "Path to F1.EXE from the original disc")
-if(F1_EXE)
-    file(SHA256 "${F1_EXE}" f1_hash)
-    if(NOT f1_hash STREQUAL "7fa367e78a3ed20ddbb4aecf52e1b88bfa7422e178b7274ea076e1039507be25")
-        message(FATAL_ERROR "This F1.EXE is not the supported version (SHA-256 ${f1_hash}).")
+# The game itself. The ISO is the user's own copy; it and everything generated
+# from it stay in the build directory.
+set(F1_ISO "" CACHE FILEPATH "Path to the ISO image of the game")
+option(F1_TOOLS_ONLY "Build only the tools and tests, which need no ISO image" OFF)
+if(NOT F1_TOOLS_ONLY)
+    if(NOT F1_ISO)
+        message(FATAL_ERROR "The ISO image of the game is needed: add -DF1_ISO=/path/to/game.iso "
+            "(or -DF1_TOOLS_ONLY=ON to build only the tools and tests).")
     endif()
-    convert_executable(f1 "${F1_EXE}" "${PROJECT_SOURCE_DIR}/hints/f1")
+    get_filename_component(iso "${F1_ISO}" ABSOLUTE)
+    if(NOT EXISTS "${iso}")
+        message(FATAL_ERROR "There is no ${iso}")
+    endif()
+    set(disc_files "${CMAKE_CURRENT_BINARY_DIR}/disc")
+    file(ARCHIVE_EXTRACT INPUT "${iso}" DESTINATION "${disc_files}" PATTERNS F1.EXE)
+    if(NOT EXISTS "${disc_files}/F1.EXE")
+        message(FATAL_ERROR "There is no F1.EXE in ${iso}")
+    endif()
+    file(SHA256 "${disc_files}/F1.EXE" f1_hash)
+    if(NOT f1_hash STREQUAL "7fa367e78a3ed20ddbb4aecf52e1b88bfa7422e178b7274ea076e1039507be25")
+        message(FATAL_ERROR "The F1.EXE in this ISO is not the supported version (SHA-256 ${f1_hash}).")
+    endif()
+    convert_executable(f1 "${disc_files}/F1.EXE" "${PROJECT_SOURCE_DIR}/hints/f1")
     add_executable(f1 "${f1_OBJECT}" $<TARGET_OBJECTS:runtime>)
     target_link_libraries(f1 PRIVATE guest_link)
+    # The finished program carries the disc, so it needs no other file.
+    add_executable(attach-disc tools/attach_disc.cpp)
+    target_include_directories(attach-disc PRIVATE include)
+    target_compile_features(attach-disc PRIVATE cxx_std_17)
+    add_dependencies(f1 attach-disc)
+    set_target_properties(f1 PROPERTIES LINK_DEPENDS "${iso}")
+    add_custom_command(TARGET f1 POST_BUILD COMMAND attach-disc "$<TARGET_FILE:f1>" "${iso}"
+        COMMENT "Adding the disc to the program" VERBATIM)
 endif()
 
 if(BUILD_TESTING)

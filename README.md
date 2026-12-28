@@ -2,7 +2,7 @@
 
 Static recompilation of the DOS game *F1 Manager Professional* (Software 2000, 1997) into a native 64-bit program for Windows and Linux. The game's own code is converted, not rewritten.
 
-You need your own copy of the game. No game file, and nothing generated from one, belongs in this repository.
+You need an ISO image of your own copy of the game to build it. The finished program carries the game's data inside, so it runs without the ISO. For the same reason, **do not share the program you build**: it contains the whole game. No game file, and nothing generated from one, belongs in this repository.
 
 ## Status
 
@@ -20,12 +20,14 @@ The converted game starts, plays its films with sound and gets to the team's off
 
 ## How it works
 
-1. [SR](https://github.com/M-HT/SR), in `third_party/sr`, disassembles `F1.EXE` and writes x64 assembly. It reads hints from `hints/f1`.
-2. `near-jumps` gives every branch room for the longer x64 code.
-3. NASM assembles the result into one object file.
-4. The object is linked with `runtime`, which stands in for DOS and the PC hardware. Converted code calls it for every interrupt and port access.
+1. CMake takes `F1.EXE` out of your ISO and checks that it is the supported version.
+2. [SR](https://github.com/M-HT/SR), in `third_party/sr`, disassembles `F1.EXE` and writes x64 assembly. It reads hints from `hints/f1`.
+3. `near-jumps` gives every branch room for the longer x64 code.
+4. NASM assembles the result into one object file.
+5. The object is linked with `runtime`, which stands in for DOS and the PC hardware. Converted code calls it for every interrupt and port access.
+6. `attach-disc` adds the ISO to the end of the program, which makes it about 500 MB.
 
-The program reads the game files straight from the ISO and never changes it. Whatever the game writes goes to `f1-data` next to the program, and those files then take priority over the disc.
+The program reads the game files from its own copy of the disc and never changes it. Whatever the game writes goes to `f1-data` next to the program, and those files then take priority over the disc.
 
 Converted code uses 32-bit addresses, some of them fixed: DOS memory at `80000h` and the VGA window at `A0000h`. The program is therefore linked at a low fixed address. On Windows it starts itself a second time when something already occupies that memory.
 
@@ -56,14 +58,14 @@ These steps were tested on Ubuntu 24.04 and with the compiler, C library and NAS
    Arch Linux:
 
    ```sh
-   sudo pacman -Syu --needed base-devel git cmake nasm 7zip
+   sudo pacman -Syu --needed base-devel git cmake nasm
    ```
 
    Ubuntu 24.04 or later (22.04 ships one of the NASM versions that do not work):
 
    ```sh
    sudo apt update
-   sudo apt install git build-essential cmake nasm 7zip
+   sudo apt install git build-essential cmake nasm
    ```
 
 2. Get the source:
@@ -73,43 +75,37 @@ These steps were tested on Ubuntu 24.04 and with the compiler, C library and NAS
    cd F1-Manager-Professional-Recomp
    ```
 
-3. Copy `F1.EXE` out of your ISO, here `F1_PRO.iso` in the folder above. The build stops if it is not the version named under [Hints](#hints).
+3. Build and test. Give the path to your ISO, here `F1_PRO.iso` in the folder above:
 
    ```sh
-   7z e ../F1_PRO.iso F1.EXE -o..
-   ```
-
-4. Build and test:
-
-   ```sh
-   cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DF1_EXE=../F1.EXE
+   cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DF1_ISO=../F1_PRO.iso
    cmake --build build --parallel
    ctest --test-dir build --output-on-failure
    ```
 
-5. Run it, and stop it with Ctrl+C. `picture.bmp` always holds the latest picture:
+4. Run it, and stop it with Ctrl+C. `picture.bmp` always holds the latest picture:
 
    ```sh
-   ./build/f1 --screenshot picture.bmp --record sound.wav ../F1_PRO.iso
+   ./build/f1 --screenshot picture.bmp --record sound.wav
    ```
 
 ### Windows
 
-Run this in a Visual Studio developer prompt, after copying `F1.EXE` out of the ISO:
+Run this in a Visual Studio developer prompt:
 
 ```sh
-cmake -S . -B build -A x64 -DF1_EXE=C:/path/to/F1.EXE
+cmake -S . -B build -A x64 -DF1_ISO=C:/path/to/F1_PRO.iso
 cmake --build build --config Release --parallel
 ctest --test-dir build -C Release --output-on-failure
 ```
 
-Put the resulting `f1.exe` next to your ISO and start it, or name the ISO: `f1 game.iso`.
+The result is `f1.exe` in `build/Release`. Copy it wherever you like; it needs no other file.
 
 ### Options and tools
 
 `--trace` prints every DOS call. `--screenshot file.bmp` keeps saving the picture. `--record file.wav` saves the sound instead of playing it.
 
-Without `F1_EXE`, only the tools, the runtime and the tests are built. The tests convert, assemble, link and run a tiny DOS program made for the purpose, so they need no game file.
+With `-DF1_TOOLS_ONLY=ON`, only the tools, the runtime and the tests are built, without an ISO. The tests convert, assemble, link and run a tiny DOS program made for the purpose, so they need no game file.
 
 `le-tool` inspects DOS LE executables: `le-tool inspect F1.EXE`.
 

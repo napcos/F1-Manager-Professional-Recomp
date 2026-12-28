@@ -1,4 +1,5 @@
 #pragma once
+#include "recomp/attached_disc.hpp"
 #include "recomp/disc.hpp"
 
 #include <cstdint>
@@ -9,11 +10,13 @@
 #include <string>
 #include <vector>
 
-// DOS file handles. The game reads from the ISO; anything it writes goes to a
+// DOS file handles. The game reads from the disc
+// image attached to the program; anything it writes goes to a
 // separate folder, whose files then take priority over the disc.
 class Files {
 public:
-    Files(const std::filesystem::path& iso, std::filesystem::path user);
+    // The program that carries the disc image, and the folder to write to.
+    Files(const std::filesystem::path& program, std::filesystem::path user);
 
     // Adds a read-only file that is neither on the disc nor in the user's folder.
     void provide(const std::string& name, std::string contents);
@@ -43,6 +46,7 @@ private:
         std::uint32_t size = 0;
     };
     std::ifstream image_;
+    recomp::AttachedDisc attached_;
     recomp::Disc disc_;
     std::filesystem::path user_;
     std::map<int, std::unique_ptr<Open>> open_;

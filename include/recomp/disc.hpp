@@ -17,12 +17,9 @@ public:
         std::uint32_t size = 0;
     };
 
-    // The stream must stay open while the disc is in use.
-    explicit Disc(std::istream& input) : input_(input) {
-        input_.seekg(0, std::ios::end);
-        const auto end = input_.tellg();
-        if (end <= 0) throw std::runtime_error("Cannot read the ISO image");
-        length_ = static_cast<std::uint64_t>(end);
+    // The stream must stay open while the disc is in use. The image may be
+    // only a part of it.
+    Disc(std::istream& input, std::uint64_t start, std::uint64_t length) : input_(input), start_(start), length_(length) {
         const auto descriptor = read_all({16 * block, static_cast<std::uint32_t>(block)});
         if (descriptor[0] != 1 || std::string(descriptor.begin() + 1, descriptor.begin() + 6) != "CD001" ||
             descriptor[128] != 0 || descriptor[129] != 8)
@@ -43,7 +40,7 @@ public:
         if (position >= file.size) return 0;
         if (size > file.size - position) size = file.size - position;
         input_.clear();
-        input_.seekg(static_cast<std::streamoff>(file.offset + position));
+        input_.seekg(static_cast<std::streamoff>(start_ + file.offset + position));
         if (!input_.read(static_cast<char*>(out), size)) throw std::runtime_error("Short read from the ISO image");
         return size;
     }
@@ -63,7 +60,7 @@ public:
 private:
     static constexpr std::uint64_t block = 2048;
     std::istream& input_;
-    std::uint64_t length_ = 0;
+    std::uint64_t start_, length_;
     std::map<std::string, File> files_;
 
     static std::uint32_t le32(const std::uint8_t* p) {
