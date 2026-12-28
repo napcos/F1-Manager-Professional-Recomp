@@ -12,7 +12,7 @@ ExternalProject_Add(host-tools
     SOURCE_DIR "${PROJECT_SOURCE_DIR}/tools"
     BINARY_DIR "${tools_dir}"
     CMAKE_GENERATOR "${CMAKE_GENERATOR}"
-    CMAKE_ARGS -DCMAKE_BUILD_TYPE=Release
+    CMAKE_ARGS -DCMAKE_BUILD_TYPE=Release "-DCMAKE_INSTALL_PREFIX=${tools_dir}" # nothing is installed
     BUILD_ALWAYS ON
     BUILD_BYPRODUCTS ${tool_files}
     INSTALL_COMMAND "")

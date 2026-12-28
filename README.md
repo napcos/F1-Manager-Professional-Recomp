@@ -103,7 +103,7 @@ The result is `f1.exe` in `build/Release`. Copy it wherever you like; it needs n
 
 ### Windows program from Linux
 
-MinGW-w64 builds the same Windows program without leaving Linux.
+MinGW-w64 builds the same Windows program without leaving Linux. These steps were tested on Arch Linux and Ubuntu 24.04, and the result under Wine.
 
 1. Install the tools. SDL is not needed here.
 
