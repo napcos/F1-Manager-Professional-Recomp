@@ -56,6 +56,14 @@ bool Files::exists(const std::string& path) const {
     return !name.empty() && (fs::is_regular_file(user_ / name) || disc_.find(name));
 }
 
+std::uint32_t Files::size(const std::string& path) const {
+    const auto name = relative(path);
+    std::error_code error;
+    if (fs::is_regular_file(user_ / name, error)) return static_cast<std::uint32_t>(fs::file_size(user_ / name));
+    const auto* source = disc_.find(name);
+    return source ? source->size : 0;
+}
+
 int Files::open(const std::string& path, bool write, int& handle) {
     const auto name = relative(path);
     if (name.empty()) return not_found;

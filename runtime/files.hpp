@@ -24,6 +24,7 @@ public:
     int seek(int handle, std::int32_t offset, int origin, std::uint32_t& position);
     int remove(const std::string& path);
     bool exists(const std::string& path) const;
+    std::uint32_t size(const std::string& path) const;
     int change_directory(const std::string& path);
     const std::string& directory() const { return directory_; } // relative to the root, with '/'
     // Names in a directory that match a DOS pattern.

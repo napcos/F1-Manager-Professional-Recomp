@@ -13,6 +13,8 @@
 #include <cstdlib>
 #include <cstring>
 #include <ctime>
+#include <string>
+#include <vector>
 
 namespace {
 Files* files = nullptr;
@@ -29,6 +31,38 @@ void finish(Registers& r, int error, std::uint32_t value) {
     r.eax = error ? static_cast<std::uint32_t>(error) : value;
 }
 
+// Find first and find next. The search itself is kept here; its number goes in
+// the part of the result block that DOS reserves for itself.
+std::uint32_t transfer_area = 0;
+int find_file(const char* pattern) {
+    struct Search {
+        std::string folder;
+        std::vector<std::string> names;
+        std::size_t next = 0;
+    };
+    static std::vector<Search> searches;
+    auto* block = guest_pointer(transfer_area);
+    std::uint32_t number;
+    if (pattern) {
+        const std::string path = pattern;
+        number = static_cast<std::uint32_t>(searches.size());
+        searches.push_back({path.substr(0, path.find_last_of("\\:") + 1), files->match(path), 0});
+        std::memcpy(block, &number, 4);
+    }
+    std::memcpy(&number, block, 4);
+    constexpr int no_more = 18;
+    if (number >= searches.size()) return no_more;
+    auto& search = searches[number];
+    if (search.next == search.names.size()) return no_more;
+    const auto& name = search.names[search.next++];
+    const std::uint32_t size = files->size(search.folder + name), time = 0x24fb0000; // 27.7.1998
+    block[21] = 0x20; // archive
+    std::memcpy(block + 22, &time, 4);
+    std::memcpy(block + 26, &size, 4);
+    std::snprintf(reinterpret_cast<char*>(block + 30), 13, "%s", name.c_str());
+    return 0;
+}
+
 void dos_call(Registers& r) {
     const auto name = [&] { return std::string(guest_pointer<char>(r.edx)); };
     const int handle = word(r.ebx);
@@ -36,6 +70,13 @@ void dos_call(Registers& r) {
     case 0x19: // current drive: C
         r.eax = (r.eax & ~0xffu) | 2;
         return;
+    case 0x1a:
+        transfer_area = r.edx;
+        return;
+    case 0x4e:
+        return finish(r, find_file(guest_pointer<char>(r.edx)), 0);
+    case 0x4f:
+        return finish(r, find_file(nullptr), 0);
     case 0x25:
         return interrupts::set_vector(low(r.eax), r.edx);
     case 0x2a: {
