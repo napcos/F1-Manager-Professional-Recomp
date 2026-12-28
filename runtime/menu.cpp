@@ -1,6 +1,7 @@
 #include "menu.hpp"
 
 #include "canvas.hpp"
+#include "cheats.hpp"
 #include "input.hpp"
 #include "snapshot.hpp"
 #include "window.hpp"
@@ -33,7 +34,7 @@ struct Item {
     int place = -1;               // of a saved game, drawn with its picture
 };
 
-enum class Page { main, screen, save, load, quit, question };
+enum class Page { main, screen, cheats, money, save, load, quit, question };
 
 bool open = false, dirty = false, menu_key_down = false, quit_after_save = false;
 Page page = Page::main;
@@ -41,7 +42,10 @@ std::vector<Item> items;
 int selected = 0;
 std::string title, message;
 bool message_is_error = false;
+bool settings_kept = true; // those of the cheats, at the last change
 window::Look look, chosen; // in use, and being chosen
+int amount = 0;             // of money, being typed
+bool typing = false;        // the first digit replaces the old amount
 fs::path folder;
 std::array<snapshot::Info, places> saves;
 float scale = 1;
@@ -101,6 +105,40 @@ bool write_settings() {
     return !out.fail();
 }
 
+// Money
+std::string with_dots(int number) {
+    auto text = std::to_string(number);
+    for (int i = static_cast<int>(text.size()) - 3; i > 0; i -= 3) text.insert(static_cast<std::size_t>(i), ".");
+    return text;
+}
+
+void change_amount(std::int64_t wanted) {
+    amount = static_cast<int>(std::clamp<std::int64_t>(wanted, 0, cheats::most_money));
+    show_page(Page::money);
+}
+
+// Digits of the main keys and of the numeric pad, or -1.
+int digit(unsigned scan_code, bool extended) {
+    if (scan_code >= 0x02 && scan_code <= 0x0b) return static_cast<int>(scan_code - 1) % 10;
+    constexpr int pad[] = {7, 8, 9, -1, 4, 5, 6, -1, 1, 2, 3, 0};
+    return !extended && scan_code >= 0x47 && scan_code <= 0x52 ? pad[scan_code - 0x47] : -1;
+}
+
+// Keys that edit the amount.
+bool type_amount(unsigned scan_code, bool extended) {
+    if (const int typed = digit(scan_code, extended); typed >= 0) {
+        // A digit too many is ignored.
+        const auto longer = (typing ? std::int64_t{amount} * 10 : 0) + typed;
+        typing = true;
+        if (longer <= cheats::most_money) change_amount(longer);
+        return true;
+    }
+    if (scan_code != 0x0e) return false;
+    typing = true;
+    change_amount(amount / 10);
+    return true;
+}
+
 // Actions
 void say(const std::string& text, bool error = false) {
     message = text;
@@ -132,14 +170,22 @@ void load(int place) {
     say(problem, true);
 }
 
+void use_amount() {
+    cheats::set_money(amount);
+    show_page(Page::cheats);
+    say("Ora hai " + with_dots(cheats::money()));
+}
+
 void go_back() {
     switch (page) {
     case Page::main: return close_menu();
     case Page::question: return items.back().choose();
     case Page::screen: return show_page(Page::main, 3);
+    case Page::cheats: return show_page(Page::main, 4);
+    case Page::money: return show_page(Page::cheats);
     case Page::save: return quit_after_save ? show_page(Page::quit) : show_page(Page::main, 1);
     case Page::load: return show_page(Page::main, 2);
-    case Page::quit: return show_page(Page::main, 4);
+    case Page::quit: return show_page(Page::main, 5);
     }
 }
 
@@ -164,19 +210,19 @@ void show_page(Page next, int select) {
     page = next;
     items.clear();
     say("");
-    const bool tight = next == Page::screen; // six rows
-    const float height = tight ? 68 : 76;
+    const bool tight = next == Page::screen || next == Page::main || next == Page::cheats; // six rows or more
+    const float height = next == Page::cheats ? 64 : tight ? 68 : 76;
     float y = tight ? 106 : 130;
     const auto row = [&](const std::string& label, const std::string& value, std::function<void()> choose, std::function<void(int)> turn = nullptr) {
         items.push_back({{100, y, 760, height}, label, value, std::move(choose), std::move(turn)});
-        y += height + (tight ? 14 : 16);
+        y += height + (next == Page::cheats ? 12.f : tight ? 14.f : 16.f);
     };
     // A row with a value: the arrow keys go both ways, a click goes on to the next.
     const auto option = [&](const std::string& label, const std::string& value, std::function<void(int)> change) {
         const int at = static_cast<int>(items.size());
         const auto turn = [=](int step) {
             change(step);
-            show_page(Page::screen, at);
+            if (page == next) show_page(next, at);
         };
         row(label, value, [=] { turn(1); }, turn);
     };
@@ -191,6 +237,7 @@ void show_page(Page next, int select) {
             chosen = look;
             show_page(Page::screen);
         });
+        row("Trucchi", "", [] { show_page(Page::cheats); });
         row("Esci dal gioco", "", [] { show_page(Page::quit); });
         break;
     case Page::screen:
@@ -219,6 +266,41 @@ void show_page(Page next, int select) {
         row("Indietro", "", go_back);
         say(window::graphics_card().empty() ? "Disegna il processore, senza Vulkan" : "Disegna Vulkan: " + window::graphics_card());
         break;
+    case Page::cheats: {
+        title = "Trucchi";
+        const auto edit = [] {
+            amount = std::clamp(cheats::money(), 0, cheats::most_money);
+            typing = false;
+            show_page(Page::money);
+        };
+        if (cheats::in_game()) row("Soldi", with_dots(cheats::money()), edit);
+        else row("Soldi", "Prima scegli una squadra", nullptr);
+        const auto cheat = [&](const std::string& label, const char* on, bool cheats::Switches::*value) {
+            option(label, cheats::switches().*value ? on : "No", [=](int) {
+                auto wanted = cheats::switches();
+                wanted.*value = !(wanted.*value);
+                settings_kept = cheats::change(wanted);
+            });
+        };
+        cheat("Sviluppo istantaneo", "Sì", &cheats::Switches::instant_design);
+        cheat("Produzione istantanea", "Sì", &cheats::Switches::instant_production);
+        cheat("Esperienza componenti", "Massima e infinita", &cheats::Switches::endless_experience);
+        cheat("Morale dei piloti", "Sempre al massimo", &cheats::Switches::happy_drivers);
+        cheat("Morale dello staff", "Sempre al massimo", &cheats::Switches::happy_staff);
+        row("Indietro", "", go_back);
+        if (!settings_kept) say("Attivo, ma non si riesce a ricordarlo per la prossima volta", true);
+        settings_kept = true;
+        break;
+    }
+    case Page::money:
+        title = "Quanti soldi vuoi?";
+        row("Soldi", with_dots(amount), use_amount, [](int step) {
+            typing = false;
+            change_amount(std::int64_t{amount} + step * 1'000'000);
+        });
+        row("Conferma", "", use_amount);
+        row("Annulla", "", go_back);
+        break;
     case Page::save:
         title = "Salva partita";
         add_places(true);
@@ -234,7 +316,7 @@ void show_page(Page next, int select) {
             show_page(Page::save);
         });
         row("Esci senza salvare", "", [] { std::exit(0); });
-        row("Annulla", "", [] { show_page(Page::main, 4); });
+        row("Annulla", "", [] { show_page(Page::main, 5); });
         break;
     case Page::question:
         break;
@@ -296,7 +378,9 @@ void draw() {
         if (items[i].place >= 0) draw_place(canvas, items[i], active);
         else draw_row(canvas, items[i], active);
     }
-    canvas.text(message.empty() ? "Frecce e Invio, oppure il mouse. Esc: indietro. F10: torna al gioco." : message, 40, 682, 17,
+    const std::string help = page == Page::money ? "Scrivi la cifra e premi Invio. Con le frecce cambia di un milione. Esc: annulla."
+                                                 : "Frecce e Invio, oppure il mouse. Esc: indietro. F10: torna al gioco.";
+    canvas.text(message.empty() ? help : message, 40, 682, 17,
                 message.empty() ? grey : message_is_error ? 0xff6a5e : 0x8df29a);
     window::show_panel(canvas.pixels(), width, height);
 }
@@ -344,6 +428,7 @@ int item_at(int x, int y) {
 
 void menu::start(const fs::path& where) {
     folder = where;
+    cheats::start(folder / "trucchi.txt");
     read_settings();
     window::change(look);
 }
@@ -375,6 +460,7 @@ bool menu::take_key(unsigned scan_code, bool extended, bool down) {
         return true;
     }
     if (!open || !down) return false; // the game may still wait for a key to be let go
+    if (page == Page::money && type_amount(scan_code, extended)) return true;
     if (!items.empty()) press(scan_code);
     return true;
 }

@@ -63,7 +63,7 @@ else()
 endif()
 
 # Stands in for DOS and the PC hardware. Always built, so CI compiles it.
-add_library(runtime OBJECT runtime/main.cpp runtime/canvas.cpp runtime/divide.cpp runtime/dos.cpp runtime/drivers.cpp
+add_library(runtime OBJECT runtime/main.cpp runtime/canvas.cpp runtime/cheats.cpp runtime/divide.cpp runtime/dos.cpp runtime/drivers.cpp
     runtime/files.cpp runtime/gpu.cpp runtime/input.cpp runtime/memory.cpp runtime/menu.cpp runtime/scenery.cpp runtime/snapshot.cpp runtime/sound.cpp
     runtime/upscale.cpp runtime/video.cpp runtime/window.cpp runtime/font.asm
     ${sr_asm}/asm_int.asm ${sr_asm}/asm_inout.asm)
@@ -158,6 +158,11 @@ if(BUILD_TESTING)
     target_include_directories(stretch-tests PRIVATE runtime)
     target_compile_features(stretch-tests PRIVATE cxx_std_17)
     add_test(NAME stretch-tests COMMAND stretch-tests)
+
+    add_executable(cheats-tests tests/test_cheats.cpp runtime/cheats.cpp)
+    target_include_directories(cheats-tests PRIVATE runtime)
+    target_compile_features(cheats-tests PRIVATE cxx_std_17)
+    add_test(NAME cheats-tests COMMAND cheats-tests)
 
     # Convert, assemble, link and run a small DOS program.
     set(fixture "${CMAKE_CURRENT_BINARY_DIR}/fixture.exe")
