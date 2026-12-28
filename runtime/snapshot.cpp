@@ -1,6 +1,7 @@
 #include "snapshot.hpp"
 
 #include "dos.hpp"
+#include "drivers.hpp"
 #include "files.hpp"
 #include "guest.hpp"
 #include "input.hpp"
@@ -112,6 +113,7 @@ void everything(State& state) {
     files->state(state); // first, as it is the only one that can fail
     changes_state(state, guest_code, original_code); // the game keeps variables among its code
     changes_state(state, guest_data, original_data); // with the stack at the end
+    for (const auto& driver : drivers::data()) changes_state(state, driver.memory, driver.original);
     memory::state(state);
     interrupts::state(state);
     video::state(state);
@@ -141,6 +143,11 @@ void snapshot::start(Files& source) {
                                     guest_address(reinterpret_cast<const void*>(&guest_default_interrupt))};
     layout = hash(reinterpret_cast<const std::uint8_t*>(places), sizeof places);
     layout = hash(original_data.data(), original_data.size(), layout);
+    for (const auto& driver : drivers::data()) {
+        const auto place = guest_address(driver.memory);
+        layout = hash(reinterpret_cast<const std::uint8_t*>(&place), sizeof place, layout);
+        layout = hash(driver.original.data(), driver.original.size(), layout);
+    }
 }
 
 snapshot::Info snapshot::inspect(const fs::path& path) {

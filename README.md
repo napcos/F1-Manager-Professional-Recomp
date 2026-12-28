@@ -6,17 +6,18 @@ You need an ISO image of your own copy of the game to build it. The finished pro
 
 ## Status
 
-The converted game starts, plays its films with sound and gets to the team's office, where the mouse works. **It is not ready to play yet**: there is no music, and most of the game after the office, races included, is untested.
+The converted game starts, plays its films with sound and plays a whole race weekend: practice, qualifying, warm-up and race, with the 3D view. **Expect problems**: there is no music, and only the first race of a season has been tried.
 
 | Part | State |
 |---|---|
 | Conversion of `F1.EXE` to x64 | Complete, with the hints in `hints/f1` |
-| Startup, files, memory (DOS and DPMI calls) | Enough to reach the office; anything missing stops the program with a message |
+| Conversion of the 3D drivers in `3D.RSC` | Complete, with the hints in `hints/drivers` |
+| Startup, files, memory (DOS and DPMI calls) | Enough for a race weekend; anything missing stops the program with a message |
 | Video (VESA 640x480, VGA 320x200) | Working |
 | Window, mouse, keyboard | Working on Windows and Linux; keyboard barely tested |
 | Timer | Working |
 | Sound of films and effects | Working |
-| Menu with screen settings and saved games (F10) | Working, not tried during a race weekend yet |
+| Menu with screen settings and saved games (F10) | Working, also during a race weekend and in the 3D view |
 | Music | To do. It is on audio tracks of the CD, which an ISO file cannot hold |
 
 ## Menu
@@ -32,7 +33,7 @@ Saves and settings are in `f1-data/menu` next to the program. A save holds the m
 
 ## How it works
 
-1. CMake takes `F1.EXE` out of your ISO and checks that it is the supported version.
+1. CMake takes `F1.EXE` and `3D.RSC` out of your ISO and checks that they are the supported versions.
 2. [SR](https://github.com/M-HT/SR), in `third_party/sr`, disassembles `F1.EXE` and writes x64 assembly. It reads hints from `hints/f1`.
 3. `near-jumps` gives every branch room for the longer x64 code.
 4. NASM assembles the result into one object file.
@@ -45,6 +46,8 @@ The menu stops the game between two of its instructions, where all its registers
 
 Converted code uses 32-bit addresses, some of them fixed: DOS memory at `80000h` and the VGA window at `A0000h`. The program is therefore linked at a low fixed address. On Windows it starts itself a second time when something already occupies that memory.
 
+The game draws the track with a 3D library that loads its drivers from `3D.RSC` while the game runs. They are x86 code too, so they are converted in advance: `link-drivers` joins the four of them into one executable, which then goes through steps 2 to 4. When the game loads a driver, the runtime points it to the converted code. The library also relies on failing divisions being skipped, which the runtime does with a signal or exception handler.
+
 The game mixes its own sound with the Miles Sound System 3.50. The runtime takes the place of that library's Sound Blaster 16 driver and sends the mixed sound to the system.
 
 ### Hints
@@ -55,7 +58,7 @@ The game mixes its own sound with the Miles Sound System 3.50. The runtime takes
 | `instruction_replacements.sci` | Instructions SR cannot convert, and code that must behave differently outside DOS. |
 | `global_aliases.sci` | Names for addresses the runtime uses. |
 
-Addresses are for the `F1.EXE` with SHA-256 `7fa367e78a3ed20ddbb4aecf52e1b88bfa7422e178b7274ea076e1039507be25`, loaded at `0x10000`. Some addresses marked as data may be code that is only reached in ways the script cannot follow; running into one crashes the program.
+Addresses are for the `F1.EXE` with SHA-256 `7fa367e78a3ed20ddbb4aecf52e1b88bfa7422e178b7274ea076e1039507be25`, loaded at `0x10000`. Those in `hints/drivers` are for the executable that `link-drivers` makes from `3D.RSC`. Some addresses marked as data may be code that is only reached in ways the script cannot follow; running into one crashes the program.
 
 ## Build
 

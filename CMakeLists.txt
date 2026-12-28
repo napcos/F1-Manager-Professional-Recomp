@@ -58,12 +58,14 @@ else()
     # Windows, which refuses programs with gaps between sections.
     target_link_options(guest_link INTERFACE -Wl,--section-start=gentry=0x1000000
         -Wl,--section-start=cseg01=0x1010000 -Wl,--section-start=cseg02=0x12f0000
-        -Wl,--section-start=dseg03=0x1300000 -Wl,--section-start=garena=0x2000000)
+        -Wl,--section-start=dseg03=0x1300000 -Wl,--section-start=dseg02=0x1480000
+        -Wl,--section-start=garena=0x2000000)
 endif()
 
 # Stands in for DOS and the PC hardware. Always built, so CI compiles it.
-add_library(runtime OBJECT runtime/main.cpp runtime/canvas.cpp runtime/dos.cpp runtime/files.cpp runtime/input.cpp
-    runtime/memory.cpp runtime/menu.cpp runtime/snapshot.cpp runtime/sound.cpp runtime/upscale.cpp runtime/video.cpp runtime/window.cpp runtime/font.asm
+add_library(runtime OBJECT runtime/main.cpp runtime/canvas.cpp runtime/divide.cpp runtime/dos.cpp runtime/drivers.cpp
+    runtime/files.cpp runtime/input.cpp runtime/memory.cpp runtime/menu.cpp runtime/snapshot.cpp runtime/sound.cpp
+    runtime/upscale.cpp runtime/video.cpp runtime/window.cpp runtime/font.asm
     ${sr_asm}/asm_int.asm ${sr_asm}/asm_inout.asm)
 target_include_directories(runtime PRIVATE include runtime ${sr_asm} third_party/stb third_party/barlow)
 set_source_files_properties(runtime/font.asm PROPERTIES
@@ -93,7 +95,7 @@ if(NOT F1_TOOLS_ONLY)
         message(FATAL_ERROR "There is no ${iso}")
     endif()
     set(disc_files "${CMAKE_CURRENT_BINARY_DIR}/disc")
-    file(ARCHIVE_EXTRACT INPUT "${iso}" DESTINATION "${disc_files}" PATTERNS F1.EXE)
+    file(ARCHIVE_EXTRACT INPUT "${iso}" DESTINATION "${disc_files}" PATTERNS F1.EXE 3D.RSC)
     if(NOT EXISTS "${disc_files}/F1.EXE")
         message(FATAL_ERROR "There is no F1.EXE in ${iso}")
     endif()
@@ -101,8 +103,17 @@ if(NOT F1_TOOLS_ONLY)
     if(NOT f1_hash STREQUAL "7fa367e78a3ed20ddbb4aecf52e1b88bfa7422e178b7274ea076e1039507be25")
         message(FATAL_ERROR "The F1.EXE in this ISO is not the supported version (SHA-256 ${f1_hash}).")
     endif()
+    # The 3D library loads its drivers at run time. They are converted together.
+    file(SHA256 "${disc_files}/3D.RSC" resources_hash)
+    if(NOT resources_hash STREQUAL "1cfb0bebf34e4a8ace34515cca78b081a6aee714afb4b3e2f729b065dd7e8d95")
+        message(FATAL_ERROR "The 3D.RSC in this ISO is not the supported version (SHA-256 ${resources_hash}).")
+    endif()
+    set(drivers "${CMAKE_CURRENT_BINARY_DIR}/drivers.exe")
+    add_custom_command(OUTPUT "${drivers}" COMMAND link-drivers "${disc_files}/3D.RSC" "${drivers}"
+        DEPENDS link-drivers "${disc_files}/3D.RSC" COMMENT "Linking the 3D drivers" VERBATIM)
+    convert_executable(drivers "${drivers}" "${PROJECT_SOURCE_DIR}/hints/drivers")
     convert_executable(f1 "${disc_files}/F1.EXE" "${PROJECT_SOURCE_DIR}/hints/f1")
-    add_executable(f1 "${f1_OBJECT}" $<TARGET_OBJECTS:runtime>)
+    add_executable(f1 "${f1_OBJECT}" "${drivers_OBJECT}" $<TARGET_OBJECTS:runtime>)
     target_link_libraries(f1 PRIVATE guest_link)
     if(NOT WIN32)
         target_link_libraries(f1 PRIVATE SDL2::SDL2)
@@ -130,6 +141,11 @@ if(BUILD_TESTING)
     target_compile_features(upscale-tests PRIVATE cxx_std_17)
     target_link_libraries(upscale-tests PRIVATE Threads::Threads)
     add_test(NAME upscale-tests COMMAND upscale-tests)
+
+    add_executable(divide-tests tests/test_divide.cpp runtime/divide.cpp)
+    target_include_directories(divide-tests PRIVATE runtime)
+    target_compile_features(divide-tests PRIVATE cxx_std_17)
+    add_test(NAME divide-tests COMMAND divide-tests)
 
     # Convert, assemble, link and run a small DOS program.
     set(fixture "${CMAKE_CURRENT_BINARY_DIR}/fixture.exe")

@@ -250,9 +250,8 @@ void draw_place(Canvas& canvas, const Item& item, bool active) {
     std::string text = "Vuota";
     if (info.exists) {
         char date[32] = "Danneggiata";
-        if (!info.thumbnail.empty()) std::strftime(date, sizeof date, "%d/%m/%Y  %H:%M", std::localtime(&info.time));
+        if (!info.thumbnail.empty()) std::strftime(date, sizeof date, info.usable ? "%d/%m/%Y  %H:%M" : "%d/%m  altra versione", std::localtime(&info.time));
         text = date;
-        if (!info.usable && !info.thumbnail.empty()) text += "  (altra versione)";
     }
     const bool dim = !item.choose;
     const float y = b.y + b.h - 21;
