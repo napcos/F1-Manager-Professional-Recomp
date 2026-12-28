@@ -27,7 +27,14 @@ Press **F10** at any time. The game stands still while the menu is open.
 - **Salva partita / Carica partita**: six places, in any screen of the game. These are separate from the game's own saves, which still work.
 - **Schermo**: window or full screen, size of the window, and the shape of the picture: widescreen (see below), the original 4:3, or stretched to fill the window. The game itself still draws 640x480.
 - **Filtro**, in the same place: how that picture is enlarged. *HD* removes the dots of the 256-colour palette and keeps edges sharp; it runs on other processor cores than the game. *Morbido* only blends pixels, *Nessuno* shows them as squares.
+- **Trucchi**: cheats, for the team of the player whose turn it is.
+  - *Soldi*: type the exact amount of money you want, up to 999,999,999. The difference is booked under *Banca* in the balance sheet, which only lists what came in and went out during the season.
+  - *Sviluppo istantaneo*, *Produzione istantanea*: new designs and ordered parts are ready at once. An open list of orders shows it only when it is opened again.
+  - *Esperienza componenti*: every design always has all its experience points, also while you spend them in *ridisegna*. Such a design gets five stars.
+  - *Morale dei piloti*, *Morale dello staff*: motivation of the drivers, and motivation and happiness of the five departments, always at 100.
 - **Esci dal gioco**: with or without saving first.
+
+The cheats stay on until you turn them off, also after a restart. Development, experience and production go back to normal when the game's lists are nearly full (300 designs, 850 parts), because the game does not check for their end.
 
 Saves and settings are in `f1-data/menu` next to the program. A save holds the memory of the running program, so it only fits the same conversion of the game: a build with different hints in `hints/f1`, and on Windows any other build, may refuse it. Linux and Windows saves cannot be exchanged.
 
