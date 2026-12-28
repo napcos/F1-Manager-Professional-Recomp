@@ -1,4 +1,6 @@
 #pragma once
+#include "recomp/language.hpp"
+
 #include <cstdint>
 #include <filesystem>
 #include <string>
@@ -7,7 +9,7 @@
 // The launcher's window and what else it needs from the system, made with the
 // Windows API or, elsewhere, SDL 2.
 namespace desktop {
-enum class Key { up, down, enter, escape };
+enum class Key { up, down, left, right, home, end, tab, enter, escape, backspace, erase };
 
 // Places are in pixels of the window.
 class Listener {
@@ -15,8 +17,10 @@ public:
     virtual ~Listener() = default;
     virtual void moved(int x, int y) = 0;
     virtual void clicked(int x, int y) = 0;
+    virtual void released() = 0; // the mouse button
     virtual void turned(int steps) = 0; // the wheel, positive towards the user
     virtual void pressed(Key key) = 0;
+    virtual void typed(const std::string& text) = 0; // UTF-8, also a space
     virtual void dropped(const std::filesystem::path& file) = 0;
     virtual void closed() = 0;
 };
@@ -33,7 +37,7 @@ void handle_events(int wait_ms);
 // The system's own dialogs.
 enum class Answer { chosen, cancelled, unavailable };
 struct FileType {
-    const char* description;
+    recomp::Text description;
     std::vector<std::string> extensions; // without a dot, in lower case
 };
 Answer choose_file(const std::string& title, const FileType& type, const std::filesystem::path& start, std::filesystem::path& chosen);

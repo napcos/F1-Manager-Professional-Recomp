@@ -28,8 +28,9 @@ struct Look {
 };
 
 // High-definition backgrounds, see scenery.hpp. Without the file, or when it
-// cannot be used, the game looks as it always did.
-void use_scenery(const std::filesystem::path& file);
+// cannot be used, the game looks as it always did. "own" is a folder with the
+// player's own pictures.
+void use_scenery(const std::filesystem::path& file, const std::filesystem::path& own);
 bool has_scenery();
 // Vulkan draws with the graphics card, see gpu.hpp. Without it the processor
 // does. "slow" also accepts a Vulkan that is itself a program, for tests.

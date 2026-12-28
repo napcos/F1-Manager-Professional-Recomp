@@ -13,6 +13,6 @@ struct EmbeddedFile {
 };
 
 namespace payload {
-TextFiles hints(const std::string& program); // for SR: "f1" or "drivers"
+TextFiles hints(const std::string& program); // for SR: a folder in "hints"
 TextFiles includes();                        // for NASM
 }

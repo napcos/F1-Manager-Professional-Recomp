@@ -1,0 +1,7 @@
+loc_129A92,guest_crt_start
+loc_180000,guest_data
+loc_10000,guest_code
+loc_16599B,guest_code_end
+loc_18C520,guest_sliders
+loc_1AB10C,guest_turn
+loc_191278,guest_c_runtime

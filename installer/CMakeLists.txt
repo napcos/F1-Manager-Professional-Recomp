@@ -30,7 +30,7 @@ else()
 endif()
 
 find_package(Threads REQUIRED)
-add_library(installer STATIC convert.cpp disc_source.cpp install.cpp link.cpp link_drivers.cpp near_jumps.cpp payload.cpp tools.cpp
+add_library(installer STATIC convert.cpp disc_source.cpp edition.cpp install.cpp link.cpp link_drivers.cpp near_jumps.cpp payload.cpp tools.cpp
     ${root}/src/le.cpp ${root}/src/fixups.cpp ${root}/src/sha256.cpp)
 target_include_directories(installer PUBLIC . ${root}/include)
 target_compile_features(installer PUBLIC cxx_std_17)
@@ -43,7 +43,7 @@ else()
 endif()
 
 set(files "")
-foreach(program IN ITEMS f1 drivers)
+foreach(program IN ITEMS f1 f1-english drivers)
     file(GLOB hints CONFIGURE_DEPENDS ${root}/hints/${program}/*.sci ${root}/hints/${program}/*.cfg)
     foreach(file IN LISTS hints)
         get_filename_component(name "${file}" NAME)

@@ -37,8 +37,9 @@ public:
         bool has(int x, int y) const { return x >= left && x < right && y >= top && y < bottom; }
     };
 
-    // Throws std::runtime_error when the file cannot be used.
-    explicit Scenery(const std::filesystem::path& file);
+    // Throws std::runtime_error when the file cannot be used. "own" is a folder
+    // with pictures of the player, see recomp/backgrounds.hpp.
+    explicit Scenery(const std::filesystem::path& file, const std::filesystem::path& own = {});
     ~Scenery();
 
     // Where a picture is shown: the size of the game's part of it, and how much
@@ -111,6 +112,11 @@ private:
     struct Part { // of the file
         std::uint32_t offset, size;
     };
+    struct Source { // where a picture is
+        Part art, team;
+        std::filesystem::path own; // instead of "art", unless it is empty
+    };
+    struct Files;
     struct Picture;
     struct Film;
     struct Scaled;
@@ -126,8 +132,9 @@ private:
     void show_film(const std::uint8_t* pixels, const Share& share);
     void arrange(const std::uint8_t* pixels, const std::uint8_t* palette, const Pointer& pointer, bool icons, std::vector<std::uint8_t>& layer);
     std::shared_ptr<Scaled> scale(int number, const Place& place, const Share& share) const;
-    std::shared_ptr<Scaled> scale(const Part& art, const Part& team, int number, const Box& part, const Place& place, const Share& share) const;
-    std::shared_ptr<Scaled> read(const Part& art, const Part& team, int number, const Box& part) const;
+    std::shared_ptr<Scaled> scale(const Source& source, int number, const Box& part, const Place& place, const Share& share) const;
+    std::shared_ptr<Scaled> read(const Source& source, int number, const Box& part) const;
+    Files decode(const Source& source, int channels, const Share& share) const;
     void scale_icons();
 
     bool unscaled_ = false;

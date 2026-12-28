@@ -23,6 +23,7 @@ public:
     std::istream& image() { return *image_; }
     std::uint64_t image_size() const { return image_size_; }
     std::vector<std::uint8_t> read(const std::string& name); // a file on the disc
+    bool has(const std::string& name) const;
 
     struct Audio {
         int number; // of the track on the CD

@@ -30,8 +30,6 @@ constexpr char program_name[] = "f1.exe";
 constexpr char program_name[] = "f1";
 #endif
 
-// Checks that a disc has the supported version of the game.
-void check_disc(DiscSource& disc);
 void check_backgrounds(const std::filesystem::path& file);
 
 // Writes the program with the game inside.

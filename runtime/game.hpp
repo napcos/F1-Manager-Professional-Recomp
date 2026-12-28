@@ -10,6 +10,9 @@ void load(std::istream& program);
 
 extern std::uint8_t *code, *code_end;
 extern std::uint8_t *data, *stack; // the stack begins at the end of the data
+// Some of the game's variables. Each edition has its data at other addresses, but
+// what is near these, or follows "turn", is at the same distance from them.
+extern std::uint8_t *c_runtime, *sliders, *turn;
 extern const std::uint8_t* drivers; // table made by link_drivers
 extern std::uint32_t entry;
 }

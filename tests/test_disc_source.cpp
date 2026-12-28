@@ -1,5 +1,7 @@
-// Reads a tiny CD as an ISO, as a raw BIN, and as BIN and CUE with music.
+// Reads a tiny CD as an ISO, as a raw BIN, and as BIN and CUE with music, and
+// finds out its language.
 #include "disc_source.hpp"
+#include "edition.hpp"
 
 #include <cstdio>
 #include <cstdlib>
@@ -17,8 +19,9 @@ void check(bool ok, const char* what) {
 }
 void write(const fs::path& path, const std::string& bytes) { std::ofstream(path, std::ios::binary) << bytes; }
 
-// An image with one file, F1.TXT, that crosses into a second sector.
-std::string make_iso() {
+// An image with one file, F1.TXT, that crosses into a second sector, and small
+// ones with these names.
+std::string make_iso(const std::vector<std::string>& more = {}) {
     std::string bytes(sectors * sector, 0);
     const auto p = 16 * sector;
     bytes.replace(p, 7, "\x01" "CD001" "\x01");
@@ -33,6 +36,11 @@ std::string make_iso() {
     };
     record(p + 156, 17, sector, std::string(1, 0), true);
     record(17 * sector, 18, sector + 3, "F1.TXT;1", false);
+    unsigned at = 17 * sector + 33 + 8;
+    for (const auto& name : more) {
+        record(at, 18, 9, name + ";1", false);
+        at += 33 + static_cast<unsigned>(name.size()) + 2;
+    }
     for (unsigned i = 0; i < sector + 3; ++i) bytes[18 * sector + i] = static_cast<char>(i * 7);
     return bytes;
 }
@@ -73,6 +81,18 @@ void fails(const fs::path& path, const char* what) {
         return;
     }
     check(false, what);
+}
+
+// What the user is told about a disc with these files.
+std::string refusal(const fs::path& path, const std::vector<std::string>& files) {
+    write(path, make_iso(files));
+    DiscSource disc(path);
+    try {
+        recognize(disc);
+    } catch (const std::runtime_error& e) {
+        return e.what();
+    }
+    return {};
 }
 }
 
@@ -127,6 +147,12 @@ int main() {
     fails(folder / "music.cue", "a sheet without data");
     fails(folder / "noise.iso", "a file that is no disc");
     fails(folder / "none.iso", "a missing file");
+
+    const auto language = folder / "language.iso";
+    check(refusal(language, {}).find("non è F1 Manager") != std::string::npos, "a disc without the game");
+    check(refusal(language, {"F1.EXE", "3D.RSC", "F1_D.RSC"}).find("Lingua") != std::string::npos, "a disc in another language");
+    for (const char* file : {"F1_I.RSC", "F1_E.RSC"})
+        check(refusal(language, {"F1.EXE", "3D.RSC", file}).find("versione") != std::string::npos, "another version in a known language");
     fs::remove_all(folder);
     std::puts("disc source tests passed");
 }

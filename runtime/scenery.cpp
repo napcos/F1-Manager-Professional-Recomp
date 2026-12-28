@@ -1,11 +1,14 @@
 #include "scenery.hpp"
 
+#include "recomp/backgrounds.hpp"
+
 #include <algorithm>
 #include <cmath>
 #include <cstdlib>
 #include <cstring>
 #include <fstream>
 #include <future>
+#include <iterator>
 #include <numeric>
 #include <stdexcept>
 
@@ -74,7 +77,7 @@ std::vector<Taps> taps(int count, double start, double size, int limit) {
 }
 
 struct Scenery::Picture {
-    Part art, team; // JPEG files; team is optional
+    Source source; // JPEG files; team is optional
     std::array<std::uint8_t, 256> kinds;
     std::array<std::uint8_t, 768> palette;
     std::uint32_t icons;          // whether it has them; in the file, the bits above are "patches"
@@ -106,7 +109,7 @@ struct Scenery::Scaled {
     std::shared_ptr<Art> unscaled;         // instead of these three
 };
 
-Scenery::Scenery(const std::filesystem::path& file) : file_(file) {
+Scenery::Scenery(const std::filesystem::path& file, const std::filesystem::path& own) : file_(file) {
     std::ifstream in(file, std::ios::binary);
     char name[8];
     std::uint32_t count = 0;
@@ -117,8 +120,8 @@ Scenery::Scenery(const std::filesystem::path& file) : file_(file) {
     pictures_.resize(count);
     for (auto& p : pictures_) {
         p.pixels.resize(game_width * game_height);
-        in.read(reinterpret_cast<char*>(&p.art), sizeof p.art);
-        in.read(reinterpret_cast<char*>(&p.team), sizeof p.team);
+        in.read(reinterpret_cast<char*>(&p.source.art), sizeof p.source.art);
+        in.read(reinterpret_cast<char*>(&p.source.team), sizeof p.source.team);
         in.read(reinterpret_cast<char*>(&p.icons), sizeof p.icons);
         in.read(reinterpret_cast<char*>(&p.rest_x), sizeof p.rest_x);
         in.read(reinterpret_cast<char*>(&p.rest_y), sizeof p.rest_y);
@@ -127,11 +130,16 @@ Scenery::Scenery(const std::filesystem::path& file) : file_(file) {
         in.read(reinterpret_cast<char*>(p.palette.data()), static_cast<std::streamsize>(p.palette.size()));
         in.read(reinterpret_cast<char*>(p.pixels.data()), static_cast<std::streamsize>(p.pixels.size()));
         if (!in) throw std::runtime_error("the file is cut short");
+        if (!own.empty()) {
+            const auto mine = recomp::OwnBackground::find(own, recomp::OwnBackground::checksum(p.pixels.data(), p.pixels.size()));
+            p.source.own = mine.file;
+            if (!mine.file.empty() && !mine.team) p.source.team = {};
+        }
         p.patches = static_cast<int>(p.icons >> 1 & 255);
         p.icons &= 1;
         const auto has = [&](Kind kind) { return std::find(p.kinds.begin(), p.kinds.end(), kind) != p.kinds.end(); };
         p.painted = has(painted);
-        p.borrows = p.team.size && !has(team) && !p.painted;
+        p.borrows = p.source.team.size && !has(team) && !p.painted;
         for (int y = step / 2; y < game_height; y += step)
             for (int x = step / 2; x < game_width; x += step) p.sampled.push_back(p.pixels[static_cast<std::size_t>(y * game_width + x)]);
         for (const auto number : p.sampled) p.counts.push_back(p.kinds[number] != ignored);
@@ -515,41 +523,88 @@ void Scenery::arrange(const std::uint8_t* pixels, const std::uint8_t* palette, c
     }
 }
 
-namespace {
-// A picture and where the team's colour goes, the mask and the shade side by side.
-struct Files {
+// A picture and where the team's colour goes, the mask and the shade side by
+// side. Either has no pixels when it could not be read.
+struct Scenery::Files {
     Image art{nullptr, stbi_image_free}, team{nullptr, stbi_image_free};
     int width = 0, height = 0;
+    // The part of the art to show. The player's pictures may have any shape.
+    int left = 0, top = 0, stride = 0;
+    bool usable = false;
 };
-Image decode(std::ifstream& in, std::uint32_t offset, std::uint32_t size, int channels, int& width, int& height) {
+
+namespace {
+Image decode_bytes(const std::vector<std::uint8_t>& bytes, int channels, int& width, int& height) {
+    int stored = 0;
+    return Image(stbi_load_from_memory(bytes.data(), static_cast<int>(bytes.size()), &width, &height, &stored, channels), stbi_image_free);
+}
+Image decode_part(std::ifstream& in, std::uint32_t offset, std::uint32_t size, int channels, int& width, int& height) {
     std::vector<std::uint8_t> bytes(std::min<std::uint32_t>(size, 64u << 20));
     in.seekg(offset);
     in.read(reinterpret_cast<char*>(bytes.data()), static_cast<std::streamsize>(bytes.size()));
-    int stored = 0;
-    return Image(in ? stbi_load_from_memory(bytes.data(), static_cast<int>(bytes.size()), &width, &height, &stored, channels) : nullptr, stbi_image_free);
+    return in ? decode_bytes(bytes, channels, width, height) : Image(nullptr, stbi_image_free);
 }
 }
 
-// Like scale, but leaves that to others.
-std::shared_ptr<Scenery::Scaled> Scenery::read(const Part& art_file, const Part& team_file, int number, const Box& part) const {
-    const auto open = [this](const Part& file, int channels, int& width, int& height) {
+Scenery::Files Scenery::decode(const Source& source, int channels, const Share& share) const {
+    Files files;
+    int team_width = 0, team_height = 0;
+    bool own = false;
+    share(2, [&](int which) {
         std::ifstream in(file_, std::ios::binary);
-        return decode(in, file.offset, file.size, channels, width, height);
-    };
-    int width = 0, height = 0, team_width = 0, team_height = 0;
-    std::future<Image> team_image;
-    if (team_file.size) team_image = std::async(std::launch::async, [&] { return open(team_file, 1, team_width, team_height); });
-    const auto image = open(art_file, 4, width, height);
-    const auto team = team_image.valid() ? team_image.get() : Image{nullptr, stbi_image_free};
-    if (!image || (team_file.size && (!team || team_width != 2 * width || team_height != height))) return nullptr;
-    const auto w = static_cast<std::size_t>(width), h = static_cast<std::size_t>(height);
+        if (which) {
+            if (source.team.size) files.team = decode_part(in, source.team.offset, source.team.size, 1, team_width, team_height);
+            return;
+        }
+        if (!source.own.empty()) {
+            std::ifstream mine(source.own, std::ios::binary);
+            const std::vector<std::uint8_t> bytes{std::istreambuf_iterator<char>(mine), {}};
+            if (!bytes.empty()) files.art = decode_bytes(bytes, channels, files.width, files.height);
+            own = files.art != nullptr;
+        }
+        if (!own) files.art = decode_part(in, source.art.offset, source.art.size, channels, files.width, files.height);
+    });
+    if (!files.art) return files;
+    files.stride = files.width;
+    if (files.team && (team_width != 2 * files.width || team_height != files.height)) {
+        files.team = nullptr;
+        if (!own) return files;
+    }
+    if (source.team.size && !files.team && !own) return files;
+    if (own) {
+        using Shape = recomp::OwnBackground;
+        const int width = std::min(files.width, std::max(1, static_cast<int>(std::int64_t{files.height} * Shape::width / Shape::height)));
+        const int height = std::min(files.height, std::max(1, static_cast<int>((std::int64_t{files.width} * Shape::height + Shape::width / 2) / Shape::width)));
+        // One of them is all there is, give or take the rounding.
+        if (files.width - width > 1 || files.height - height > 1) {
+            files.left = (files.width - width) / 2, files.top = (files.height - height) / 2;
+            files.width = width, files.height = height;
+            files.team = nullptr; // was not made for this
+        }
+    }
+    files.usable = true;
+    return files;
+}
+
+// Like scale, but leaves that to others.
+std::shared_ptr<Scenery::Scaled> Scenery::read(const Source& source, int number, const Box& part) const {
+    const auto files = decode(source, 4, [](int, const std::function<void(int)>& work) {
+        auto team = std::async(std::launch::async, work, 1);
+        work(0);
+        team.get();
+    });
+    if (!files.usable) return nullptr;
+    const auto w = static_cast<std::size_t>(files.width), h = static_cast<std::size_t>(files.height);
     auto art = std::make_shared<Art>();
-    art->width = width, art->height = height;
-    art->colours.assign(image.get(), image.get() + w * h * 4);
-    if (team) {
+    art->width = files.width, art->height = files.height;
+    art->colours.resize(w * h * 4);
+    for (std::size_t y = 0; y < h; ++y)
+        std::copy_n(files.art.get() + ((static_cast<std::size_t>(files.top) + y) * static_cast<std::size_t>(files.stride) + static_cast<std::size_t>(files.left)) * 4, w * 4,
+                    &art->colours[y * w * 4]);
+    if (files.team) {
         art->team.resize(w * h * 2);
         for (std::size_t y = 0; y < h; ++y) {
-            const auto* from = team.get() + y * w * 2;
+            const auto* from = files.team.get() + y * w * 2;
             auto* to = &art->team[y * w * 2];
             for (std::size_t x = 0; x < w; ++x) to[x * 2] = from[x], to[x * 2 + 1] = from[x + w];
         }
@@ -563,24 +618,15 @@ std::shared_ptr<Scenery::Scaled> Scenery::read(const Part& art_file, const Part&
 
 std::shared_ptr<Scenery::Scaled> Scenery::scale(int number, const Place& place, const Share& share) const {
     const auto& p = pictures_[static_cast<std::size_t>(number)];
-    return scale(p.art, p.team, number, {-wing, 0, game_width + wing, game_height}, place, share);
+    return scale(p.source, number, {-wing, 0, game_width + wing, game_height}, place, share);
 }
 
 // "part" is what the files show, in pixels of the game.
-std::shared_ptr<Scenery::Scaled> Scenery::scale(const Part& art_file, const Part& team_file, int number, const Box& part, const Place& place,
-                                                const Share& share) const {
-    if (unscaled_) return read(art_file, team_file, number, part);
-    Files files;
-    int team_width = 0, team_height = 0;
-    const auto open = [&](int which) {
-        std::ifstream in(file_, std::ios::binary);
-        if (which == 0) files.art = decode(in, art_file.offset, art_file.size, 3, files.width, files.height);
-        else if (team_file.size) files.team = decode(in, team_file.offset, team_file.size, 1, team_width, team_height);
-    };
-    share(2, open);
+std::shared_ptr<Scenery::Scaled> Scenery::scale(const Source& source, int number, const Box& part, const Place& place, const Share& share) const {
+    if (unscaled_) return read(source, number, part);
+    const auto files = decode(source, 3, share);
+    if (!files.usable) return nullptr;
     const int width = files.width, height = files.height;
-    if (!files.art) return nullptr;
-    if (team_file.size && (!files.team || team_width != 2 * width || team_height != height)) return nullptr;
     const bool colours = files.team != nullptr;
 
     auto scaled = std::make_shared<Scaled>();
@@ -612,7 +658,7 @@ std::shared_ptr<Scenery::Scaled> Scenery::scale(const Part& art_file, const Part
             for (std::size_t k = 0; k < down.weights.size(); ++k) {
                 const auto from_row = static_cast<std::size_t>(down.first) + k;
                 const float weight = down.weights[k];
-                const auto* from = files.art.get() + from_row * w * 3;
+                const auto* from = files.art.get() + ((static_cast<std::size_t>(files.top) + from_row) * static_cast<std::size_t>(files.stride) + static_cast<std::size_t>(files.left)) * 3;
                 for (std::size_t i = 0; i < w * 3; ++i) line[i] += weight * static_cast<float>(from[i]);
                 if (!colours) continue;
                 const auto* values = files.team.get() + from_row * w * 2;
@@ -643,7 +689,7 @@ int Scenery::find_frame(Film& film, const Picture& picture, const std::uint8_t* 
     if (film.pixels.empty()) {
         std::ifstream in(file_, std::ios::binary);
         int width = 0, height = 0;
-        const auto image = decode(in, h.numbers.offset, h.numbers.size, 1, width, height);
+        const auto image = decode_part(in, h.numbers.offset, h.numbers.size, 1, width, height);
         film.pixels.assign(size * h.frames, 0);
         if (image && width == static_cast<int>(h.width) && height == static_cast<int>(h.height * h.frames))
             std::copy_n(image.get(), film.pixels.size(), film.pixels.begin());
@@ -685,7 +731,7 @@ void Scenery::show_film(const std::uint8_t* pixels, const Share& share) {
         const auto& h = film.head;
         const Box box{static_cast<int>(h.left), static_cast<int>(h.top), static_cast<int>(h.left + h.width), static_cast<int>(h.top + h.height)};
         const auto& parts = film.parts[static_cast<std::size_t>(frame)];
-        frame_art_ = scale(parts[0], parts[1], frame, box, place_, share);
+        frame_art_ = scale({parts[0], parts[1], {}}, frame, box, place_, share);
         if (!frame_art_) film_ = -1;
     }
     if (film_ < 0) frame_art_ = nullptr;

@@ -1,8 +1,10 @@
 #include "install.hpp"
 
 #include "convert.hpp"
+#include "edition.hpp"
 #include "payload.hpp"
 #include "recomp/attachment.hpp"
+#include "recomp/language.hpp"
 #include "tools.hpp"
 
 #include <algorithm>
@@ -13,12 +15,11 @@
 #include <stdexcept>
 
 namespace fs = std::filesystem;
+using recomp::tr;
 namespace {
-constexpr char program_hash[] = "7fa367e78a3ed20ddbb4aecf52e1b88bfa7422e178b7274ea076e1039507be25";
-constexpr char resources_hash[] = "1cfb0bebf34e4a8ace34515cca78b081a6aee714afb4b3e2f729b065dd7e8d95";
 constexpr char backgrounds_name[] = "f1-hd.dat";
 
-[[noreturn]] void disk_full() { throw std::runtime_error("Non riesco a scrivere: il disco è pieno o la cartella non è scrivibile"); }
+[[noreturn]] void disk_full() { throw std::runtime_error(tr("Non riesco a scrivere: il disco è pieno o la cartella non è scrivibile", "Cannot write: the disk is full or the folder is read-only")); }
 
 // A folder of its own under the system's temporary one, removed at the end.
 class WorkFolder {
@@ -31,7 +32,7 @@ public:
             fs::permissions(path, fs::perms::owner_all);
             return;
         }
-        throw std::runtime_error("Non riesco a creare una cartella temporanea");
+        throw std::runtime_error(tr("Non riesco a creare una cartella temporanea", "Cannot create a temporary folder"));
     }
     ~WorkFolder() {
         std::error_code ignored;
@@ -66,7 +67,7 @@ public:
         for (std::uint64_t done = 0; done < size;) {
             if (cancel) throw tools::Cancelled();
             const auto part = std::min<std::uint64_t>(buffer.size(), size - done);
-            if (!in.read(buffer.data(), static_cast<std::streamsize>(part))) throw std::runtime_error("Non riesco a leggere tutto il file del disco");
+            if (!in.read(buffer.data(), static_cast<std::streamsize>(part))) throw std::runtime_error(tr("Non riesco a leggere tutto il file del disco", "Cannot read the whole disc file"));
             write(buffer.data(), part);
             copied(done += part);
         }
@@ -77,7 +78,7 @@ public:
         if (program) fs::permissions(unfinished_, fs::perms::owner_all | fs::perms::group_read | fs::perms::group_exec | fs::perms::others_read | fs::perms::others_exec);
         std::error_code error;
         fs::rename(unfinished_, path_, error);
-        if (error) throw std::runtime_error("Non riesco a sostituire " + path_.filename().u8string() + ". Il gioco è ancora aperto?");
+        if (error) throw std::runtime_error(tr("Non riesco a sostituire ", "Cannot replace ") + path_.filename().u8string() + tr(". Il gioco è ancora aperto?", ". Is the game still open?"));
         finished_ = true;
     }
     std::ofstream out;
@@ -109,29 +110,22 @@ void write_music(DiscSource& disc, const fs::path& folder, const std::function<v
 }
 }
 
-void install::check_disc(DiscSource& disc) {
-    const auto program = disc.read("F1.EXE"), resources = disc.read("3D.RSC");
-    if (program.empty() || resources.empty()) throw std::runtime_error("Questo disco non è F1 Manager Professional");
-    if (recomp::sha256(program) != program_hash || recomp::sha256(resources) != resources_hash)
-        throw std::runtime_error("Questa versione di F1 Manager Professional non è supportata");
-}
-
 void install::check_backgrounds(const fs::path& file) {
     std::ifstream in(file, std::ios::binary);
     char start[5];
-    if (!in.read(start, sizeof start) || std::memcmp(start, "F1MHD", sizeof start) != 0) throw std::runtime_error("Questo non è un file f1-hd.dat");
+    if (!in.read(start, sizeof start) || std::memcmp(start, "F1MHD", sizeof start) != 0) throw std::runtime_error(tr("Questo non è un file f1-hd.dat", "This is not an f1-hd.dat file"));
 }
 
 void install::write_program(DiscSource& disc, const std::uint8_t* runtime, std::uint64_t runtime_size, const fs::path& to,
                             const std::function<void(Progress)>& report, const std::atomic<bool>& cancel) {
     using recomp::Attachment;
     report({Step::check, -1});
-    check_disc(disc);
+    const auto source = recognize(disc);
     report({Step::convert, -1});
     std::vector<std::uint8_t> game;
     {
         const WorkFolder work;
-        game = convert_game(disc.read("F1.EXE"), disc.read("3D.RSC"), payload::hints("f1"), payload::hints("drivers"), payload::includes(), work.path, cancel).write();
+        game = convert_game(source.program, source.resources, payload::hints(hints_of(source.edition)), payload::hints("drivers"), payload::includes(), work.path, cancel).write();
     }
     report({Step::write, 0});
     NewFile file(to);
@@ -151,7 +145,7 @@ fs::path install::run(const Request& request, const std::function<void(Progress)
     if (!request.backgrounds.empty()) check_backgrounds(request.backgrounds);
     std::error_code error;
     fs::create_directories(request.folder, error);
-    if (!fs::is_directory(request.folder, error)) throw std::runtime_error("Non riesco a creare la cartella di installazione");
+    if (!fs::is_directory(request.folder, error)) throw std::runtime_error(tr("Non riesco a creare la cartella di installazione", "Cannot create the installation folder"));
 
     const auto backgrounds = request.folder / backgrounds_name;
     // Choosing the file that is already installed is fine.
@@ -161,7 +155,7 @@ fs::path install::run(const Request& request, const std::function<void(Progress)
     if (copy_backgrounds) needed += fs::file_size(request.backgrounds);
     const auto space = fs::space(request.folder, error);
     if (!error && space.available < needed)
-        throw std::runtime_error("Nella cartella di installazione servono " + std::to_string((needed >> 20) + 1) + " MB liberi, ce ne sono " +
+        throw std::runtime_error(tr("Nella cartella di installazione servono ", "The installation folder needs ") + std::to_string((needed >> 20) + 1) + tr(" MB liberi, ce ne sono ", " MB free, there are ") +
                                  std::to_string(space.available >> 20));
 
     const auto program = request.folder / program_name;

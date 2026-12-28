@@ -2,12 +2,15 @@
 // shows where.
 #include "scenery.hpp"
 
+#include "recomp/backgrounds.hpp"
+
 #include <algorithm>
 #include <cstdio>
 #include <cstring>
 #include <fstream>
 #include <functional>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace {
@@ -237,6 +240,31 @@ int main() {
     const auto& colours = layers.behind->colours;
     if (colours.size() != 107 * 60 * 4 || colours[0] != 0x20 || colours[1] != 0x40 || colours[2] != 0x60) return 13;
     if (std::any_of(layers.visible, layers.visible + (width + 2 * place.wing_units()) * height, [](auto v) { return v != 0; })) return 14;
+
+    // The player's own picture: its middle, in the shape of the screen. With
+    // "squadra" it keeps the areas in the team's colour, if the size fits.
+    const auto own = std::filesystem::temp_directory_path() / "f1-scenery-test";
+    std::filesystem::remove_all(own);
+    std::filesystem::create_directories(own);
+    const auto save = [&](std::size_t number, bool team, const std::string& contents) {
+        std::ofstream(own / recomp::OwnBackground::name(recomp::OwnBackground::checksum(pictures[number].data(), pictures[number].size()), team, false), std::ios::binary) << contents;
+    };
+    save(0, false, png(300, 60, 3, [](int x, int, int c) { return static_cast<std::uint8_t>(x < 90 || x >= 210 ? 255 : 10 + c); }));
+    save(3, true, plain(0x123456));
+    save(4, true, png(50, 28, 3, [](int, int, int c) { return static_cast<std::uint8_t>(70 + c); }));
+    Scenery mine(file, own);
+    palette = before;
+    const auto with_mine = [&](const Numbers& pixels) {
+        mine.look(pixels.data(), palette.data(), {}, place, share, layer);
+        std::vector<std::uint32_t> row(1280, 0xffffff);
+        mine.blend(row.data(), 300);
+        return std::pair{row[2] & 0xffffff, row[640] & 0xffffff};
+    };
+    if (with_mine(pictures[0]) != std::pair{0x0a0b0cu, 0x0a0b0cu}) return 22;
+    look(pictures[3]);
+    if (const auto seen = with_mine(pictures[3]); seen.second == 0x123456 || seen.second == 0xffffff) return 23;
+    if (with_mine(pictures[4]).second != 0x464748) return 24;
+    std::filesystem::remove_all(own);
     std::filesystem::remove(file);
     std::puts("scenery: ok");
     return 0;
