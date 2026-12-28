@@ -87,6 +87,7 @@ void read_settings() {
         else if (name == "larghezza") look.size.width = std::clamp(value, 320, 16384);
         else if (name == "altezza") look.size.height = std::clamp(value, 240, 16384);
         else if (name == "riempi") look.stretch = value;
+        else if (name == "filtro") look.filter = static_cast<window::Filter>(std::clamp(value, 0, 2));
     }
 }
 
@@ -95,7 +96,7 @@ bool write_settings() {
     fs::create_directories(folder, error);
     std::ofstream out(folder / "schermo.txt");
     out << "schermo_intero " << look.fullscreen << "\nlarghezza " << look.size.width << "\naltezza " << look.size.height
-        << "\nriempi " << look.stretch << "\n";
+        << "\nriempi " << look.stretch << "\nfiltro " << static_cast<int>(look.filter) << "\n";
     out.close();
     return !out.fail();
 }
@@ -163,10 +164,12 @@ void show_page(Page next, int select) {
     page = next;
     items.clear();
     say("");
-    float y = 130;
+    const bool tight = next == Page::screen; // six rows
+    const float height = tight ? 68 : 76;
+    float y = tight ? 106 : 130;
     const auto row = [&](const std::string& label, const std::string& value, std::function<void()> choose, std::function<void(int)> turn = nullptr) {
-        items.push_back({{100, y, 760, 76}, label, value, std::move(choose), std::move(turn)});
-        y += 92;
+        items.push_back({{100, y, 760, height}, label, value, std::move(choose), std::move(turn)});
+        y += height + (tight ? 14 : 16);
     };
     // A row with a value: the arrow keys go both ways, a click goes on to the next.
     const auto option = [&](const std::string& label, const std::string& value, std::function<void(int)> change) {
@@ -196,10 +199,15 @@ void show_page(Page next, int select) {
         if (chosen.fullscreen) row("Risoluzione", "Quella del monitor", nullptr);
         else option("Risoluzione", size_name(chosen.size), turn_size);
         option("Immagine", chosen.stretch ? "Riempie lo schermo" : "Originale 4:3", [](int) { chosen.stretch = !chosen.stretch; });
+        {
+            const char* names[] = {"HD", "Morbido", "Nessuno"};
+            option("Filtro", names[static_cast<int>(chosen.filter)],
+                   [](int step) { chosen.filter = static_cast<window::Filter>((static_cast<int>(chosen.filter) + step + 3) % 3); });
+        }
         row("Applica", "", [] {
             look = chosen;
             window::change(look);
-            show_page(Page::screen, 3);
+            show_page(Page::screen, 4);
             if (write_settings()) say("Impostazioni salvate");
             else say("Impossibile salvare le impostazioni", true);
         });

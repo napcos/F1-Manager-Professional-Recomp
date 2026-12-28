@@ -63,7 +63,7 @@ endif()
 
 # Stands in for DOS and the PC hardware. Always built, so CI compiles it.
 add_library(runtime OBJECT runtime/main.cpp runtime/canvas.cpp runtime/dos.cpp runtime/files.cpp runtime/input.cpp
-    runtime/memory.cpp runtime/menu.cpp runtime/snapshot.cpp runtime/sound.cpp runtime/video.cpp runtime/window.cpp runtime/font.asm
+    runtime/memory.cpp runtime/menu.cpp runtime/snapshot.cpp runtime/sound.cpp runtime/upscale.cpp runtime/video.cpp runtime/window.cpp runtime/font.asm
     ${sr_asm}/asm_int.asm ${sr_asm}/asm_inout.asm)
 target_include_directories(runtime PRIVATE include runtime ${sr_asm} third_party/stb third_party/barlow)
 set_source_files_properties(runtime/font.asm PROPERTIES
@@ -124,6 +124,12 @@ if(BUILD_TESTING)
     add_executable(memory-tests tests/test_memory.cpp runtime/memory.cpp)
     target_link_libraries(memory-tests PRIVATE guest_link)
     add_test(NAME memory-tests COMMAND memory-tests)
+
+    add_executable(upscale-tests tests/test_upscale.cpp runtime/upscale.cpp)
+    target_include_directories(upscale-tests PRIVATE runtime)
+    target_compile_features(upscale-tests PRIVATE cxx_std_17)
+    target_link_libraries(upscale-tests PRIVATE Threads::Threads)
+    add_test(NAME upscale-tests COMMAND upscale-tests)
 
     # Convert, assemble, link and run a small DOS program.
     set(fixture "${CMAKE_CURRENT_BINARY_DIR}/fixture.exe")

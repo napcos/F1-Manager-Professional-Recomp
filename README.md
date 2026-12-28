@@ -25,6 +25,7 @@ Press **F10** at any time. The game stands still while the menu is open.
 
 - **Salva partita / Carica partita**: six places, in any screen of the game. These are separate from the game's own saves, which still work.
 - **Schermo**: window or full screen, size of the window, and whether the picture keeps its original 4:3 shape or is stretched to fill a wide screen. The game itself still draws 640x480.
+- **Filtro**, in the same place: how that picture is enlarged. *HD* removes the dots of the 256-colour palette and keeps edges sharp; it runs on other processor cores than the game. *Morbido* only blends pixels, *Nessuno* shows them as squares.
 - **Esci dal gioco**: with or without saving first.
 
 Saves and settings are in `f1-data/menu` next to the program. A save holds the memory of the running program, so it only fits the same conversion of the game: a build with different hints in `hints/f1`, and on Windows any other build, may refuse it. Linux and Windows saves cannot be exchanged.

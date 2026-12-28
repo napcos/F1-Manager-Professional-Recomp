@@ -1,5 +1,26 @@
 #include "window.hpp"
 
+#include "upscale.hpp"
+
+#include <algorithm>
+#include <memory>
+
+namespace {
+std::unique_ptr<Upscaler> upscaler; // made when first needed
+
+// Above this height the system enlarges the rest of the way.
+constexpr int highest_enlarged = 1440;
+
+void enlarge(const std::uint8_t* pixels, int width, int height, int to_width, int to_height) {
+    if (!upscaler) upscaler = std::make_unique<Upscaler>();
+    if (to_height > highest_enlarged) {
+        to_width = to_width * highest_enlarged / to_height;
+        to_height = highest_enlarged;
+    }
+    upscaler->submit(pixels, width, height, to_width, to_height);
+}
+}
+
 #ifdef _WIN32
 #include "input.hpp"
 #include "menu.hpp"
@@ -19,6 +40,10 @@ namespace {
 HWND handle = nullptr;
 std::vector<std::uint8_t> picture;
 int picture_width = 0, picture_height = 0;
+std::vector<std::uint32_t> enlarged; // used instead when there is one
+int enlarged_width = 0, enlarged_height = 0;
+std::vector<std::uint8_t> bright_picture; // while the panel is open, the originals
+std::vector<std::uint32_t> bright_enlarged;
 std::vector<std::uint32_t> panel;
 int panel_width = 0, panel_height = 0;
 window::Look look;
@@ -52,8 +77,16 @@ void paint(HDC dc) {
     info.bmiHeader.biHeight = picture_height;
     info.bmiHeader.biPlanes = 1;
     info.bmiHeader.biBitCount = 24;
-    SetStretchBltMode(dc, HALFTONE);
+    SetStretchBltMode(dc, look.filter == window::Filter::none ? COLORONCOLOR : HALFTONE);
     SetBrushOrgEx(dc, 0, 0, nullptr);
+    if (!enlarged.empty()) {
+        info.bmiHeader.biWidth = enlarged_width;
+        info.bmiHeader.biHeight = enlarged_height;
+        info.bmiHeader.biBitCount = 32;
+        StretchDIBits(dc, to.left, to.top, to.right - to.left, to.bottom - to.top, 0, 0, enlarged_width, enlarged_height,
+                      enlarged.data(), &info, DIB_RGB_COLORS, SRCCOPY);
+        return;
+    }
     StretchDIBits(dc, to.left, to.top, to.right - to.left, to.bottom - to.top, 0, 0, picture_width, picture_height,
                   picture.data(), &info, DIB_RGB_COLORS, SRCCOPY);
 }
@@ -136,6 +169,11 @@ void window::change(const Look& wanted) {
     if (!handle) return;
     const bool was_fullscreen = look.fullscreen;
     look = wanted;
+    if (look.filter != Filter::hd) {
+        enlarged.clear();
+        bright_enlarged.clear();
+        upscaler.reset();
+    }
     const HWND over = HWND_TOP;
     if (look.fullscreen) {
         if (was_fullscreen) {
@@ -182,8 +220,15 @@ window::Size window::monitor() {
 
 void window::show_panel(const std::uint32_t* pixels, int width, int height) {
     if (!handle) return;
-    if (pixels && panel.empty())
+    if (pixels && panel.empty()) {
+        bright_picture = picture;
+        bright_enlarged = enlarged;
         for (auto& value : picture) value /= 3;
+        for (auto& value : enlarged) value = (value >> 2 & 0x3f3f3f) + (value >> 4 & 0x0f0f0f);
+    } else if (!pixels && !panel.empty()) {
+        picture.swap(bright_picture);
+        enlarged.swap(bright_enlarged);
+    }
     if (pixels) panel.assign(pixels, pixels + static_cast<std::size_t>(width) * static_cast<std::size_t>(height));
     else panel.clear();
     panel_width = width;
@@ -197,6 +242,20 @@ void window::show(const std::uint8_t* pixels, int width, int height) {
     picture.assign(pixels, pixels + ((width * 3 + 3) & ~3) * height);
     picture_width = width;
     picture_height = height;
+    if (look.filter == Filter::hd) {
+        const RECT to = target();
+        enlarge(pixels, width, height, to.right - to.left, to.bottom - to.top);
+        const bool any = upscaler->collect([](const Upscaler::Result& r) {
+            const auto row = static_cast<std::size_t>(r.width);
+            const bool all = enlarged_width != r.width || enlarged_height != r.height || enlarged.empty();
+            enlarged.resize(row * static_cast<std::size_t>(r.height));
+            enlarged_width = r.width, enlarged_height = r.height;
+            const auto first = all ? 0 : row * static_cast<std::size_t>(r.first_row);
+            const auto last = row * static_cast<std::size_t>(all ? r.height : r.last_row);
+            std::copy(r.pixels + first, r.pixels + last, enlarged.begin() + static_cast<std::ptrdiff_t>(first));
+        });
+        if (!any) return;
+    }
     const HDC dc = GetDC(handle);
     paint(dc);
     ReleaseDC(handle, dc);
@@ -224,6 +283,7 @@ SDL_Renderer* renderer = nullptr;
 SDL_Texture* texture = nullptr;
 SDL_Texture* panel = nullptr;
 int texture_width = 0, texture_height = 0;
+Uint32 texture_format = 0;
 window::Look look;
 
 // SDL and the graphics driver may use the floating-point unit, whose stack and
@@ -258,6 +318,7 @@ void paint() {
         const auto to = target(width, height);
         const Uint8 light = panel ? 85 : 255;
         SDL_SetTextureColorMod(texture, light, light, light);
+        SDL_SetTextureScaleMode(texture, look.filter == window::Filter::none ? SDL_ScaleModeNearest : SDL_ScaleModeLinear);
         SDL_RenderCopyEx(renderer, texture, nullptr, &to, 0, nullptr, SDL_FLIP_VERTICAL);
     }
     if (panel) {
@@ -268,6 +329,15 @@ void paint() {
         SDL_RenderCopy(renderer, panel, nullptr, &to);
     }
     SDL_RenderPresent(renderer);
+}
+
+void need_texture(int width, int height, Uint32 format) {
+    if (texture && width == texture_width && height == texture_height && format == texture_format) return;
+    if (texture) SDL_DestroyTexture(texture);
+    texture = SDL_CreateTexture(renderer, format, SDL_TEXTUREACCESS_STREAMING, width, height);
+    texture_width = width;
+    texture_height = height;
+    texture_format = format;
 }
 
 struct Key {
@@ -379,6 +449,7 @@ void window::change(const Look& wanted) {
     const KeepFloatingPoint keep;
     const bool was_fullscreen = look.fullscreen;
     look = wanted;
+    if (look.filter != Filter::hd) upscaler.reset();
     if (look.fullscreen != was_fullscreen) SDL_SetWindowFullscreen(handle, look.fullscreen ? SDL_WINDOW_FULLSCREEN_DESKTOP : 0);
     if (!look.fullscreen) {
         if (SDL_GetWindowFlags(handle) & SDL_WINDOW_MAXIMIZED) SDL_RestoreWindow(handle);
@@ -423,12 +494,21 @@ void window::show_panel(const std::uint32_t* pixels, int width, int height) {
 void window::show(const std::uint8_t* pixels, int width, int height) {
     if (!renderer) return;
     const KeepFloatingPoint keep;
-    if (!texture || width != texture_width || height != texture_height) {
-        if (texture) SDL_DestroyTexture(texture);
-        texture = SDL_CreateTexture(renderer, SDL_PIXELFORMAT_BGR24, SDL_TEXTUREACCESS_STREAMING, width, height);
-        texture_width = width;
-        texture_height = height;
+    if (look.filter == Filter::hd) {
+        int wide = 0, high = 0;
+        SDL_GetRendererOutputSize(renderer, &wide, &high);
+        const auto to = target(wide, high);
+        enlarge(pixels, width, height, to.w, to.h);
+        const bool any = upscaler->collect([](const Upscaler::Result& r) {
+            const bool all = !texture || texture_width != r.width || texture_height != r.height || texture_format != SDL_PIXELFORMAT_RGB888;
+            need_texture(r.width, r.height, SDL_PIXELFORMAT_RGB888);
+            const SDL_Rect rows{0, all ? 0 : r.first_row, r.width, all ? r.height : r.last_row - r.first_row};
+            SDL_UpdateTexture(texture, &rows, r.pixels + static_cast<std::ptrdiff_t>(rows.y) * r.width, r.width * 4);
+        });
+        if (any) paint();
+        return;
     }
+    need_texture(width, height, SDL_PIXELFORMAT_BGR24);
     SDL_UpdateTexture(texture, nullptr, pixels, (width * 3 + 3) & ~3);
     paint();
 }

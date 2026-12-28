@@ -7,10 +7,16 @@ namespace window {
 struct Size {
     int width, height;
 };
+enum class Filter {
+    hd,     // see upscale.hpp
+    smooth, // blended pixels
+    none,   // square pixels
+};
 struct Look {
     bool fullscreen = false;
     Size size{960, 720}; // when not full screen
     bool stretch = false; // fill the window instead of keeping the picture's 4:3 shape
+    Filter filter = Filter::hd;
 };
 
 bool open(); // false when that is not possible
