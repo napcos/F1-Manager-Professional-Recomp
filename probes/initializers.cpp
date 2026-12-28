@@ -47,6 +47,55 @@ Address32 open_config(CpuState& c,GuestMemory& m,std::size_t) {
     m.write32(m.read32(0x1989d4)+4*handle,0x201);
     return answer(c,handle);
 }
+// DOS handles never become host paths. The optional CLI input is loaded once.
+Bytes config;
+unsigned config_checks=0;
+Address32 open_input(CpuState& c,GuestMemory& m,std::size_t) {
+    const auto sp=c.get(Register::esp);
+    require(m.read32(sp+4)==0x180289 && m.read32(sp+8)==0x200 &&
+            !m.read32(sp+12) && !m.read32(sp+16),"Unexpected input open");
+    m.write32(0x430000+20,0x201);
+    return answer(c,5);
+}
+Address32 unbuffered(CpuState& c,GuestMemory& m,std::size_t) {
+    const auto stream=c.get(Register::eax);
+    require(m.read32(stream+16)==5,"Unexpected read stream");
+    m.write8(stream+13,m.read8(stream+13)|4);
+    m.write32(stream+20,1);
+    return 0;
+}
+struct Input {
+    const Bytes& data;
+    unsigned cursor=0,seeks=0,closes=0;
+    bool service(CpuState& s,GuestMemory& m,const GuestInterrupt& e) {
+        if(e.vector!=0x21 || s.get(Register::ebx)!=5 || closes) return false;
+        switch(s.high8(Register::eax)) {
+        case 0x3f: {
+            const auto length=s.get(Register::ecx);
+            require(length && length<=data.size()-cursor,"Unexpected read length");
+            m.write(s.get(Register::edx),Bytes(data.begin()+cursor,data.begin()+cursor+length));
+            cursor+=length;
+            s.set(Register::eax,length);
+            break;
+        }
+        case 0x42:
+            require(seeks<2 && s.low8(Register::eax)==1-seeks &&
+                    !s.low16(Register::ecx) && s.low16(Register::edx)==(seeks?cursor:0),
+                    "Unexpected input seek");
+            ++seeks;
+            s.set_low16(Register::eax,static_cast<std::uint16_t>(cursor));
+            s.set_low16(Register::edx,0);
+            break;
+        case 0x3e:
+            require(cursor==data.size() && seeks==2,"Premature input close");
+            ++closes;
+            break;
+        default: return false;
+        }
+        s.eflags&=~flag::cf;
+        return true;
+    }
+};
 struct Returned {};
 struct Arguments {
     std::string tail;
@@ -75,7 +124,7 @@ Address32 buffer_alloc(CpuState& c,GuestMemory& m,std::size_t) {
 }
 
 void run(const std::vector<Image>& images,unsigned ticks,unsigned entries,
-         unsigned mode,const Arguments& args,bool dpmi,bool missing,unsigned limit,unsigned page_count) {
+         unsigned mode,const Arguments& args,bool dpmi,bool missing,unsigned limit,unsigned page_count,bool absent=false) {
     allocations=releases=0;
     fail_at=mode==3?0:mode;
     GuestMemory m;
@@ -251,7 +300,8 @@ void run(const std::vector<Image>& images,unsigned ticks,unsigned entries,
     table.emplace(0x13e4aa,memory_info);
     struct Checkpoint {bool low;};
     table.emplace(0x12626,[](CpuState&,GuestMemory&,std::size_t)->Address32 {throw Checkpoint{true};});
-    table.emplace(0x1266f,[](CpuState&,GuestMemory&,std::size_t)->Address32 {throw Checkpoint{false};});
+    const auto read_config=table.at(0x1266f);
+    table.at(0x1266f)=[](CpuState&,GuestMemory&,std::size_t)->Address32 {throw Checkpoint{false};};
     // The translated comparison is against 6930 after truncating to hundredths of MiB.
     const bool stop=pages<1775 && !args.no_ram_check;
     unsigned aliases=0;
@@ -275,13 +325,53 @@ void run(const std::vector<Image>& images,unsigned ticks,unsigned entries,
     require(c.get(Register::esp)==saved_sp && c.get(Register::ebp)==frame,"Argument stack mismatch");
     if(!stop) require(m.read32(0x1ee764)==0x900000 && m.read32(0x1ee760)==0x950000 &&
                       m.read16(0x1b4a14)==0x48,"Buffer or alias mismatch");
+    if(stop) return;
+    c.es_window={16,0,0xffffffff};
+    table.at(0x1266f)=read_config;
+    table.at(0x13c8da)=open_input;
+    table.at(0x129920)=allocate;
+    table.emplace(0x13c812,unbuffered);
+    if(absent) {
+        struct NullStream {};
+        table.at(0x13c8da)=[](CpuState& s,GuestMemory&,std::size_t) {
+            return answer(s,0xffffffffu);
+        };
+        table.at(0x128b61)=[](CpuState& s,GuestMemory&,std::size_t)->Address32 {
+            require(!s.get(Register::ecx),"Expected null configuration stream");
+            throw NullStream{};
+        };
+        try { dispatch(table,0x1266f,c,m,300,500); }
+        catch(const NullStream&) {
+            require(m.read32(0x2c2be8)==head,"Failed open leaked a stream");
+            return;
+        }
+        throw std::runtime_error("Missing null stream checkpoint");
+    }
+    struct ConfigComplete {};
+    table.emplace(0x12019,[](CpuState&,GuestMemory&,std::size_t)->Address32 {throw ConfigComplete{};});
+    table.emplace(0x126c0,unexpected);
+    Input input{config};
+    try {
+        dispatch(table,0x1266f,c,m,300,500,[&](CpuState& s,const GuestInterrupt& e) {
+            return input.service(s,m,e);
+        });
+        throw std::runtime_error("Missing configuration checkpoint");
+    } catch(const ConfigComplete&) {}
+    require(input.closes==1 && m.read32(0x2c2be8)==head,"Configuration stream leak");
+    require(m.read(0x1b49f4,28)==config && m.read(0x1b49d8,28)==config,
+            "Configuration bytes or copy mismatch");
+    require(m.read32(0x292b2c)==0x292b4c && m.read32(saved_sp-4)==0x126c0,"Configuration return");
+    ++config_checks;
 
 
 }
 }
 
 int main(int argc,char** argv) try {
-    if(argc!=2) return 2;
+    if(argc<2 || argc>3) return 2;
+    if(argc==3) config=recomp::read_file(argv[2]);
+    else for(unsigned i=0;i<28;++i) config.push_back(static_cast<std::uint8_t>(i*13+1));
+    require(config.size()==28,"Expected 28-byte F1.CFG");
     const auto images=initializer_images(argv[1]);
     const Arguments cases[]={{"",{}},{"A",{"A"}},{"abcd ef",{"abcd","ef"}},
         {"  one \"two words\"  three",{"one","two words","three"}},
@@ -291,6 +381,7 @@ int main(int argc,char** argv) try {
         {"NORAMCHECK NoVideo novideo",{"NORAMCHECK","NoVideo","novideo"},true,true},
         {"-novideo /noramcheck",{"-novideo","/noramcheck"}},
         {"NOVIDEOX NORAMCHECKX",{"NOVIDEOX","NORAMCHECKX"}}};
+    run(images,1234567,0,0,cases[0],true,false,20,1775,true);
     unsigned passed=0;
     for(auto time:{1234567u,8639950u})
         for(auto entries:{0u,3u})
@@ -303,7 +394,8 @@ int main(int argc,char** argv) try {
                                     run(images,time,entries,mode,args,dpmi,missing,limit,page_count);
                                     ++passed;
                                 }
-    std::cout<<passed<<" cases passed option and memory checks\n";
+    require(config_checks==2496,"Unexpected configuration coverage");
+    std::cout<<passed<<" cases passed option and memory checks, "<<config_checks<<" configuration copies\n";
 } catch(const std::exception& e) {
     std::cerr<<e.what()<<'\n';
     return 1;
