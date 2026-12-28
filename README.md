@@ -8,7 +8,7 @@ You need an image of your own copy of the game's CD, in Italian or in English. T
 
 The game speaks the language of its disc: the texts, the data and even the program are different. The launcher recognizes by itself whether a disc is Italian or English and refuses other languages, which are not supported. This choice has nothing to do with the language of the launcher and of the F10 menu, which you can change.
 
-The converted game starts, plays its films with sound and plays a whole race weekend: practice, qualifying, warm-up and race, with the 3D view. **Expect problems**: there is no music, and only the first race of a season has been tried.
+The converted game starts, plays its films with sound and plays a whole race weekend: practice, qualifying, warm-up and race, with the 3D view. **Expect problems**: there is no music, and only the first race of a season has been tried. The English game has been played less than the Italian one: the menus, the office and practice sessions on Linux, but no whole race yet, and not on Windows.
 
 | Part | State |
 |---|---|
@@ -20,7 +20,7 @@ The converted game starts, plays its films with sound and plays a whole race wee
 | Timer | Working |
 | Sound of films and effects | Working |
 | Menu with screen settings and saved games (F10) | Working, also during a race weekend and in the 3D view |
-| Launcher | Working on Linux, and on Windows under Wine |
+| Launcher | Working on Linux, and on Windows under Wine; Italian and English discs |
 | Editor for people, teams, engines, sponsors, circuits and backgrounds | Working |
 | Music | To do. It is on audio tracks of the CD, which an ISO file cannot hold; the launcher copies them from a BIN/CUE image |
 
@@ -29,12 +29,12 @@ The converted game starts, plays its films with sound and plays a whole race wee
 `f1-launcher` is one file with everything needed to make the game: no compiler, no terminal, no other download. It asks for three things:
 
 1. **The disc**: an ISO file, or a BIN file with its CUE sheet. A BIN/CUE image also has the music, which goes to the folder `music` as WAV files. The game does not play them yet.
-2. **`f1-hd.dat`**, optional: the [high-definition backgrounds](#high-definition-backgrounds).
+2. **`f1-hd.dat`**, optional: the [high-definition backgrounds](#high-definition-backgrounds). The English game has a file of its own, `f1-hd-english.dat`; choose that one here instead.
 3. **The folder** to install to. Saved games in it stay when you install again, for example with a newer launcher.
 
 After that it starts the game, also the next time you open it. The launcher itself has nothing of the game inside, so it can be shared.
 
-Each run of the *Native x64* workflow on GitHub keeps a launcher for Linux and one for Windows under *Artifacts*. On Linux, make the file executable; it needs SDL 2 (`sdl2-compat` on Arch Linux, `libsdl2-2.0-0` on Ubuntu) and a system at least as new as the one that built it. File dialogs come from `kdialog` or `zenity`; without them the launcher shows its own.
+Launchers for Linux and Windows are on the [releases page](https://github.com/napcos/F1-Manager-Professional-Recomp/releases). English discs and the editor need a version after 0.6. For the newest state of the code, each run of the *Native x64* workflow on GitHub also keeps both launchers under *Artifacts*. On Linux, make the file executable; it needs SDL 2 (`sdl2-compat` on Arch Linux, `libsdl2-2.0-0` on Ubuntu) and a system at least as new as the one that built it. File dialogs come from `kdialog` or `zenity`; without them the launcher shows its own.
 
 The launcher, its editor and the game's F10 menu speak Italian and English: Italian on an Italian system, otherwise English. The button at the top right of the launcher changes that, also for the installed game. The game itself keeps the language of its disc.
 
@@ -46,9 +46,9 @@ Press **F10** at any time. The game stands still while the menu is open.
 - **Screen**: window or full screen, size of the window, and the shape of the picture: widescreen (see below), the original 4:3, or stretched to fill the window. The game itself still draws 640x480.
 - **Filter**, in the same place: how that picture is enlarged. *HD* removes the dots of the 256-colour palette and keeps edges sharp. *Soft* only blends pixels, *None* shows them as squares.
 - **Cheats**: cheats, for the team of the player whose turn it is.
-  - *Money*: type the exact amount of money you want, up to 999,999,999. The difference is booked under *Banca* in the balance sheet, which only lists what came in and went out during the season.
+  - *Money*: type the exact amount of money you want, up to 999,999,999. The difference is booked under *Banca* (the bank) in the balance sheet, which only lists what came in and went out during the season.
   - *Instant development*, *Instant production*: new designs and ordered parts are ready at once. An open list of orders shows it only when it is opened again.
-  - *Component experience*: every design always has all its experience points, also while you spend them in *ridisegna*. Such a design gets five stars.
+  - *Component experience*: every design always has all its experience points, also while you spend them in *ridisegna* (redesign). Such a design gets five stars.
   - *Driver morale*, *Staff morale*: motivation of the drivers, and motivation and happiness of the five departments, always at 100.
 - **Lingua / Language**: Italian or English, for this menu only.
 - **Quit the game**: with or without saving first.
@@ -57,7 +57,7 @@ The cheats stay on until you turn them off, also after a restart. Development, e
 
 The page **Screen** also says what draws the window: Vulkan with the name of the graphics card, or the processor.
 
-Saves and settings are in `f1-data/menu` next to the program. A save holds the memory of the running program, so it only fits the same conversion of the game: a build with different hints in `hints/f1`, and on Windows any other build, may refuse it. Linux and Windows saves cannot be exchanged.
+Saves and settings are in `f1-data/menu` next to the program. A save holds the memory of the running program, so it only fits the same conversion of the game: a build with different hints for that edition, and on Windows any other build, may refuse it. Linux and Windows saves cannot be exchanged.
 
 ## Editor
 
@@ -81,9 +81,9 @@ The changes are in `f1-data` next to the program: the game's own files `DATA97_I
 
 ## High-definition backgrounds
 
-With a file `f1-hd.dat` next to the program, the backgrounds appear in high definition and fill a wide screen. The game still draws its own picture: where that shows a known background, the large one is used instead, and what the game draws on it stays visible, without the piece of the old background that it brings along around some people and things. Areas in the colour of the player's team keep changing with the team, also in the pits, where the game always shows a yellow car. Films such as the milling machine in the factory have large frames, and the notification icons move to the corner of the wide screen. Screens that are not in the file look as before.
+With a file `f1-hd.dat` next to the program, where the launcher puts the one you choose, the backgrounds appear in high definition and fill a wide screen. The game still draws its own picture: where that shows a known background, the large one is used instead, and what the game draws on it stays visible, without the piece of the old background that it brings along around some people and things. Areas in the colour of the player's team keep changing with the team, also in the pits, where the game always shows a yellow car. Films such as the milling machine in the factory have large frames, and the notification icons move to the corner of the wide screen. Screens that are not in the file look as before.
 
-The file holds graphics made from those of the game, so it is not in this repository and must not be published. `tools/hd/pack.py` makes it from a folder of pictures and describes that folder. A file made for one language also works with the other, but leaves faint traces of the other texts in some panels.
+The file holds graphics made from those of the game, so it is not in this repository and must not be published. `tools/hd/pack.py` makes it from a folder of pictures and describes that folder. The texts of the panels are part of the pictures, so each language has a file: `f1-hd.dat` for the Italian game, `f1-hd-english.dat` for the English one. The launcher takes either under any name and installs it as `f1-hd.dat`; to replace it by hand, rename it to that. The file of the other language also works, but leaves traces of its texts in some panels.
 
 ## Drawing
 
@@ -128,7 +128,7 @@ Addresses are for `F1.EXE` loaded at `0x10000`. Its SHA-256 is `7fa367e78a3ed20d
 
 ## Build
 
-You need CMake 3.20, a C++20 compiler for x86-64, and [NASM](https://www.nasm.us/), which assembles a few files of the runtime. This makes the launcher. No image of the game is needed for that.
+You need CMake 3.20, a C++17 compiler for x86-64, and [NASM](https://www.nasm.us/), which assembles a few files of the runtime. This makes the launcher. No image of the game is needed for that.
 
 ### Linux
 
