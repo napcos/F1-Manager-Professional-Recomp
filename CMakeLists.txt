@@ -62,6 +62,8 @@ add_library(runtime OBJECT runtime/main.cpp runtime/divide.cpp runtime/dos.cpp r
 target_include_directories(runtime PRIVATE include runtime ${sr_asm})
 if(NOT WIN32)
     target_link_libraries(runtime PRIVATE SDL2::SDL2)
+else()
+    target_sources(runtime PRIVATE runtime/stretch.cpp)
 endif()
 target_compile_features(runtime PRIVATE cxx_std_17)
 if(MSVC)
@@ -129,6 +131,11 @@ if(BUILD_TESTING)
     target_include_directories(divide-tests PRIVATE runtime)
     target_compile_features(divide-tests PRIVATE cxx_std_17)
     add_test(NAME divide-tests COMMAND divide-tests)
+
+    add_executable(stretch-tests tests/test_stretch.cpp runtime/stretch.cpp)
+    target_include_directories(stretch-tests PRIVATE runtime)
+    target_compile_features(stretch-tests PRIVATE cxx_std_17)
+    add_test(NAME stretch-tests COMMAND stretch-tests)
 
     # Convert, assemble, link and run a small DOS program.
     set(fixture "${CMAKE_CURRENT_BINARY_DIR}/fixture.exe")
