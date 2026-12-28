@@ -45,19 +45,61 @@ Addresses are for the `F1.EXE` with SHA-256 `7fa367e78a3ed20ddbb4aecf52e1b88bfa7
 
 You need CMake 3.20, a C++20 compiler for x86-64, and [NASM](https://www.nasm.us/). NASM 2.15.03 to 2.15.05 have a bug that breaks SR's output.
 
+### Linux
+
+On Linux there is no window or sound output yet: the program runs, but you can only save its picture and sound to files. To play, build on Windows.
+
+These steps were tested on Ubuntu 24.04. Ubuntu 22.04 ships one of the NASM versions that do not work.
+
+1. Install the tools:
+
+   ```sh
+   sudo apt update
+   sudo apt install git build-essential cmake nasm 7zip
+   ```
+
+2. Get the source:
+
+   ```sh
+   git clone https://github.com/napcos/F1-Manager-Professional-Recomp.git
+   cd F1-Manager-Professional-Recomp
+   ```
+
+3. Copy `F1.EXE` out of your ISO, here `F1_PRO.iso` in the folder above. The build stops if it is not the version named under [Hints](#hints).
+
+   ```sh
+   7z e ../F1_PRO.iso F1.EXE -o..
+   ```
+
+4. Build and test:
+
+   ```sh
+   cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DF1_EXE=../F1.EXE
+   cmake --build build --parallel
+   ctest --test-dir build --output-on-failure
+   ```
+
+5. Run it, and stop it with Ctrl+C. `picture.bmp` always holds the latest picture:
+
+   ```sh
+   ./build/f1 --screenshot picture.bmp --record sound.wav ../F1_PRO.iso
+   ```
+
+### Windows
+
+Run this in a Visual Studio developer prompt, after copying `F1.EXE` out of the ISO:
+
 ```sh
-cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DF1_EXE=/path/to/F1.EXE
+cmake -S . -B build -A x64 -DF1_EXE=C:/path/to/F1.EXE
 cmake --build build --config Release --parallel
 ctest --test-dir build -C Release --output-on-failure
 ```
 
-This gives the `f1` program. Put it next to your ISO and start it, or name the ISO:
+Put the resulting `f1.exe` next to your ISO and start it, or name the ISO: `f1 game.iso`.
 
-```sh
-f1 game.iso
-```
+### Options and tools
 
-`--trace` prints every DOS call. `--screenshot file.bmp` keeps saving the picture, which is the only way to see it on Linux for now. `--record file.wav` saves the sound instead of playing it.
+`--trace` prints every DOS call. `--screenshot file.bmp` keeps saving the picture. `--record file.wav` saves the sound instead of playing it.
 
 Without `F1_EXE`, only the tools, the runtime and the tests are built. The tests convert, assemble, link and run a tiny DOS program made for the purpose, so they need no game file.
 
