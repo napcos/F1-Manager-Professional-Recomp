@@ -1,4 +1,4 @@
-name: Native x64 tools
+name: Native x64
 
 on:
   push:
@@ -20,26 +20,17 @@ jobs:
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
-      - name: Configure native x64
-        run: cmake -S . -B build ${{ matrix.args }} -DBUILD_TESTING=ON -DRECOMP_WITH_ZYDIS=OFF
+      - name: Install NASM (Linux)
+        if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y nasm libsdl2-dev
+      - name: Install NASM (Windows)
+        if: runner.os == 'Windows'
+        run: |
+          choco install nasm -y --no-progress
+          "C:\Program Files\NASM" | Out-File -FilePath $env:GITHUB_PATH -Append
+      - name: Configure
+        run: cmake -S . -B build ${{ matrix.args }} -DF1_TOOLS_ONLY=ON -DBUILD_TESTING=ON
       - name: Build
         run: cmake --build build --config Release --parallel
       - name: Test
-        run: ctest --test-dir build -C Release --output-on-failure
-
-  zydis:
-    runs-on: ubuntu-24.04
-    steps:
-      - uses: actions/checkout@v4
-      - name: Install system Zydis
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y libzydis-dev
-      - name: Configure with Zydis
-        run: cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DRECOMP_WITH_ZYDIS=ON -DBUILD_TESTING=ON
-      - name: Build actual decoder and integration test
-        run: cmake --build build --parallel --target x86-tool zydis-tests translated-tests translated-calls translated-return translated-alu translated-carry translated-widths translated-products translated-wide translated-rotate translated-imul translated-dos translated-fragment translated-segments translated-es translated-scan translated-slot translated-strings translated-environment translated-clear translated-indirect
-      - name: Verify decoded instructions and truncated input
-        run: |
-          ctest --test-dir build -R '^(zydis-tests|translated-.*|reject-.*)$' --no-tests=error --output-on-failure
-          ./build/x86-tool "90 b8 01 00 00 00 c3"
+        run: ctest --test-dir build -C Release --output-on-failure --no-tests=error

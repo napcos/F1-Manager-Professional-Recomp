@@ -1,0 +1,15 @@
+#pragma once
+#include <cstdint>
+
+// Memory handed to the game. Addresses are below 4 GiB and page-aligned.
+namespace memory {
+std::uint32_t allocate(std::uint32_t size); // 0 when full
+bool release(std::uint32_t address);
+std::uint32_t largest_free();
+
+// Memory below 1 MiB, for buffers the game shares with real-mode DOS drivers
+// and for the VGA window. Exits with a message if the system refuses it.
+void map_low();
+std::uint32_t allocate_low(std::uint32_t size); // 16-byte aligned, 0 when full
+bool release_low(std::uint32_t address);
+}

@@ -2,6 +2,8 @@ build/
 cmake-build-*/
 __pycache__/
 *.pyc
+
+# Game files and anything generated from them
 *.iso
 *.ISO
 *.exe
@@ -14,5 +16,3 @@ original/
 assets/
 generated/
 output/
-private_initializers.cpp
-initializer-probe
