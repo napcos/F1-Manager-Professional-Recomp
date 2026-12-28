@@ -55,7 +55,7 @@ Saves and settings are in `f1-data/menu` next to the program. A save holds the m
 
 ## High-definition backgrounds
 
-With a file `f1-hd.dat` next to the program, the backgrounds appear in high definition and fill a wide screen. The game still draws its own picture: where that shows a known background, the large one is used instead, and what the game draws on it stays visible. Areas in the colour of the player's team keep changing with the team, also in the pits, where the game always shows a yellow car. Films such as the milling machine in the factory have large frames, and the notification icons move to the corner of the wide screen. Screens that are not in the file look as before.
+With a file `f1-hd.dat` next to the program, the backgrounds appear in high definition and fill a wide screen. The game still draws its own picture: where that shows a known background, the large one is used instead, and what the game draws on it stays visible, without the piece of the old background that it brings along around some people and things. Areas in the colour of the player's team keep changing with the team, also in the pits, where the game always shows a yellow car. Films such as the milling machine in the factory have large frames, and the notification icons move to the corner of the wide screen. Screens that are not in the file look as before.
 
 The file holds graphics made from those of the game, so it is not in this repository and must not be published. `tools/hd/pack.py` makes it from a folder of pictures and describes that folder.
 

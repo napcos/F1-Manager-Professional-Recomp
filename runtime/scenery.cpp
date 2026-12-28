@@ -77,11 +77,12 @@ struct Scenery::Picture {
     Part art, team; // JPEG files; team is optional
     std::array<std::uint8_t, 256> kinds;
     std::array<std::uint8_t, 768> palette;
-    std::uint32_t icons;          // whether it has them
+    std::uint32_t icons;          // whether it has them; in the file, the bits above are "patches"
     std::uint32_t rest_x, rest_y; // where the game's pointer is over nothing, or 0
     std::uint32_t still[4]; // left, top, right, bottom: what the game moves here is not shown
     bool borrows;           // whether it has the team's colour although the game does not give it that
     bool painted;           // whether it has such colours
+    int patches;            // how much the background that the game draws around people and things may differ, or 0
     std::vector<std::uint8_t> pixels, sampled;
     std::vector<std::uint8_t> counts; // for each of the sampled ones: 1, or 0 when it is ignored
 };
@@ -126,6 +127,8 @@ Scenery::Scenery(const std::filesystem::path& file) : file_(file) {
         in.read(reinterpret_cast<char*>(p.palette.data()), static_cast<std::streamsize>(p.palette.size()));
         in.read(reinterpret_cast<char*>(p.pixels.data()), static_cast<std::streamsize>(p.pixels.size()));
         if (!in) throw std::runtime_error("the file is cut short");
+        p.patches = static_cast<int>(p.icons >> 1 & 255);
+        p.icons &= 1;
         const auto has = [&](Kind kind) { return std::find(p.kinds.begin(), p.kinds.end(), kind) != p.kinds.end(); };
         p.painted = has(painted);
         p.borrows = p.team.size && !has(team) && !p.painted;
@@ -288,6 +291,44 @@ void mostly_row(const std::vector<std::uint8_t>& map, int y, std::uint8_t* shows
 }
 }
 
+namespace {
+// Adds to "same" what looks much like the picture and hangs together with its
+// edges, so that no holes appear in what is drawn in front.
+void find_patches(const std::vector<std::uint8_t>& picture, const std::array<std::uint8_t, 768>& palette, const std::uint8_t* pixels,
+                  int most, std::vector<std::uint8_t>& same) {
+    constexpr int w = Scenery::game_width, h = Scenery::game_height;
+    // Of the pixels around, because both are mixed from dots, but not the same ones.
+    // Mostly these pieces are darker, from shadows: what is lighter is soon something else.
+    const int most_lighter = std::min(most, 15);
+    const auto alike = [&](int x, int y) {
+        int off[3] = {}, count = 0;
+        for (int v = std::max(y - 1, 0); v <= std::min(y + 1, h - 1); ++v)
+            for (int u = std::max(x - 1, 0); u <= std::min(x + 1, w - 1); ++u, ++count) {
+                const auto at = static_cast<std::size_t>(v * w + u);
+                for (std::size_t c = 0; c < 3; ++c) off[c] += palette[pixels[at] * std::size_t{3} + c] - palette[picture[at] * std::size_t{3} + c];
+            }
+        return std::all_of(std::begin(off), std::end(off), [&](int o) { return o <= most_lighter * count && o >= -most * count; });
+    };
+    std::vector<std::uint8_t> seen(same.size());
+    std::vector<int> next;
+    const auto visit = [&](int x, int y) {
+        if (x < 0 || x >= w || y < 0 || y >= h) return;
+        const auto at = static_cast<std::size_t>(y * w + x);
+        if (seen[at]) return;
+        seen[at] = 1;
+        if (same[at] || alike(x, y)) next.push_back(y * w + x);
+    };
+    for (int x = 0; x < w; ++x) visit(x, 0), visit(x, h - 1);
+    for (int y = 0; y < h; ++y) visit(0, y), visit(w - 1, y);
+    while (!next.empty()) {
+        const int at = next.back(), x = at % w, y = at / w;
+        next.pop_back();
+        same[static_cast<std::size_t>(at)] = 1;
+        visit(x - 1, y), visit(x + 1, y), visit(x, y - 1), visit(x, y + 1);
+    }
+}
+}
+
 // Notes which pixels of a picture count.
 void Scenery::remember(Counted& counted, int number) const {
     if (number < 0 || counted.number == number) return;
@@ -335,6 +376,7 @@ void Scenery::compare(const Picture& picture, const std::uint8_t* pixels, const 
             same[row + w - 1] = same[row + w - 2];
         }
     });
+    if (picture.patches) find_patches(picture.pixels, picture.palette, pixels, picture.patches, same);
     if (picture.painted) {
         // The mean of the pixels around, because the game mixes shades by dots.
         share(h / 16, [&](int part) {

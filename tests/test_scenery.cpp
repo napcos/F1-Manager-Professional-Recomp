@@ -75,7 +75,7 @@ int main() {
             const auto at = static_cast<std::size_t>(y * width + x);
             pictures[0][at] = noise(1, x, y);
             pictures[2][at] = y < 40 ? 220 : noise(11, x + 3, y);
-            pictures[3][at] = noise(17, x, y + 6);
+            pictures[3][at] = in_panel(x, y) ? 20 : noise(17, x, y + 6);
             pictures[4][at] = in_panel(x, y) ? 220 : noise(23, x + 1, y);
             if (in_panel(x, y)) pictures[1][at] = noise(2, x + 5, y);
         }
@@ -100,7 +100,8 @@ int main() {
         // All of it in the team's darkest colour, or one between.
         if (i < 2) none(2);
         else add(png(107 * 2, 60, 1, [i](int x, int, int) { return static_cast<std::uint8_t>(i == 4 && x >= 107 ? 128 : 255); }));
-        none(1 + 2);
+        word(head, i == 3 ? 2 * 60 : 0); // a slightly different background may be around things
+        none(2);
         for (const std::uint32_t edge : {i ? 0u : 500u, i ? 0u : 400u, i ? 0u : 540u, i ? 0u : 440u}) word(head, edge);
         for (int k = 0; k < 256; ++k) head += k == 255 ? '\0' : i % 2 == 0 && i && k >= 193 && k <= 250 ? static_cast<char>(i == 2 ? 2 : 3) : '\1';
         for (const auto v : palette) head += static_cast<char>(v * 255 / 63);
@@ -176,6 +177,18 @@ int main() {
     look(pictures[3]);
     if (const auto half = shown(300, 200) >> 16; half < 0x70 || half > 0x88) return 18;
     palette = before;
+
+    // Something with a slightly darker piece of the background around it, and
+    // a hole that shows such a piece too.
+    auto person = pictures[3];
+    for (int y = 200; y < 300; ++y)
+        for (int x = 250; x < 390; ++x) {
+            const bool body = x >= 290 && x < 350 && y >= 220 && y < 280, hole = x >= 310 && x < 330 && y >= 240 && y < 260;
+            person[static_cast<std::size_t>(y * width + x)] = body && !hole ? 22 : 17;
+        }
+    look(person);
+    const auto around = shown(220, 200);
+    if (around == 0xffffff || shown(265, 250) != around || shown(300, 250) != 0xffffff || shown(320, 250) != 0xffffff) return 21;
 
     // Other shades of the team's colour make the large picture lighter or
     // darker, and anything else stays visible.
