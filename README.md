@@ -4,6 +4,20 @@ Static recompilation of the DOS game *F1 Manager Professional* (Software 2000, 1
 
 You need an image of your own copy of the game's CD, in Italian or in English. The launcher converts it and installs a program that carries the game's data inside, so it runs without the disc. For the same reason, **do not share the installed program**: it contains the whole game. No game file, and nothing generated from one, belongs in this repository.
 
+## What it adds to the original
+
+- **Runs on today's computers**: a native 64-bit program for Windows and Linux, without DOS, an emulator or the disc.
+- **[Launcher](#launcher)**: makes and installs the game from an image of your CD, with nothing to compile.
+- **Italian and English**: the launcher recognizes the language of the disc. The launcher, the editor and the F10 menu also speak both.
+- **[High-definition backgrounds](#high-definition-backgrounds)** that fill a wide screen, many of them redrawn, and still in the colours of your team.
+- **[Menu on F10](#menu)**: window or full screen, widescreen or 4:3, and filters for a sharper picture.
+- **Saving anywhere**, also in the middle of a race weekend, in six places of their own.
+- **Cheats**: money, instant development and production, component experience, and morale of drivers and staff.
+- **[Editor](#editor)** for drivers, engineers, teams, engines, sponsors, circuits and backgrounds, with photos, logos and pictures of your own.
+- **[Drawing through Vulkan](#drawing)**, so that the large picture stays smooth.
+
+The English edition, the editor and the choice of language came after version 0.6.
+
 ## Status
 
 The game speaks the language of its disc: the texts, the data and even the program are different. The launcher recognizes by itself whether a disc is Italian or English and refuses other languages, which are not supported. This choice has nothing to do with the language of the launcher and of the F10 menu, which you can change.
