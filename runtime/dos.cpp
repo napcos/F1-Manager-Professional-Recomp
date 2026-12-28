@@ -1,5 +1,7 @@
 #include "dos.hpp"
 
+#include "divide.hpp"
+#include "drivers.hpp"
 #include "files.hpp"
 #include "guest.hpp"
 #include "input.hpp"
@@ -244,6 +246,7 @@ void real_mode_call(Registers& r) {
     std::exit(3);
 }
 
+std::uint32_t divide_handler = 0;
 void dpmi_call(Registers& r) {
     r.carry(false);
     switch (word(r.eax)) {
@@ -278,6 +281,16 @@ void dpmi_call(Registers& r) {
         return;
     case 0x0201:
         return interrupts::set_real_vector(low(r.ebx), word(r.ecx) << 16 | word(r.edx));
+    case 0x0202: // exception handler; 0 stands for the system's own
+        set_word(r.ecx, 0);
+        r.edx = low(r.ebx) == 0 ? divide_handler : 0;
+        return;
+    case 0x0203:
+        // Only the 3D library sets one, to skip failed divisions. Its code
+        // expects the stack of a DOS exception, so the runtime does the work.
+        if (low(r.ebx) != 0) break;
+        divide_handler = r.edx;
+        return divide::skip_failures(divide_handler != 0);
     case 0x0204:
         set_word(r.ecx, 0);
         r.edx = interrupts::vector(low(r.ebx));
@@ -317,8 +330,9 @@ void dpmi_call(Registers& r) {
     case 0x0601:
         return;
     default:
-        unsupported(0x31, r);
+        break;
     }
+    unsupported(0x31, r);
 }
 
 // Not real interrupts: the replacement for the C library's delay() in
@@ -360,6 +374,7 @@ extern "C" void X86_InterruptProcedure(std::uint32_t number, std::uint32_t frame
     if (tracing && number != 0x101 && high(r.eax) != 0x2c && word(r.eax) != 0x4f05) std::fprintf(stderr, "int %02X eax=%08X ebx=%08X ecx=%08X edx=%08X\n", number, r.eax, r.ebx, r.ecx, r.edx);
     if (number == 0x21) return dos_call(r);
     if (number == 0x100 || number == 0x101) return delay_call(number, r);
+    if (number == 0x102) return drivers::loaded(r.eax, r.edx); // not a real one either
     if (number == 0x31) return dpmi_call(r);
     if (number == 0x33 && input::mouse_call(r)) return;
     if (number == 0x10 && video::bios_call(r)) return;
