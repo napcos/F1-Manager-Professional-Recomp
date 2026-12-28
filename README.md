@@ -200,6 +200,17 @@ The tests convert and run a tiny DOS program and read a tiny CD, both made for t
 
 `le-tool` inspects DOS LE executables: `le-tool inspect F1.EXE`.
 
+## License
+
+Copyright (C) 2026 Napcos
+
+The code of this project is free software under the [GNU General Public License, version 3](LICENSE). It comes without any warranty. If you distribute a changed version, you must publish its source under the same license.
+
+The license does not cover:
+
+- **The game.** *F1 Manager Professional*, its program, graphics, sound and trademarks belong to their owners. Nothing here gives you rights to them, so do not share the program you build, your ISO or `f1-hd.dat`.
+- **Third-party code**, which keeps its own licenses, listed below.
+
 ## Third-party code
 
 See `third_party/sr/README.md` for the origin and licenses of SR and udis86, `third_party/nasm/README.md` for NASM, and `third_party/vulkan/README.md` for the Vulkan headers. The menu uses stb_truetype and the high-definition backgrounds use stb_image, both from [stb](https://github.com/nothings/stb) (public domain or MIT). The menu's font is [Barlow Condensed](https://github.com/jpt/barlow) (SIL Open Font License, in `third_party/barlow/OFL.txt`).
