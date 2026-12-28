@@ -23,6 +23,9 @@ add_executable(le-tool src/main.cpp)
 target_link_libraries(le-tool PRIVATE recomp_le)
 include(CTest)
 if(BUILD_TESTING)
+    add_executable(disc-tests tests/test_disc.cpp)
+    target_compile_features(disc-tests PRIVATE cxx_std_17)
+    add_test(NAME disc-tests COMMAND disc-tests)
     add_executable(host-tests tests/test_host.cpp)
     target_include_directories(host-tests PRIVATE include)
     target_compile_features(host-tests PRIVATE cxx_std_17)
@@ -201,7 +204,8 @@ if(BUILD_TESTING AND NOT CMAKE_CROSSCOMPILING)
     translated_fixture(translated-movsd tests/test_movsd.cpp "a5 c3")
     translated_fixture(translated-startup-words tests/test_startup_words.cpp
         "0f b7 ca 0f b7 43 01 05 ff 7f ff ff c3")
-    foreach(bad IN ITEMS "05ff7fff" "0fb7" "0fb743" "04" "2c" "66368947" "c204" "c20400" "6a" "0c" "c88400" "c8000001c3" "0fb6" "0fb604" "0fb6850000" "ff04" "ff050000" "f2" "0f85ff0000" "e9010000" "268038" "a8" "dd44" "dc1d0000" "d8f8c3" "decac3" "668704" "d92c" "def8c3" "dfe1c3" "db" "d93c" "d9ffc3" "25ff00" "ff14" "ff548b" "ff15000000" "ff13c3" "8ec8c3" "8ed0c3" "8cf0c3" "668e04"
+    translated_fixture(translated-sub-eax tests/test_sub_eax.cpp "2d 96 00 00 00 c3")
+    foreach(bad IN ITEMS "2d960000" "05ff7fff" "0fb7" "0fb743" "04" "2c" "66368947" "c204" "c20400" "6a" "0c" "c88400" "c8000001c3" "0fb6" "0fb604" "0fb6850000" "ff04" "ff050000" "f2" "0f85ff0000" "e9010000" "268038" "a8" "dd44" "dc1d0000" "d8f8c3" "decac3" "668704" "d92c" "def8c3" "dfe1c3" "db" "d93c" "d9ffc3" "25ff00" "ff14" "ff548b" "ff15000000" "ff13c3" "8ec8c3" "8ed0c3" "8cf0c3" "668e04"
         "cd" "66a30102" "a00000" "663d00" "3c" "3d000000"
         "0faf" "660faf04" "6b03" "69c00200" "c00b"
         "66" "66b801" "6681c001" "f6" "66f774" "c1e0" "d3f0c3" "66d1"

@@ -1,4 +1,5 @@
 #include "initializers.hpp"
+#include "disc.hpp"
 #include "recomp/dos.hpp"
 #include <iostream>
 
@@ -183,31 +184,130 @@ Address32 devices(CpuState& c,GuestMemory& m,std::size_t) {
     } else throw std::runtime_error("Unexpected device service");
     return 0;
 }
+probe::Disc disc;
+struct Media {
+    unsigned scenario,attempts,tracks,opens;
+};
+Media media{};
+unsigned media_outcomes[3]{};
+
+unsigned msf(unsigned sector) {
+    const auto frame=sector+150;
+    return (frame/4500u<<16)|((frame/75u%60u)<<8)|(frame%75u);
+}
+
+// Simulate the device packet transport, leaving retries and MSF conversion
+// to the translated guest. An ISO represents one data track.
+Address32 cd_packet(CpuState& c,GuestMemory& m,std::size_t) {
+    require(c.get(Register::eax)==3 && c.get(Register::ebx)==7,"Invalid CD input packet");
+    const auto p=c.get(Register::edx);
+    const auto command=m.read8(p);
+    if(command==10) {
+        ++media.attempts;
+        const bool ready=disc.sectors && media.scenario!=0 &&
+                         (media.scenario!=2 || media.attempts>=3);
+        m.write16(0x292d7f,ready?0x100:0x8102);
+        if(ready) {
+            m.write8(p+1,1);
+            m.write8(p+2,1);
+            m.write32(p+3,msf(disc.sectors));
+        }
+    } else {
+        require(command==11 && m.read8(p+1)==1,"Invalid track request");
+        ++media.tracks;
+        m.write32(p+2,msf(0));
+        m.write8(p+6,0x40);
+        m.write16(0x292d7f,0x100);
+    }
+    return 0;
+}
+
+Address32 format_path(CpuState& c,GuestMemory& m,std::size_t) {
+    const auto dst=c.get(Register::eax),fmt=c.get(Register::edx);
+    auto text=guest_text(m,fmt);
+    if(fmt==0x18451c) require(dst==0x292d44,"Unexpected working directory");
+    else {
+        require((fmt==0x18451f || fmt==0x184523) && text.substr(0,2)=="%s","Path format");
+        const auto arg=m.read32(m.read32(c.get(Register::ebx)));
+        require(arg==(fmt==0x18451f?0x292d74u:0x292d1cu),"Path source");
+        text=guest_text(m,arg)+text.substr(2);
+    }
+    require(text.size()<32,"CD path too long");
+    m.write(dst,Bytes(text.begin(),text.end()));
+    return answer(c,static_cast<Address32>(text.size()));
+}
+
+Address32 open_movie(CpuState& c,GuestMemory& m,std::size_t) {
+    const auto sp=c.get(Register::esp);
+    const auto path=guest_text(m,m.read32(sp+4));
+    require(path==guest_text(m,0x292d74)+"\\MOVIE\\WON.MOV" &&
+            m.read32(sp+8)==0x100,"Unexpected disc open");
+    ++media.opens;
+    if(!disc.movie || media.scenario==1) return answer(c,0xffffffffu);
+    m.write32(0x430000+20,0x101);
+    return answer(c,5);
+}
+
+struct DeviceStop {bool success;};
+void check_disc(FragmentTable& table,CpuState& c,GuestMemory& m,unsigned scenario,unsigned ticks) {
+    media={scenario,0,0,0};
+    const bool ready=disc.sectors && scenario!=0;
+    const bool present=ready && disc.movie && scenario!=1;
+    const auto sp=c.get(Register::esp),head=m.read32(0x2c2be8);
+    table.at(0x13c8da)=open_movie;
+    table.emplace(0xb68b6,cd_packet);
+    table.emplace(0x21407,[](CpuState&,GuestMemory&,std::size_t)->Address32 {
+        throw std::runtime_error("Unexpected exit return");
+    });
+    table.emplace(0x21453,[](CpuState&,GuestMemory&,std::size_t)->Address32 {throw DeviceStop{true};});
+    const Bytes empty;
+    Input movie{empty};
+    unsigned polls=0;
+    try {
+        dispatch(table,0x213b7,c,m,500,500,[&](CpuState& s,const GuestInterrupt& e) {
+            if(e.vector==0x21 && s.high8(Register::eax)==0x2c)
+                return dos::reply_time(s,e,(ticks+25*polls++)%8640000);
+            return movie.service(s,m,e);
+        });
+        throw std::runtime_error("Missing CD checkpoint");
+    } catch(const DeviceStop& stop) {
+        require(stop.success==present,"Disc outcome mismatch");
+    }
+    require(media.attempts==(!ready?10u:scenario==2?3u:1u),"Incorrect CD retry count");
+    require(media.opens==unsigned(ready) && media.tracks==unsigned(present) &&
+            movie.closes==unsigned(present) && m.read32(0x2c2be8)==head,"Disc stream mismatch");
+    require(startup.messages.back()==(!ready?0x180748u:present?0x18075fu:0x18076au) &&
+            m.read32(0x18f284)==unsigned(!present),"Disc message mismatch");
+    require(polls==(present?4u:2u) && startup.flushes==2,"CD delay mismatch");
+    if(present) {
+        require(c.get(Register::esp)==sp && m.read32(0x292d70)==1,"Disc stack or track count");
+        require(m.read32(0x292c58)==0x40 && m.read32(0x292b90)==0 &&
+                m.read32(0x292b94)==disc.sectors,"Track position mismatch");
+    }
+    ++media_outcomes[!ready?0:present?2:1];
+}
+
 void check_devices(FragmentTable& table,CpuState& c,GuestMemory& m,bool no_video,
-                   unsigned profile,unsigned ticks) {
+                   unsigned profile,unsigned ticks,unsigned scenario) {
     startup={};
     startup.mouse=profile!=0;
     startup.drives=profile<2?0:profile-1;
     startup.first=profile==3?5:3;
     table.at(0x13e4aa)=devices;
     table.emplace(0x13cd7c,capture);
-    table.emplace(0x13d8cb,[](CpuState& s,GuestMemory& mem,std::size_t) {
-        require(s.get(Register::eax)==0x292d44 && s.get(Register::edx)==0x18451c,"Path format");
-        auto text=guest_text(mem,s.get(Register::edx));
-        mem.write(s.get(Register::eax),Bytes(text.begin(),text.end()));
-        return answer(s,static_cast<Address32>(text.size()));
-    });
+    table.emplace(0x13d8cb,format_path);
     table.emplace(0x1291b4,[](CpuState& s,GuestMemory&,std::size_t) {
         require(s.get(Register::eax)==0x18fffe,"Unexpected flush");
         ++startup.flushes;
         return answer(s,0);
     });
-    struct Done {bool success;};
+    using Done=DeviceStop;
     table.emplace(0x1291ca,[](CpuState& s,GuestMemory&,std::size_t)->Address32 {
         require(s.get(Register::eax)==1,"Unexpected exit status");
         throw Done{false};
     });
-    table.emplace(0x213b7,[](CpuState&,GuestMemory&,std::size_t)->Address32 {throw Done{true};});
+    const auto next=table.at(0x213b7);
+    table.at(0x213b7)=[](CpuState&,GuestMemory&,std::size_t)->Address32 {throw Done{true};};
     for(auto pc:{0x12726u,0x11277u,0x2138au})
         table.emplace(pc,[](CpuState&,GuestMemory&,std::size_t)->Address32 {
             throw std::runtime_error("Unexpected startup return");
@@ -240,6 +340,10 @@ void check_devices(FragmentTable& table,CpuState& c,GuestMemory& m,bool no_video
             startup.flushes==unsigned(startup.mouse),"Device calls");
     require(polls==(!startup.mouse?0u:startup.drives?5u:3u),"Delay calibration");
     ++outcomes[!startup.mouse?0:startup.drives?2:1];
+    if(startup.drives) {
+        table.at(0x213b7)=next;
+        check_disc(table,c,m,scenario,ticks+polls*25);
+    }
 }
 
 void run(const std::vector<Image>& images,unsigned ticks,unsigned entries,
@@ -493,19 +597,20 @@ void run(const std::vector<Image>& images,unsigned ticks,unsigned entries,
     require(c.get(Register::esp)==saved_sp && c.get(Register::ebp)==frame,"Version stack mismatch");
     table.at(0x126c0)=banner;
     // Rotate device profiles across environment modes and open limits.
-    check_devices(table,c,m,args.no_video,(mode+entries+limit)%4,ticks);
+    check_devices(table,c,m,args.no_video,(mode+entries+limit)%4,ticks,unsigned(dpmi)*2+unsigned(missing));
     ++config_checks;
 }
 }
 
 int main(int argc,char** argv) try {
-    if(argc<2 || argc>4) return 2;
+    if(argc<2 || argc>5) return 2;
     if(argc>=3) config=recomp::read_file(argv[2]);
     else for(unsigned i=0;i<28;++i) config.push_back(static_cast<std::uint8_t>(i*13+1));
     require(config.size()==28,"Expected 28-byte F1.CFG");
-    if(argc==4) version=recomp::read_file(argv[3]);
+    if(argc>=4) version=recomp::read_file(argv[3]);
     else version={'9','.','8','7','3','1','.','1','2','.','2','0','0','1'};
     require(version.size()==14,"Expected 14-byte VERSION.INF");
+    if(argc==5) disc.load(argv[4]);
     const auto images=initializer_images(argv[1]);
     const Arguments cases[]={{"",{}},{"A",{"A"}},{"abcd ef",{"abcd","ef"}},
         {"  one \"two words\"  three",{"one","two words","three"}},
@@ -530,6 +635,11 @@ int main(int argc,char** argv) try {
                                 }
     require(config_checks==2496,"Unexpected configuration coverage");
     require(outcomes[0]==624 && outcomes[1]==624 && outcomes[2]==1248,"Device coverage");
+    require(media_outcomes[0]==(disc.sectors?312u:1248u) &&
+            media_outcomes[1]==(!disc.sectors?0u:disc.movie?312u:936u) &&
+            media_outcomes[2]==(disc.movie?624u:0u),"Media coverage");
+    std::cout<<media_outcomes[0]<<" no media, "<<media_outcomes[1]<<" missing movie, "
+             <<media_outcomes[2]<<" reached 0x21453\n";
     std::cout<<passed<<" cases passed option and memory checks, "<<config_checks<<" banner and device checks, "<<outcomes[2]<<" reached 0x213b7\n";
 } catch(const std::exception& e) {
     std::cerr<<e.what()<<'\n';

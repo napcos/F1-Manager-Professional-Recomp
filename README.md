@@ -353,6 +353,25 @@ The probe resumes at 0x126c0. The emitter supports ADD EAX,imm32 and MOVZX r32,r
 1. Capture the startup banner in memory. A limited formatter accepts literal text and the observed string substitutions. The probe checks message order, version, date and the optional NOVIDEO line.
 2. Run the mouse reset query through the guest interrupt wrapper. The simulated INT 33h response selects either a detected driver or the original failure path.
 3. Translate the calibrated delay loop using the simulated DOS clock. Verify the number of polls without sleeping in real time.
-4. Run the MSCDEX installation query with simulated INT 2Fh responses for zero, one or two drives. Check the first drive letter and status. Successful runs stop at guest address 0x213b7 before the next initialization message.
+4. Run the MSCDEX installation query with simulated INT 2Fh responses for zero, one or two drives. Check the first drive letter and status. Successful runs resume CD initialization at guest address 0x213b7.
 
 Of 3,840 cases, 2,496 pass the RAM guard. Device profiles rotate across these cases. There are 624 expected exits for an absent mouse, 624 for absent MSCDEX and 1,248 successful detections. Exit requests stop at the runtime exit entry. The probe does not access physical devices, mount a CD-ROM, render the banner on screen or execute the full game.
+
+### Read-only disc probe
+
+The optional fourth argument is a local, single-data-track ISO 9660 image. Supply the executable and both startup files first.
+
+```sh
+build/probe/initializer-probe /path/to/F1.EXE /path/to/save/F1.CFG /path/to/save/VERSION.INF /path/to/F1_PRO.iso
+```
+
+The probe reads the primary volume descriptor and the directory records for MOVIE/WON.MOV. It checks the file extent without decoding the movie. Only the explicit ISO argument is opened on the host. A missing ISO argument models an empty drive. Unsupported descriptors and invalid directory bounds cause a probe error.
+
+Four stages follow the MSCDEX installation check.
+
+1. Run the translated disc status loop with simulated device responses, including delayed readiness and the ten-attempt limit.
+2. Build the DOS path with a restricted formatter and check the requested binary/text mode and drive path against the ISO lookup. The guest requests text mode here.
+3. Exercise the translated open, close and failure branches for present and missing media files.
+4. Model one data track from the ISO length. Translate minute/second/frame conversion and check the starting sector, lead-out and return to 0x21453. The emitter now handles SUB EAX,imm32.
+
+With the tested ISO, 1,248 MSCDEX detections yield 312 simulated no-media exits, 312 missing-file exits and 624 successful track checks. Without an image all 1,248 cases take the no-media path. The probe does not infer extra audio tracks from a flat ISO. CD packet transport, DOS handles and device timing remain simulated.

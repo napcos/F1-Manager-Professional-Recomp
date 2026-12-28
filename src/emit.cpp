@@ -206,6 +206,7 @@ std::optional<Decoded> subset(const std::uint8_t* p,std::size_t n) {
         return Decoded{length,"call",Flow::call};
     }
     if(op==0x1f) return Decoded{1,"pop"};
+    if(op==0x2d && n>=5) return Decoded{5,"sub"};
     if(op==0x05 && n>=5) return Decoded{5,"add"};
     if(op==0x0d && n>=5) return Decoded{5,"or"};
     if(op==0x3c && n>=2) return Decoded{2,"cmp"};
@@ -380,8 +381,9 @@ void emit_operation(std::ostream& out,const std::uint8_t* p,std::size_t length) 
         else out<<"    mem.write16("<<addr<<", c.fpu.control_word());\n";
         return;
     }
-    if(op==0x05) {
-        out<<"    c.set(Register::eax, add(c, Width::dword, c.get(Register::eax), "
+    if(op==0x05 || op==0x2d) {
+        out<<"    c.set(Register::eax, "<<(op==0x05?"add":"sub")
+           <<"(c, Width::dword, c.get(Register::eax), "
            <<little32(p+1)<<"u));\n";
         return;
     }
