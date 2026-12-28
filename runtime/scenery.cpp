@@ -246,7 +246,7 @@ void Scenery::compare(const Picture& picture, const std::uint8_t* pixels, const 
             if (map->empty()) continue;
             for (int y = part * 16; y < (part + 1) * 16; ++y) {
                 const int top = std::max(y - 2, 0), bottom = std::min(y + 2, h - 1);
-                int columns[w];
+                int columns[game_width];
                 for (int x = 0; x < w; ++x) {
                     columns[x] = 0;
                     for (int v = top; v <= bottom; ++v) columns[x] += (*map)[static_cast<std::size_t>(v * w + x)];

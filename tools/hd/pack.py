@@ -13,13 +13,15 @@ The folder and the finished file hold graphics of the game: keep both out of Git
     icons.png        light, cover and lit form of the notification icons
     films/NAME/KKK.jpg, KKKt.jpg   the same for each frame of a film
     films/NAME.png   the game's own frames below each other
-    pictures.json    {"team": [N...], "icons": [N...],
+    pictures.json    {"team": [N...], "solid": [N...], "icons": [N...],
                       "rest": {"N": [x, y]}, "still": {"N": [left, top, right, bottom]},
                       "films": [{"picture": N, "left": x, "top": y, "name": NAME}]}
 
-"team" lists backgrounds whose colours 193 to 250 the game replaces, "rest" a
-place where the game's pointer is over nothing, "still" a part whose small
-movements are not to be shown. All numbers in the file are 32 bits, low byte first.
+"solid" lists backgrounds where pure green, magenta and blue are colours like
+any other, and not marks for places that the game fills. "team" lists those
+whose colours 193 to 250 the game replaces. "rest" is a place where the game's
+pointer is over nothing, "still" a part whose small movements are not shown.
+All numbers in the file are 32 bits, low byte first.
 """
 import io
 import json
@@ -62,7 +64,8 @@ def main(folder, target):
         image = Image.open(folder / "game" / f"{n:03}.png")
         palette = np.array((image.getpalette() + [0] * 768)[:768], np.uint8).reshape(256, 3)
         kinds = np.full(256, PLAIN, np.uint8)
-        kinds[[tuple(int(v) for v in c) in MARKERS for c in palette]] = IGNORED
+        if n not in about["solid"]:
+            kinds[[tuple(int(v) for v in c) in MARKERS for c in palette]] = IGNORED
         if n in about["team"]:
             kinds[193:251] = TEAM
         art(folder / "art" / f"{n:03}.jpg")
