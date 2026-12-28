@@ -174,7 +174,9 @@ if(BUILD_TESTING AND NOT CMAKE_CROSSCOMPILING)
         "24 f0 f3 ab e8 10 00 00 00" --fragment)
     translated_fixture(translated-indirect tests/test_indirect.cpp
         "06 1e 07 c6 03 02 ff d1" --fragment)
-    foreach(bad IN ITEMS "8ec8c3" "8ed0c3" "8cf0c3" "668e04"
+    translated_fixture(translated-call-memory tests/test_call_memory.cpp
+        "ff 54 8b fc" --fragment)
+    foreach(bad IN ITEMS "ff14" "ff548b" "ff15000000" "ff13c3" "8ec8c3" "8ed0c3" "8cf0c3" "668e04"
         "cd" "66a30102" "a00000" "663d00" "3c" "3d000000"
         "0faf" "660faf04" "6b03" "69c00200" "c00b"
         "66" "66b801" "6681c001" "f6" "66f774" "c1e0" "d3f0c3" "66d1"
