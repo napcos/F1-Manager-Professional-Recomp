@@ -208,7 +208,7 @@ The code of this project is free software under the [GNU General Public License,
 
 The license does not cover:
 
-- **The game.** *F1 Manager Professional*, its program, graphics, sound and trademarks belong to their owners. Nothing here gives you rights to them, so do not share the program you build, your ISO or `f1-hd.dat`.
+- **The game.** *F1 Manager Professional*, its program, graphics, sound and trademarks belong to their owners. Nothing here gives you rights to them, so do not share the installed game, your ISO or `f1-hd.dat`.
 - **Third-party code**, which keeps its own licenses, listed below.
 
 ## Third-party code

@@ -19,15 +19,13 @@ else()
     target_compile_options(launcher PRIVATE $<$<COMPILE_LANGUAGE:CXX>:-Wall;-Wextra>)
 endif()
 
-# Our license, once there is one, and those of what the programs contain.
+# Our license and those of what the programs contain.
 set(licenses "")
 foreach(file IN ITEMS LICENSE third_party/sr/LICENSE third_party/sr/udis86-1.6/LICENSE third_party/nasm/LICENSE
         third_party/vulkan/LICENSE third_party/barlow/OFL.txt)
-    if(EXISTS "${PROJECT_SOURCE_DIR}/${file}")
-        file(READ "${PROJECT_SOURCE_DIR}/${file}" text)
-        string(APPEND licenses "======== ${file} ========\n\n${text}\n\n")
-        set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${PROJECT_SOURCE_DIR}/${file}")
-    endif()
+    file(READ "${PROJECT_SOURCE_DIR}/${file}" text)
+    string(APPEND licenses "======== ${file} ========\n\n${text}\n\n")
+    set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${PROJECT_SOURCE_DIR}/${file}")
 endforeach()
 set(licenses_file "${CMAKE_CURRENT_BINARY_DIR}/LICENZE.txt")
 file(CONFIGURE OUTPUT "${licenses_file}" CONTENT "@licenses@" @ONLY)

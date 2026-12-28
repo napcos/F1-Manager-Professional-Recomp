@@ -528,7 +528,8 @@ void Launcher::draw() {
         break;
     }
     case Page::licenses: {
-        const char* lines[] = {"Questo programma contiene, oltre al codice del progetto:",
+        const char* lines[] = {"Software libero con licenza GNU GPL versione 3, senza alcuna garanzia.",
+                               "Codice: github.com/napcos/F1-Manager-Professional-Recomp. Contiene anche:",
                                "SR, di Roman Pauer (licenza MIT), che converte il gioco, con udis86 (BSD)",
                                "NASM, The NASM Authors (BSD a 2 clausole)",
                                "stb_truetype e stb_image, di Sean Barrett (MIT o pubblico dominio)",
@@ -537,7 +538,7 @@ void Launcher::draw() {
                                "Non contiene alcuna parte del gioco, che viene dal tuo disco.",
                                "I testi completi vengono scritti in LICENZE.txt, nella cartella del gioco."};
         float y = 160;
-        for (const auto* line : lines) canvas.text(line, 60, y, 19, y > 160 ? lilac : white), y += 44;
+        for (const auto* line : lines) canvas.text(line, 60, y, 19, y > 160 ? lilac : white), y += 40;
         break;
     }
     }
