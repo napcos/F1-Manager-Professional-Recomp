@@ -3,6 +3,10 @@
 # the computer that does the build.
 cmake_minimum_required(VERSION 3.20)
 project(F1ManagerBuildTools LANGUAGES C CXX)
+# Fixed, because newer compilers start with C++20, where u8string() is no longer
+# a std::string.
+set(CMAKE_CXX_STANDARD 17)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
 enable_language(ASM_NASM)
 

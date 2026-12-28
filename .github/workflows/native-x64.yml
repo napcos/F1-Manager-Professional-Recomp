@@ -53,3 +53,18 @@ jobs:
             ${{ matrix.program }}
             build/LICENZE.txt
           if-no-files-found: error
+
+  # Arch Linux has newer compilers than the systems above.
+  arch:
+    runs-on: ubuntu-latest
+    container: archlinux:latest
+    steps:
+      - name: Install the tools
+        run: pacman -Syu --noconfirm --needed base-devel git cmake nasm sdl2-compat mingw-w64-gcc
+      - uses: actions/checkout@v4
+      - name: Build for Linux
+        run: cmake -S . -B build -DCMAKE_BUILD_TYPE=Release && cmake --build build --parallel
+      - name: Test
+        run: ctest --test-dir build --output-on-failure --no-tests=error
+      - name: Build for Windows
+        run: cmake -S . -B build-windows -DCMAKE_TOOLCHAIN_FILE=cmake/mingw-w64.cmake -DCMAKE_BUILD_TYPE=Release && cmake --build build-windows --parallel
