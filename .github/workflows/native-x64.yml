@@ -17,12 +17,16 @@ jobs:
             args: "-DCMAKE_BUILD_TYPE=Release"
           - os: windows-latest
             args: "-A x64"
+          - os: ubuntu-latest
+            args: "-DCMAKE_TOOLCHAIN_FILE=cmake/mingw-w64.cmake -DCMAKE_BUILD_TYPE=Release"
+            packages: g++-mingw-w64-x86-64
+            no_tests: true # they are Windows programs
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
       - name: Install NASM (Linux)
         if: runner.os == 'Linux'
-        run: sudo apt-get update && sudo apt-get install -y nasm libsdl2-dev
+        run: sudo apt-get update && sudo apt-get install -y nasm ${{ matrix.packages || 'libsdl2-dev' }}
       - name: Install NASM (Windows)
         if: runner.os == 'Windows'
         run: |
@@ -33,4 +37,5 @@ jobs:
       - name: Build
         run: cmake --build build --config Release --parallel
       - name: Test
+        if: ${{ !matrix.no_tests }}
         run: ctest --test-dir build -C Release --output-on-failure --no-tests=error

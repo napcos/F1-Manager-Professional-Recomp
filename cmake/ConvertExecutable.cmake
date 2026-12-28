@@ -8,6 +8,7 @@ function(convert_executable name exe hints)
     add_custom_command(OUTPUT "${object}"
         COMMAND "${CMAKE_COMMAND}" "-DSR=$<TARGET_FILE:sr>" "-DNEAR_JUMPS=$<TARGET_FILE:near-jumps>"
             "-DNASM=${CMAKE_ASM_NASM_COMPILER}" "-DFORMAT=${CMAKE_ASM_NASM_OBJECT_FORMAT}"
+            "-DOBJCOPY=$<$<BOOL:${MINGW}>:${CMAKE_OBJCOPY}>"
             "-DINCLUDE=${PROJECT_SOURCE_DIR}/third_party/sr/x64-support"
             "-DMACROS=${PROJECT_SOURCE_DIR}/runtime/converted"
             "-DEXE=${exe}" "-DHINTS=${hints}" "-DDIR=${dir}" "-DOBJECT=${object}"
