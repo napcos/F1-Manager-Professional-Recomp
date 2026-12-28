@@ -26,6 +26,8 @@
 namespace {
 constexpr char magic[8] = {'F', '1', 'M', 'H', 'D', '0', '0', '2'};
 constexpr int step = 4, samples = (Scenery::game_width / step) * (Scenery::game_height / step);
+constexpr std::size_t columns_sampled = Scenery::game_width / step, rows_sampled = Scenery::game_height / step;
+static_assert(rows_sampled < 256, "Scenery::find counts them in bytes");
 constexpr int first_team_colour = 193, last_team_colour = 250;
 constexpr std::size_t remembered = 6, remembered_unscaled = 12; // pictures
 enum Kind : std::uint8_t { ignored, plain, team }; // of a colour of a picture
@@ -153,8 +155,6 @@ std::array<int, 2> Scenery::find(const std::uint8_t* pixels) const {
         for (int x = step / 2; x < game_width; x += step) *to++ = pixels[y * game_width + x];
     // "where" has 1 for the samples that count. Adding up each column in bytes
     // lets the compiler compare many samples at once.
-    constexpr std::size_t columns_sampled = game_width / step, rows_sampled = game_height / step;
-    static_assert(rows_sampled < 256);
     const auto best = [&](int most, int skip, const std::uint8_t* where) {
         int found = -1;
         for (int i = 0; i < static_cast<int>(pictures_.size()); ++i) {
