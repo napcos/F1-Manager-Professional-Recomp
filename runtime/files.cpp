@@ -1,20 +1,23 @@
 #include "files.hpp"
 
 #include <algorithm>
+#include <functional>
+#include <set>
 #include <utility>
 
 namespace fs = std::filesystem;
-enum { ok = 0, not_found = 2, too_many = 4, access_denied = 5, bad_handle = 6, bad_request = 1 };
+enum { ok = 0, not_found = 2, no_path = 3, too_many = 4, access_denied = 5, bad_handle = 6, bad_request = 1 };
 
 Files::Files(const fs::path& iso, fs::path user)
     : image_(iso, std::ios::binary), disc_(image_), user_(std::move(user)) {
     fs::create_directories(user_);
 }
 
-// Drops the drive letter and resolves "." and "..", which cannot leave the root.
-std::string Files::relative(const std::string& path) {
+// Drops the drive letter, as every drive has the same files, and resolves "." and "..", which cannot leave the root.
+std::string Files::relative(const std::string& path) const {
     std::string rest = recomp::Disc::normalize(path);
     if (rest.size() >= 2 && rest[1] == ':') rest.erase(0, 2);
+    if (rest.empty() || rest[0] != '/') rest = directory_ + "/" + rest;
     std::string out;
     for (std::size_t at = 0; at < rest.size();) {
         auto end = rest.find('/', at);
@@ -136,4 +139,36 @@ int Files::remove(const std::string& path) {
     const auto name = relative(path);
     std::error_code error;
     return !name.empty() && fs::remove(user_ / name, error) ? ok : not_found;
+}
+
+int Files::change_directory(const std::string& path) {
+    const auto name = relative(path);
+    const auto first = disc_.files().lower_bound(name + "/");
+    const bool on_disc = first != disc_.files().end() && first->first.compare(0, name.size() + 1, name + "/") == 0;
+    if (!name.empty() && !on_disc && !fs::is_directory(user_ / name)) return no_path;
+    directory_ = name;
+    return ok;
+}
+
+std::vector<std::string> Files::match(const std::string& pattern) const {
+    const auto full = relative(pattern);
+    const auto slash = full.rfind('/');
+    const auto folder = slash == std::string::npos ? "" : full.substr(0, slash + 1);
+    auto wanted = full.substr(folder.size());
+    if (wanted == "*.*") wanted = "*";
+    const std::function<bool(const char*, const char*)> matches = [&](const char* p, const char* n) {
+        if (*p == '*') return matches(p + 1, n) || (*n && matches(p, n + 1));
+        return *p ? *n && (*p == '?' || *p == *n) && matches(p + 1, n + 1) : !*n;
+    };
+    std::set<std::string> names;
+    for (const auto& file : disc_.files())
+        if (file.first.compare(0, folder.size(), folder) == 0 && file.first.find('/', folder.size()) == std::string::npos)
+            names.insert(file.first.substr(folder.size()));
+    std::error_code error;
+    for (const auto& entry : fs::directory_iterator(user_ / folder, error))
+        if (entry.is_regular_file()) names.insert(entry.path().filename().string());
+    std::vector<std::string> found;
+    for (const auto& name : names)
+        if (matches(wanted.c_str(), name.c_str())) found.push_back(name);
+    return found;
 }

@@ -7,6 +7,7 @@
 #include <map>
 #include <memory>
 #include <string>
+#include <vector>
 
 // DOS file handles. The game reads from the ISO; anything it writes goes to a
 // separate folder, whose files then take priority over the disc.
@@ -23,6 +24,10 @@ public:
     int seek(int handle, std::int32_t offset, int origin, std::uint32_t& position);
     int remove(const std::string& path);
     bool exists(const std::string& path) const;
+    int change_directory(const std::string& path);
+    const std::string& directory() const { return directory_; } // relative to the root, with '/'
+    // Names in a directory that match a DOS pattern.
+    std::vector<std::string> match(const std::string& pattern) const;
     std::uint32_t disc_sectors() const { return disc_.sectors(); }
 
 private:
@@ -37,7 +42,9 @@ private:
     std::filesystem::path user_;
     std::map<int, std::unique_ptr<Open>> open_;
 
-    static std::string relative(const std::string& path);
+    std::string directory_;
+
+    std::string relative(const std::string& path) const;
     int add(std::unique_ptr<Open> file, int& handle);
     Open* get(int handle);
 };

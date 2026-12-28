@@ -34,22 +34,27 @@ target_compile_features(near-jumps PRIVATE cxx_std_17)
 # at a fixed address below 2 GiB.
 enable_language(ASM_NASM)
 set(sr_asm third_party/sr/x64-support)
-add_library(guest_entry OBJECT runtime/entry.asm)
+find_package(Threads REQUIRED)
+add_library(guest_entry OBJECT runtime/entry.asm runtime/interrupts.cpp)
 target_include_directories(guest_entry PRIVATE ${sr_asm})
+target_compile_features(guest_entry PRIVATE cxx_std_17)
 add_library(guest_link INTERFACE)
 target_include_directories(guest_link INTERFACE runtime)
 target_compile_features(guest_link INTERFACE cxx_std_17)
 target_sources(guest_link INTERFACE $<TARGET_OBJECTS:guest_entry>)
+target_link_libraries(guest_link INTERFACE Threads::Threads)
 if(MSVC)
     target_link_options(guest_link INTERFACE
         /BASE:0x10000000 /DYNAMICBASE:NO /FIXED /HIGHENTROPYVA:NO /INCREMENTAL:NO)
 else()
+    target_compile_options(guest_entry PRIVATE $<$<COMPILE_LANGUAGE:CXX>:-fno-pie;-Wall;-Wextra>)
     target_compile_options(guest_link INTERFACE $<$<COMPILE_LANGUAGE:CXX>:-fno-pie>)
     target_link_options(guest_link INTERFACE -no-pie)
 endif()
 
 # Stands in for DOS and the PC hardware. Always built, so CI compiles it.
-add_library(runtime OBJECT runtime/main.cpp runtime/dos.cpp runtime/files.cpp runtime/memory.cpp
+add_library(runtime OBJECT runtime/main.cpp runtime/dos.cpp runtime/files.cpp runtime/input.cpp
+    runtime/memory.cpp runtime/video.cpp
     ${sr_asm}/asm_int.asm ${sr_asm}/asm_inout.asm)
 target_include_directories(runtime PRIVATE include runtime ${sr_asm})
 target_compile_features(runtime PRIVATE cxx_std_17)

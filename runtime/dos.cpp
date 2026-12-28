@@ -2,8 +2,12 @@
 
 #include "files.hpp"
 #include "guest.hpp"
+#include "input.hpp"
+#include "interrupts.hpp"
 #include "memory.hpp"
+#include "video.hpp"
 
+#include <algorithm>
 #include <chrono>
 #include <cstdio>
 #include <cstdlib>
@@ -32,6 +36,8 @@ void dos_call(Registers& r) {
     case 0x19: // current drive: C
         r.eax = (r.eax & ~0xffu) | 2;
         return;
+    case 0x25:
+        return interrupts::set_vector(low(r.eax), r.edx);
     case 0x2a: {
         const auto now = std::time(nullptr);
         const auto* t = std::localtime(&now);
@@ -53,6 +59,20 @@ void dos_call(Registers& r) {
         r.eax = 0x1606;
         r.ebx = r.ecx = 0;
         return;
+    case 0x35:
+        r.ebx = interrupts::vector(low(r.eax));
+        return;
+    case 0x0e: // select drive: they all have the same files
+        r.eax = (r.eax & ~0xffu) | 5;
+        return;
+    case 0x3b:
+        return finish(r, files->change_directory(name()), 0);
+    case 0x47: {
+        auto directory = files->directory();
+        std::replace(directory.begin(), directory.end(), '/', '\\');
+        std::memcpy(guest_pointer(r.esi), directory.c_str(), directory.size() + 1);
+        return r.carry(false);
+    }
     case 0x3c: {
         int created = 0;
         const int error = files->create(name(), created);
@@ -164,6 +184,8 @@ void real_mode_call(Registers& r) {
     r.carry(false);
     if (low(r.ebx) == 0x2f && word(real.eax) == 0x1510)
         return disc_request(guest_pointer(real.es * 16u + word(real.ebx)));
+    if (low(r.ebx) == 0x10 && video::real_bios_call(real.eax, real.ebx, real.ecx, real.edx, real.es * 16u + word(real.edi)))
+        return;
     std::fprintf(stderr, "Unsupported real-mode interrupt %02Xh: eax=%08X ebx=%08X ecx=%08X edx=%08X\n", low(r.ebx), real.eax, real.ebx, real.ecx, real.edx);
     std::exit(3);
 }
@@ -174,12 +196,14 @@ void dpmi_call(Registers& r) {
     case 0x0006: // segment base: everything is flat
         r.ecx = r.edx = 0;
         return;
-    case 0x0000: // selectors all describe the same flat memory
+    case 0x0000: // new selectors describe the same flat memory as the null one
     case 0x000a:
-        set_word(r.eax, 0x24);
+        set_word(r.eax, 0);
+        return;
+    case 0x0007:
+        if (word(r.ecx) || word(r.edx)) break;
         return;
     case 0x0001:
-    case 0x0007:
     case 0x0008:
         return;
     case 0x0002: // real-mode segment to selector
@@ -194,6 +218,18 @@ void dpmi_call(Registers& r) {
     }
     case 0x0101:
         return;
+    case 0x0200:
+        set_word(r.ecx, interrupts::real_vector(low(r.ebx)) >> 16);
+        set_word(r.edx, interrupts::real_vector(low(r.ebx)));
+        return;
+    case 0x0201:
+        return interrupts::set_real_vector(low(r.ebx), word(r.ecx) << 16 | word(r.edx));
+    case 0x0204:
+        set_word(r.ecx, 0);
+        r.edx = interrupts::vector(low(r.ebx));
+        return;
+    case 0x0205:
+        return interrupts::set_vector(low(r.ebx), r.edx);
     case 0x0300:
         return real_mode_call(r);
     case 0x0400:
@@ -231,23 +267,14 @@ void dpmi_call(Registers& r) {
     }
 }
 
-void mouse_call(Registers& r) {
-    switch (word(r.eax)) {
-    case 0x0000: // present, two buttons
-        set_word(r.eax, 0xffff);
-        set_word(r.ebx, 2);
-        return;
-    default:
-        unsupported(0x33, r);
-    }
-}
-
-// MSCDEX: the game disc is always in drive D.
 void multiplex_call(Registers& r) {
     switch (word(r.eax)) {
     case 0x1500:
         set_word(r.ebx, 1);
         set_word(r.ecx, 3);
+        return;
+    case 0x1684: // Windows device driver entry point: none
+        r.edi = 0;
         return;
     default:
         unsupported(0x2f, r);
@@ -260,27 +287,27 @@ void dos::start(Files& source, bool trace) {
     tracing = trace;
 }
 
-extern "C" {
-std::uint32_t X86_InterruptFlag = 1;
-}
-
 // noexcept: an exception cannot unwind through converted code.
 extern "C" void X86_InterruptProcedure(std::uint32_t number, std::uint32_t frame) noexcept {
     auto& r = *guest_pointer<Registers>(frame);
-    if (tracing && high(r.eax) != 0x2c) std::fprintf(stderr, "int %02X eax=%08X ebx=%08X ecx=%08X edx=%08X\n", number, r.eax, r.ebx, r.ecx, r.edx);
+    if (tracing && high(r.eax) != 0x2c && word(r.eax) != 0x4f05) std::fprintf(stderr, "int %02X eax=%08X ebx=%08X ecx=%08X edx=%08X\n", number, r.eax, r.ebx, r.ecx, r.edx);
     if (number == 0x21) return dos_call(r);
     if (number == 0x31) return dpmi_call(r);
-    if (number == 0x33) return mouse_call(r);
+    if (number == 0x33 && input::mouse_call(r)) return;
+    if (number == 0x10 && video::bios_call(r)) return;
     if (number == 0x2f) return multiplex_call(r);
     unsupported(number, r);
 }
 
 extern "C" std::uint32_t X86_InPortProcedure(std::uint32_t port, std::uint32_t size) {
+    std::uint32_t value = 0;
+    if (video::read_port(port, value) || interrupts::read_port(port, value)) return value;
     std::fprintf(stderr, "Unsupported read of port %03X (%u bytes)\n", port, size);
     std::exit(3);
 }
 
 extern "C" void X86_OutPortProcedure(std::uint32_t port, std::uint32_t size, std::uint32_t value) {
+    if (video::write_port(port, value) || interrupts::write_port(port, value)) return;
     std::fprintf(stderr, "Unsupported write of %X to port %03X (%u bytes)\n", value, port, size);
     std::exit(3);
 }

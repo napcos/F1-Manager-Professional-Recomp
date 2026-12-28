@@ -1,7 +1,9 @@
 #include "dos.hpp"
 #include "files.hpp"
 #include "guest.hpp"
+#include "interrupts.hpp"
 #include "memory.hpp"
+#include "video.hpp"
 
 #include <cstdio>
 #include <cstring>
@@ -39,20 +41,23 @@ void prepare_c_runtime(const std::string& arguments) {
 
 int main(int argc, char** argv) {
     bool trace = false;
-    std::string iso, arguments;
+    std::string iso, arguments, screenshot;
     for (int i = 1; i < argc; ++i) {
         if (!std::strcmp(argv[i], "--trace")) trace = true;
+        else if (!std::strcmp(argv[i], "--screenshot") && i + 1 < argc) screenshot = argv[++i];
         else if (iso.empty()) iso = argv[i];
         else arguments += (arguments.empty() ? "" : " ") + std::string(argv[i]);
     }
     if (iso.empty()) {
-        std::fprintf(stderr, "Usage: f1 [--trace] <game.iso> [game options]\n");
+        std::fprintf(stderr, "Usage: f1 [--trace] [--screenshot file.bmp] <game.iso> [game options]\n");
         return 2;
     }
     try {
         Files files(iso, "f1-data");
         memory::map_low();
+        video::start(screenshot, trace);
         dos::start(files, trace);
+        interrupts::start();
         prepare_c_runtime(arguments);
         GuestStack stack{guest_address(&stack_start)};
         guest_call(&stack, guest_address(reinterpret_cast<const void*>(&guest_crt_start)), 0, 0);
