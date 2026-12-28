@@ -49,9 +49,17 @@ You need CMake 3.20, a C++20 compiler for x86-64, and [NASM](https://www.nasm.us
 
 On Linux there is no window or sound output yet: the program runs, but you can only save its picture and sound to files. To play, build on Windows.
 
-These steps were tested on Ubuntu 24.04. Ubuntu 22.04 ships one of the NASM versions that do not work.
+These steps were tested on Ubuntu 24.04 and with the compiler, C library and NASM version of Arch Linux.
 
-1. Install the tools:
+1. Install the tools.
+
+   Arch Linux:
+
+   ```sh
+   sudo pacman -Syu --needed base-devel git cmake nasm 7zip
+   ```
+
+   Ubuntu 24.04 or later (22.04 ships one of the NASM versions that do not work):
 
    ```sh
    sudo apt update
