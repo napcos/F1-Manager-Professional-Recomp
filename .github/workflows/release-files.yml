@@ -1,0 +1,74 @@
+name: Release files
+
+# Makes the downloads with recomplauncher.json inside. They are kept with each
+# run, and attached to a release when it is published.
+on:
+  push:
+  pull_request:
+  release:
+    types: [published]
+
+permissions:
+  contents: read
+
+env:
+  VERSION: ${{ github.event.release.tag_name || 'test' }}
+
+jobs:
+  windows:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install the tools
+        run: sudo apt-get update && sudo apt-get install -y nasm zip g++-mingw-w64-x86-64
+      - name: Build
+        run: cmake -S . -B build -DCMAKE_TOOLCHAIN_FILE=cmake/mingw-w64.cmake -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=OFF && cmake --build build --parallel
+      - name: Package
+        run: packaging/package.sh "${VERSION#v}" build release
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release-windows
+          path: release/*
+          if-no-files-found: error
+
+  # An old system, because the programs need its C library or a newer one. The
+  # packages are for all the ways in which SDL makes windows and sound.
+  linux:
+    runs-on: ubuntu-latest
+    container: ubuntu:22.04
+    steps:
+      - name: Install the tools
+        run: |
+          apt-get update
+          apt-get install -y --no-install-recommends build-essential ca-certificates cmake curl git nasm squashfs-tools \
+            libasound2-dev libpulse-dev libpipewire-0.3-dev libdbus-1-dev libudev-dev libwayland-dev libxkbcommon-dev \
+            wayland-protocols libdecor-0-dev libdrm-dev libgbm-dev libegl-dev libgl-dev libx11-dev libxcursor-dev \
+            libxext-dev libxfixes-dev libxi-dev libxrandr-dev libxss-dev
+      - uses: actions/checkout@v4
+      - name: Build
+        run: cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DF1_STATIC_SDL=ON && cmake --build build --parallel
+      - name: Test
+        run: ctest --test-dir build --output-on-failure --no-tests=error
+      - name: Package
+        run: packaging/package.sh "${VERSION#v}" build release
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release-linux
+          path: release/*
+          if-no-files-found: error
+
+  attach:
+    if: github.event_name == 'release'
+    needs: [windows, linux]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: release
+          merge-multiple: true
+      - name: Attach the files to the release
+        run: gh release upload "$VERSION" release/* --clobber --repo "$GITHUB_REPOSITORY"
+        env:
+          GH_TOKEN: ${{ github.token }}
