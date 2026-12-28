@@ -13,14 +13,18 @@ The folder and the finished file hold graphics of the game: keep both out of Git
     icons.png        light, cover and lit form of the notification icons
     films/NAME/KKK.jpg, KKKt.jpg   the same for each frame of a film
     films/NAME.png   the game's own frames below each other
-    pictures.json    {"team": [N...], "solid": [N...], "icons": [N...],
-                      "rest": {"N": [x, y]}, "still": {"N": [left, top, right, bottom]},
+    pictures.json    {"team": [N...], "painted": [N...], "solid": [N...],
+                      "icons": [N...], "rest": {"N": [x, y]},
+                      "still": {"N": [left, top, right, bottom]},
                       "films": [{"picture": N, "left": x, "top": y, "name": NAME}]}
 
 "solid" lists backgrounds where pure green, magenta and blue are colours like
 any other, and not marks for places that the game fills. "team" lists those
-whose colours 193 to 250 the game replaces. "rest" is a place where the game's
-pointer is over nothing, "still" a part whose small movements are not shown.
+whose colours 193 to 250 the game replaces; other pictures with a NNNt.jpg get
+the colour that the game used last. Where the game draws over one that is also
+in "painted" in other shades of the team, the large picture stays and only
+becomes lighter or darker. "rest" is a place where the game's pointer is over
+nothing, "still" a part whose small movements are not shown.
 All numbers in the file are 32 bits, low byte first.
 """
 import io
@@ -33,7 +37,7 @@ import numpy as np
 from PIL import Image
 
 MARKERS = {(0, 255, 0), (255, 0, 255), (0, 0, 255)}  # colours the game draws over
-IGNORED, PLAIN, TEAM = range(3)
+IGNORED, PLAIN, TEAM, PAINTED = range(4)
 
 
 def main(folder, target):
@@ -67,7 +71,7 @@ def main(folder, target):
         if n not in about["solid"]:
             kinds[[tuple(int(v) for v in c) in MARKERS for c in palette]] = IGNORED
         if n in about["team"]:
-            kinds[193:251] = TEAM
+            kinds[193:251] = PAINTED if n in about.get("painted", []) else TEAM
         art(folder / "art" / f"{n:03}.jpg")
         word(n in about["icons"], *about["rest"].get(str(n), (0, 0)), *about["still"].get(str(n), (0, 0, 0, 0)))
         head.write(kinds.tobytes() + palette.tobytes() + np.asarray(image, np.uint8).tobytes())

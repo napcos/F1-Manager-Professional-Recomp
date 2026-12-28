@@ -30,7 +30,10 @@ constexpr std::size_t columns_sampled = Scenery::game_width / step, rows_sampled
 static_assert(rows_sampled < 256, "Scenery::find counts them in bytes");
 constexpr int first_team_colour = 193, last_team_colour = 250;
 constexpr std::size_t remembered = 6, remembered_unscaled = 12; // pictures
-enum Kind : std::uint8_t { ignored, plain, team }; // of a colour of a picture
+enum Kind : std::uint8_t { ignored, plain, team, painted }; // of a colour of a picture
+// Where the game paints over "painted" colours with others of the team's, the
+// large picture shows with that much more or less light, up to this difference.
+constexpr int most_painted = 16;
 
 using Box = Scenery::Box;
 // The icons at the top right, and the two boxes that hold all of them.
@@ -77,6 +80,8 @@ struct Scenery::Picture {
     std::uint32_t icons;          // whether it has them
     std::uint32_t rest_x, rest_y; // where the game's pointer is over nothing, or 0
     std::uint32_t still[4]; // left, top, right, bottom: what the game moves here is not shown
+    bool borrows;           // whether it has the team's colour although the game does not give it that
+    bool painted;           // whether it has such colours
     std::vector<std::uint8_t> pixels, sampled;
     std::vector<std::uint8_t> counts; // for each of the sampled ones: 1, or 0 when it is ignored
 };
@@ -121,6 +126,9 @@ Scenery::Scenery(const std::filesystem::path& file) : file_(file) {
         in.read(reinterpret_cast<char*>(p.palette.data()), static_cast<std::streamsize>(p.palette.size()));
         in.read(reinterpret_cast<char*>(p.pixels.data()), static_cast<std::streamsize>(p.pixels.size()));
         if (!in) throw std::runtime_error("the file is cut short");
+        const auto has = [&](Kind kind) { return std::find(p.kinds.begin(), p.kinds.end(), kind) != p.kinds.end(); };
+        p.painted = has(painted);
+        p.borrows = p.team.size && !has(team) && !p.painted;
         for (int y = step / 2; y < game_height; y += step)
             for (int x = step / 2; x < game_width; x += step) p.sampled.push_back(p.pixels[static_cast<std::size_t>(y * game_width + x)]);
         for (const auto number : p.sampled) p.counts.push_back(p.kinds[number] != ignored);
@@ -136,6 +144,11 @@ Scenery::Scenery(const std::filesystem::path& file) : file_(file) {
         f.parts.resize(h.frames);
         in.read(reinterpret_cast<char*>(f.parts.data()), static_cast<std::streamsize>(h.frames * sizeof f.parts[0]));
         if (!in) throw std::runtime_error("the file is cut short");
+    }
+    // Until the game has shown the team's colour: yellow, as the car is in the pits.
+    for (int i = 0; i < 256; ++i) {
+        constexpr int yellow[] = {220, 205, 20};
+        for (std::size_t c = 0; c < 3; ++c) last_team_[static_cast<std::size_t>(i)][c] = i < 64 ? 255 - (255 - yellow[c]) * i / 64 : yellow[c] * (255 - i) / 191;
     }
     drawn_.resize(game_width * game_height);
     constexpr int width = (game_width - icon_left) * icon_scale, height = icon_height * icon_scale;
@@ -223,6 +236,13 @@ bool Scenery::light(const Picture& picture, const std::uint8_t* pixels, const st
     if (!behind) return right;
     brightness_ = static_cast<int>(std::lround(std::clamp(gain, 0.0, 1.0) * 256));
     if (std::abs(brightness_ - 256) < 8) brightness_ = 256; // the palette is not precise
+    if (picture.borrows) {
+        for (std::size_t i = 0; i < team_.size(); ++i)
+            for (std::size_t c = 0; c < 3; ++c) team_[i][c] = last_team_[i][c] * brightness_ >> 8;
+        return right;
+    }
+    bool given = false; // or are these still the colours of the file, which stand in for those of the team?
+    for (std::size_t i = first_team_colour * 3; i < (last_team_colour + 1) * 3; ++i) given |= std::abs(palette[i] * 255 / 63 - picture.palette[i]) > 8;
     for (int i = 0; i < 256; ++i) {
         const float at = static_cast<float>(i * (last_team_colour - first_team_colour)) / 255;
         const int whole = std::min(static_cast<int>(at), last_team_colour - first_team_colour - 1);
@@ -232,6 +252,7 @@ bool Scenery::light(const Picture& picture, const std::uint8_t* pixels, const st
             team_[static_cast<std::size_t>(i)][c] =
                 static_cast<int>(std::lround((static_cast<float>(colour[c]) * (1 - part) + static_cast<float>(colour[c + 3]) * part) * 255 / 63));
     }
+    if (right && given && brightness_ == 256) last_team_ = team_;
     return right;
 }
 
@@ -284,12 +305,23 @@ void Scenery::compare(const Picture& picture, const std::uint8_t* pixels, const 
     const Box still{static_cast<int>(picture.still[0]), static_cast<int>(picture.still[1]), static_cast<int>(std::min<std::uint32_t>(picture.still[2], w)),
                     static_cast<int>(std::min<std::uint32_t>(picture.still[3], h))};
     const Film* film = film_ >= 0 ? &films_[static_cast<std::size_t>(film_)] : nullptr;
+    shift_.assign(picture.painted ? same.size() : 0, no_shift);
+    std::vector<std::int8_t> steps(shift_.size());
+    std::vector<std::uint8_t> repainted(shift_.size());
     remember(counted_, current_);
     remember(over_counted_, over_);
     share(h / 16, [&](int part) {
         for (int y = part * 16; y < (part + 1) * 16; ++y) {
             const auto row = static_cast<std::size_t>(y * w);
             equal_row(&pixels[row], &picture.pixels[row], &counted_.pixels[row], &same[row]);
+            if (picture.painted) {
+                for (std::size_t at = row; at < row + w; ++at) {
+                    const int by = pixels[at] - picture.pixels[at];
+                    if (picture.kinds[pixels[at]] != painted || picture.kinds[picture.pixels[at]] != painted || std::abs(by) > most_painted) continue;
+                    same[at] = repainted[at] = true;
+                    steps[at] = static_cast<std::int8_t>(by);
+                }
+            }
             if (film && y >= static_cast<int>(film->head.top) && y < static_cast<int>(film->head.top + film->head.height)) {
                 const auto* line = film->frame(frame_) + (static_cast<std::size_t>(y) - film->head.top) * film->head.width;
                 for (std::size_t x = 0; x < film->head.width; ++x) same[row + film->head.left + x] = pixels[row + film->head.left + x] == line[x];
@@ -303,6 +335,21 @@ void Scenery::compare(const Picture& picture, const std::uint8_t* pixels, const 
             same[row + w - 1] = same[row + w - 2];
         }
     });
+    if (picture.painted) {
+        // The mean of the pixels around, because the game mixes shades by dots.
+        share(h / 16, [&](int part) {
+            for (int y = part * 16; y < (part + 1) * 16; ++y) {
+                for (int x = 0; x < w; ++x) {
+                    if (!repainted[static_cast<std::size_t>(y * w + x)]) continue;
+                    int sum = 0, count = 0;
+                    for (int v = std::max(y - 1, 0); v <= std::min(y + 1, h - 1); ++v)
+                        for (int u = std::max(x - 1, 0); u <= std::min(x + 1, w - 1); ++u)
+                            sum += steps[static_cast<std::size_t>(v * w + u)], count += repainted[static_cast<std::size_t>(v * w + u)];
+                    shift_[static_cast<std::size_t>(y * w + x)] = static_cast<std::uint8_t>(no_shift + sum * 255 / (count * (last_team_colour - first_team_colour)));
+                }
+            }
+        });
+    }
     const auto* over = over_ >= 0 ? &pictures_[static_cast<std::size_t>(over_)] : nullptr;
     std::vector<std::uint8_t> same_over(over ? same.size() : 0);
     if (over)
@@ -668,6 +715,8 @@ Scenery::Rows Scenery::look(const std::uint8_t* pixels, const std::uint8_t* pale
     visible_.clear();
     const auto in_front_before = std::move(in_front_);
     in_front_.clear();
+    const auto shift_before = std::move(shift_);
+    shift_.clear();
     if (known) {
         compare(pictures_[static_cast<std::size_t>(current_)], pixels, pointer, share);
         if (current_ != before) on_ = {};
@@ -693,13 +742,16 @@ Scenery::Rows Scenery::look(const std::uint8_t* pixels, const std::uint8_t* pale
             rest_.x = static_cast<int>(pictures_[static_cast<std::size_t>(current_)].rest_x), rest_.y = static_cast<int>(pictures_[static_cast<std::size_t>(current_)].rest_y);
     }
     if (moved || current_ != before || over_ != over_before || in_front_.size() != in_front_before.size() || visible_.size() != visible_before.size() ||
-        (known && (brightness_ != brightness_before || team_ != team_before)))
+        shift_.size() != shift_before.size() || (known && (brightness_ != brightness_before || team_ != team_before)))
         return {0, game_height};
     Rows rows{0, 0};
     if (known) {
         const auto width = static_cast<std::ptrdiff_t>(visible_.size() / game_height);
         const auto equal = [](const auto& a, const auto& b, int y, std::ptrdiff_t w) { return std::equal(a.begin() + y * w, a.begin() + (y + 1) * w, b.begin() + y * w); };
-        const auto same = [&](int y) { return equal(visible_, visible_before, y, width) && equal(in_front_, in_front_before, y, game_width); };
+        const auto same = [&](int y) {
+            return equal(visible_, visible_before, y, width) && equal(in_front_, in_front_before, y, game_width) &&
+                   (shift_.empty() || equal(shift_, shift_before, y, game_width));
+        };
         rows.last = game_height;
         while (rows.first < rows.last && same(rows.first)) ++rows.first;
         while (rows.last > rows.first && same(rows.last - 1)) --rows.last;
@@ -721,7 +773,7 @@ const Scenery::Box& Scenery::icon_box(int number) { return icon_boxes[number]; }
 
 Scenery::Layers Scenery::layers() const {
     Layers all{art_->unscaled, over_art_ ? over_art_->unscaled : nullptr, frame_art_ ? frame_art_->unscaled : nullptr, {}, visible_.data(),
-               in_front_.data(), pictures_[static_cast<std::size_t>(current_)].icons != 0, 0, brightness_, &team_};
+               in_front_.data(), shift_.empty() ? nullptr : shift_.data(), pictures_[static_cast<std::size_t>(current_)].icons != 0, 0, brightness_, &team_};
     if (frame_art_) all.film_box = frame_art_->box;
     for (std::size_t i = 0; i < on_.size(); ++i) all.lit |= static_cast<unsigned>(on_[i]) << i;
     return all;
@@ -740,15 +792,20 @@ void Scenery::blend(std::uint32_t* row, int y) const {
     const int below = line & 255;
     const auto* top = &visible_[static_cast<std::size_t>(line >> 8) * static_cast<std::size_t>(units)];
     const auto* bottom = line >> 8 < game_height - 1 ? top + units : top;
-    const auto* front_top = &in_front_[static_cast<std::size_t>(line >> 8) * game_width];
-    const auto* front_bottom = line >> 8 < game_height - 1 ? front_top + game_width : front_top;
     const int more = place_.wing_units();
-    const auto colour_of = [this](const Scaled& scaled, std::size_t at, int* colour) {
+    // One of the maps of the game's pixels, at a place of the layer.
+    const auto between = [&](const std::vector<std::uint8_t>& map, int left, int part) -> int {
+        const auto u = static_cast<std::size_t>(std::clamp(left - more, 0, game_width - 1)), v = std::min<std::size_t>(u + 1, game_width - 1);
+        const auto* upper = &map[static_cast<std::size_t>(line >> 8) * game_width];
+        const auto* lower = line >> 8 < game_height - 1 ? upper + game_width : upper;
+        return ((upper[u] * (256 - part) + upper[v] * part) * (256 - below) + (lower[u] * (256 - part) + lower[v] * part) * below) >> 16;
+    };
+    const auto colour_of = [this](const Scaled& scaled, std::size_t at, int* colour, int shift = 0) {
         const auto art = scaled.art[at];
         for (int c = 0; c < 3; ++c) colour[c] = static_cast<int>(art >> (16 - 8 * c) & 255) * brightness_ >> 8;
         if (scaled.mask.empty() || !scaled.mask[at]) return;
         const int much = scaled.mask[at];
-        const auto& team = team_[scaled.shade[at]];
+        const auto& team = team_[static_cast<std::size_t>(std::clamp(scaled.shade[at] + shift, 0, 255))];
         for (std::size_t c = 0; c < 3; ++c) colour[c] = (colour[c] * (255 - much) + team[c] * much) / 255;
     };
     for (int x = 0; x < full; ++x) {
@@ -762,13 +819,12 @@ void Scenery::blend(std::uint32_t* row, int y) const {
         if (film && x >= film->box.left && x < film->box.right)
             colour_of(*film, static_cast<std::size_t>(y - film->box.top) * static_cast<std::size_t>(film->box.right - film->box.left) + static_cast<std::size_t>(x - film->box.left), colour);
         else
-            colour_of(behind, at, colour);
+            colour_of(behind, at, colour, shift_.empty() || left < more || left >= more + game_width ? 0 : between(shift_, left, part) - no_shift);
         const auto mix = [&colour](const int* other, int much) {
             for (int c = 0; c < 3; ++c) colour[c] = (colour[c] * (255 - much) + other[c] * much) / 255;
         };
         if (over_art_ && left >= more && left < more + game_width) {
-            const int u = left - more, v = std::min(u + 1, game_width - 1);
-            const int much = ((front_top[u] * (256 - part) + front_top[v] * part) * (256 - below) + (front_bottom[u] * (256 - part) + front_bottom[v] * part) * below) >> 16;
+            const int much = between(in_front_, left, part);
             if (much) {
                 int other[3];
                 colour_of(*over_art_, at, other);
