@@ -7,6 +7,8 @@ enum class Operation { add, subtract, multiply, divide };
 // exceptional results and reserved precision settings throw before writeback.
 Extended80 calculate(Operation, Extended80, Extended80, std::uint16_t control=0x037f);
 void apply(State&, Operation, unsigned source_index);
+void apply_pop(State&, Operation);
+Extended80 from_binary64(std::uint64_t bits);
 Extended80 from_integer(std::int64_t);
 std::int64_t to_integer(Extended80, std::uint16_t control=0x037f);
 }

@@ -144,8 +144,35 @@ void State::divide_pop() {
     pop();
 }
 
+Extended80 from_binary64(std::uint64_t bits) {
+    const auto sign=static_cast<std::uint16_t>((bits>>48)&0x8000);
+    const auto e=static_cast<int>((bits>>52)&0x7ff);
+    auto fraction=(bits&((std::uint64_t{1}<<52)-1))<<11;
+    if(e==0x7ff) {
+        if(fraction) throw std::domain_error("Unsupported binary64 NaN");
+        return {top_bit,static_cast<std::uint16_t>(sign|0x7fff)};
+    }
+    if(!e && !fraction) return {0,sign};
+    int power=(e?e:1)-1023;
+    if(e) fraction|=top_bit;
+    while(!(fraction&top_bit)) {fraction<<=1; --power;}
+    return {fraction,static_cast<std::uint16_t>(sign|(power+bias))};
+}
+
+void apply_pop(State& s,Operation op) {
+    if(op==Operation::divide) {s.divide_pop(); return;}
+    const auto result=calculate(op,s.st(1),s.st(0),s.control_word());
+    s.set_st(1,result);
+    s.pop();
+}
+
 void State::compare_pop_twice() {
-    const auto x=st(0),y=st(1);
+    compare_pop(st(1));
+    pop();
+}
+
+void State::compare_pop(Extended80 y) {
+    const auto x=st(0);
     // Canonical normals, signed zeros and infinities have ordered magnitudes.
     const auto magnitude=[](Extended80 v) {
         const auto e=v.sign_exponent&0x7fff;
@@ -159,7 +186,6 @@ void State::compare_pop_twice() {
     const bool less=sx!=sy?sx:(sx?a>b:a<b);
     status_=static_cast<std::uint16_t>((status_&~0x4700u)|
         (equal?0x4000u:less?0x0100u:0u));
-    pop();
     pop();
 }
 }

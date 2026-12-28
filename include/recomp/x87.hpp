@@ -30,6 +30,7 @@ public:
     Extended80 pop();
     void set_st(unsigned logical_index,Extended80);
     void divide_pop();
+    void compare_pop(Extended80 operand);
     void compare_pop_twice();
 private:
     unsigned physical(unsigned logical_index) const;

@@ -163,6 +163,13 @@ std::optional<Decoded> subset(const std::uint8_t* p,std::size_t n) {
             if(p[1]<0xc0 && (p[1]&0x38)==0x28)
                 return Decoded{memory_operand(p,n).length,"fldcw"};
         }
+        if((op==0xdd || op==0xdc) && p[1]<0xc0 &&
+           (p[1]&0x38)==(op==0xdd?0:0x18))
+            return Decoded{memory_operand(p,n).length,op==0xdd?"fld":"fcomp"};
+        if(op==0xd9 && (p[1]&0xf8)==0xc8) return Decoded{2,"fxch"};
+        if(op==0xd8 && (p[1]&0xf8)==0xf0) return Decoded{2,"fdiv"};
+        if(op==0xde && p[1]==0xc9) return Decoded{2,"fmulp"};
+        if(op==0xde && p[1]==0xe9) return Decoded{2,"fsubp"};
         if(op==0xde && p[1]==0xf9) return Decoded{2,"fdivp"};
         if(op==0xde && p[1]==0xd9) return Decoded{2,"fcompp"};
         if(op==0xdf && p[1]==0xe0) return Decoded{2,"fnstsw"};
@@ -276,6 +283,31 @@ void emit_operation(std::ostream& out,const std::uint8_t* p,std::size_t length) 
     }
     if(op==0xdb) {out<<"    c.fpu.reset();\n"; return;}
     if(op==0xdf) {out<<"    c.set_low16(Register::eax,c.fpu.status_word());\n"; return;}
+    if(op==0xdd || op==0xdc) {
+        const auto operand=memory_operand(p,length);
+        const auto addr=operand.stack?operand.address:"c.ds_address("+operand.address+", 8u)";
+        out<<"    { const auto bytes=mem.read("<<addr<<",8); std::uint64_t bits=0;\n"
+             "      for(unsigned i=0;i<8;++i) bits|=std::uint64_t(bytes[i])<<(8*i);\n"
+             "      c.fpu."<<(op==0xdd?"push":"compare_pop")
+           <<"(recomp::x87::from_binary64(bits)); }\n";
+        return;
+    }
+    if(op==0xd9 && (p[1]&0xf8)==0xc8) {
+        const auto index=unsigned(p[1]&7);
+        out<<"    { const auto x=c.fpu.st(0); c.fpu.set_st(0,c.fpu.st("<<index
+           <<")); c.fpu.set_st("<<index<<",x); }\n";
+        return;
+    }
+    if(op==0xd8) {
+        out<<"    recomp::x87::apply(c.fpu,recomp::x87::Operation::divide,"
+           <<unsigned(p[1]&7)<<");\n";
+        return;
+    }
+    if(op==0xde && (p[1]==0xc9 || p[1]==0xe9)) {
+        out<<"    recomp::x87::apply_pop(c.fpu,recomp::x87::Operation::"
+           <<(p[1]==0xc9?"multiply":"subtract")<<");\n";
+        return;
+    }
     if(op==0xde) {
         out<<(p[1]==0xf9?"    c.fpu.divide_pop();\n":"    c.fpu.compare_pop_twice();\n");
         return;
@@ -494,7 +526,7 @@ std::string translate(const Bytes& data,bool fragment) {
         }
     }
     std::ostringstream out;
-    out<<"#include \"recomp/cpu.hpp\"\n#include <cstddef>\n#include <stdexcept>\n"
+    out<<"#include \"recomp/cpu.hpp\"\n#include \"recomp/x87_math.hpp\"\n#include <cstddef>\n#include <stdexcept>\n"
           "using namespace recomp::x86;\n"
           "std::uint32_t translated(CpuState& c, recomp::GuestMemory& mem, std::size_t budget) {\n"
           "    (void)c; (void)mem;\n";
