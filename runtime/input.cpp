@@ -1,9 +1,12 @@
 #include "input.hpp"
 
 #include "interrupts.hpp"
+#include "state.hpp"
 
 #include <algorithm>
 #include <deque>
+#include <set>
+#include <utility>
 
 namespace {
 struct Presses {
@@ -16,6 +19,7 @@ Presses pressed[2], released[2];
 std::uint32_t handler = 0, wanted_events = 0, events = 0;
 std::deque<std::uint8_t> keys; // bytes the keyboard has sent
 std::uint8_t key = 0;
+std::set<std::pair<unsigned, bool>> held; // scan code, extended
 
 // The game's own routine, called with the events that happened since.
 bool next_event(interrupts::Call& call) {
@@ -64,8 +68,22 @@ void input::start() {
 }
 
 void input::press_key(unsigned scan_code, bool extended, bool down) {
+    if (down) held.insert({scan_code, extended});
+    else if (!held.erase({scan_code, extended})) return; // its press went to the menu
     if (extended) keys.push_back(0xe0);
     keys.push_back(static_cast<std::uint8_t>(scan_code | (down ? 0 : 0x80)));
+}
+
+void input::release_all() {
+    for (const auto& [scan_code, extended] : std::set(held)) press_key(scan_code, extended, false);
+    for (const unsigned button : {0u, 1u}) press_button(button, false);
+}
+
+void input::state(State& state) {
+    state.values(x, y, left, top, right, bottom, moved_x, moved_y, buttons, pressed, released, handler, wanted_events, events, key);
+    std::string waiting(keys.begin(), keys.end());
+    state.text(waiting);
+    keys.assign(waiting.begin(), waiting.end());
 }
 
 bool input::read_port(std::uint32_t port, std::uint32_t& value) {

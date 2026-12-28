@@ -2,6 +2,7 @@
 
 #ifdef _WIN32
 #include "input.hpp"
+#include "menu.hpp"
 
 #define WIN32_LEAN_AND_MEAN
 #ifndef NOMINMAX
@@ -18,11 +19,16 @@ namespace {
 HWND handle = nullptr;
 std::vector<std::uint8_t> picture;
 int picture_width = 0, picture_height = 0;
+std::vector<std::uint32_t> panel;
+int panel_width = 0, panel_height = 0;
+window::Look look;
+WINDOWPLACEMENT placement{};
 
-// The picture keeps the 4:3 shape of the monitors of the time.
+// The picture normally keeps the 4:3 shape of the monitors of the time.
 RECT target() {
     RECT client;
     GetClientRect(handle, &client);
+    if (look.stretch) return client;
     const int width = std::min<int>(client.right, client.bottom * 4 / 3), height = width * 3 / 4;
     const int left = (client.right - width) / 2, top = (client.bottom - height) / 2;
     return {left, top, left + width, top + height};
@@ -52,6 +58,20 @@ void paint(HDC dc) {
                   picture.data(), &info, DIB_RGB_COLORS, SRCCOPY);
 }
 
+void paint_panel(HDC dc) {
+    if (panel.empty()) return;
+    RECT client;
+    GetClientRect(handle, &client);
+    BITMAPINFO info{};
+    info.bmiHeader.biSize = sizeof info.bmiHeader;
+    info.bmiHeader.biWidth = panel_width;
+    info.bmiHeader.biHeight = -panel_height; // top-down
+    info.bmiHeader.biPlanes = 1;
+    info.bmiHeader.biBitCount = 32;
+    SetDIBitsToDevice(dc, (client.right - panel_width) / 2, (client.bottom - panel_height) / 2, static_cast<DWORD>(panel_width),
+                      static_cast<DWORD>(panel_height), 0, 0, 0, static_cast<UINT>(panel_height), panel.data(), &info, DIB_RGB_COLORS);
+}
+
 LRESULT CALLBACK procedure(HWND w, UINT message, WPARAM wide, LPARAM value) {
     switch (message) {
     case WM_DESTROY:
@@ -60,15 +80,18 @@ LRESULT CALLBACK procedure(HWND w, UINT message, WPARAM wide, LPARAM value) {
         return 1;
     case WM_PAINT: {
         PAINTSTRUCT paint_area;
-        paint(BeginPaint(w, &paint_area));
+        const HDC dc = BeginPaint(w, &paint_area);
+        paint(dc);
+        paint_panel(dc);
         EndPaint(w, &paint_area);
         return 0;
     }
     case WM_SETCURSOR:
         if (LOWORD(value) != HTCLIENT) break;
-        SetCursor(nullptr); // the game draws its own
+        SetCursor(panel.empty() ? nullptr : LoadCursor(nullptr, IDC_ARROW)); // the game draws its own
         return TRUE;
     case WM_MOUSEMOVE: {
+        if (menu::take_mouse(GET_X_LPARAM(value), GET_Y_LPARAM(value))) return 0;
         const RECT to = target();
         if (to.right > to.left && to.bottom > to.top)
             input::move_mouse(GET_X_LPARAM(value) - to.left, GET_Y_LPARAM(value) - to.top, to.right - to.left, to.bottom - to.top);
@@ -78,19 +101,24 @@ LRESULT CALLBACK procedure(HWND w, UINT message, WPARAM wide, LPARAM value) {
         const bool down = message == WM_LBUTTONDOWN || message == WM_RBUTTONDOWN;
         if (down) SetCapture(w);
         else ReleaseCapture();
-        input::press_button(message == WM_RBUTTONDOWN || message == WM_RBUTTONUP, down);
+        const bool right = message == WM_RBUTTONDOWN || message == WM_RBUTTONUP;
+        if (!menu::take_button(right, down, GET_X_LPARAM(value), GET_Y_LPARAM(value))) input::press_button(right, down);
         return 0;
     }
-    case WM_KEYDOWN: case WM_KEYUP: case WM_SYSKEYDOWN: case WM_SYSKEYUP:
+    case WM_KEYDOWN: case WM_KEYUP: case WM_SYSKEYDOWN: case WM_SYSKEYUP: {
         if (message == WM_SYSKEYDOWN && wide == VK_F4) break;
-        input::press_key(value >> 16 & 0x7f, value >> 24 & 1, !(value >> 31 & 1));
+        const unsigned scan_code = value >> 16 & 0x7f;
+        const bool extended = value >> 24 & 1, down = !(value >> 31 & 1);
+        if (!menu::take_key(scan_code, extended, down)) input::press_key(scan_code, extended, down);
         return 0;
+    }
     }
     return DefWindowProcW(w, message, wide, value);
 }
 }
 
 bool window::open() {
+    SetProcessDPIAware(); // or Windows enlarges the finished picture and blurs it
     WNDCLASSW type{};
     type.lpfnWndProc = procedure;
     type.hInstance = GetModuleHandleW(nullptr);
@@ -99,9 +127,69 @@ bool window::open() {
     RegisterClassW(&type);
     RECT size{0, 0, 960, 720};
     AdjustWindowRect(&size, WS_OVERLAPPEDWINDOW, FALSE);
-    handle = CreateWindowW(type.lpszClassName, L"F1 Manager Professional", WS_OVERLAPPEDWINDOW | WS_VISIBLE, CW_USEDEFAULT,
+    handle = CreateWindowW(type.lpszClassName, L"F1 Manager Professional (F10: menu)", WS_OVERLAPPEDWINDOW | WS_VISIBLE, CW_USEDEFAULT,
                            CW_USEDEFAULT, size.right - size.left, size.bottom - size.top, nullptr, nullptr, type.hInstance, nullptr);
     return handle != nullptr;
+}
+
+void window::change(const Look& wanted) {
+    if (!handle) return;
+    const bool was_fullscreen = look.fullscreen;
+    look = wanted;
+    const HWND over = HWND_TOP;
+    if (look.fullscreen) {
+        if (was_fullscreen) {
+            InvalidateRect(handle, nullptr, FALSE);
+            return;
+        }
+        placement.length = sizeof placement;
+        GetWindowPlacement(handle, &placement);
+        MONITORINFO info{};
+        info.cbSize = sizeof info;
+        GetMonitorInfoW(MonitorFromWindow(handle, MONITOR_DEFAULTTONEAREST), &info);
+        const RECT& all = info.rcMonitor;
+        SetWindowLongPtrW(handle, GWL_STYLE, WS_POPUP | WS_VISIBLE);
+        SetWindowPos(handle, over, all.left, all.top, all.right - all.left, all.bottom - all.top, SWP_FRAMECHANGED);
+        return;
+    }
+    SetWindowLongPtrW(handle, GWL_STYLE, WS_OVERLAPPEDWINDOW | WS_VISIBLE);
+    if (was_fullscreen) SetWindowPlacement(handle, &placement);
+    if (IsZoomed(handle)) ShowWindow(handle, SW_RESTORE);
+    RECT size{0, 0, look.size.width, look.size.height};
+    AdjustWindowRect(&size, WS_OVERLAPPEDWINDOW, FALSE);
+    const int width = size.right - size.left, height = size.bottom - size.top;
+    MONITORINFO info{};
+    info.cbSize = sizeof info;
+    GetMonitorInfoW(MonitorFromWindow(handle, MONITOR_DEFAULTTONEAREST), &info);
+    const RECT& free = info.rcWork;
+    SetWindowPos(handle, over, std::max(free.left, (free.left + free.right - width) / 2), std::max(free.top, (free.top + free.bottom - height) / 2),
+                 width, height, SWP_FRAMECHANGED);
+    InvalidateRect(handle, nullptr, FALSE);
+}
+
+window::Size window::size() {
+    RECT client{};
+    if (handle) GetClientRect(handle, &client);
+    return {client.right, client.bottom};
+}
+
+window::Size window::monitor() {
+    MONITORINFO info{};
+    info.cbSize = sizeof info;
+    if (!handle || !GetMonitorInfoW(MonitorFromWindow(handle, MONITOR_DEFAULTTONEAREST), &info)) return {0, 0};
+    return {info.rcMonitor.right - info.rcMonitor.left, info.rcMonitor.bottom - info.rcMonitor.top};
+}
+
+void window::show_panel(const std::uint32_t* pixels, int width, int height) {
+    if (!handle) return;
+    if (pixels && panel.empty())
+        for (auto& value : picture) value /= 3;
+    if (pixels) panel.assign(pixels, pixels + static_cast<std::size_t>(width) * static_cast<std::size_t>(height));
+    else panel.clear();
+    panel_width = width;
+    panel_height = height;
+    SetCursor(pixels ? LoadCursor(nullptr, IDC_ARROW) : nullptr);
+    InvalidateRect(handle, nullptr, FALSE);
 }
 
 void window::show(const std::uint8_t* pixels, int width, int height) {
@@ -120,6 +208,7 @@ void window::handle_events() {
 }
 #else
 #include "input.hpp"
+#include "menu.hpp"
 
 #include <SDL.h>
 #include <xmmintrin.h>
@@ -133,7 +222,9 @@ namespace {
 SDL_Window* handle = nullptr;
 SDL_Renderer* renderer = nullptr;
 SDL_Texture* texture = nullptr;
+SDL_Texture* panel = nullptr;
 int texture_width = 0, texture_height = 0;
+window::Look look;
 
 // SDL and the graphics driver may use the floating-point unit, whose stack and
 // settings belong to the converted code that this interrupts.
@@ -151,8 +242,9 @@ private:
     alignas(16) unsigned char state_[512];
 };
 
-// The picture keeps the 4:3 shape of the monitors of the time.
+// The picture normally keeps the 4:3 shape of the monitors of the time.
 SDL_Rect target(int window_width, int window_height) {
+    if (look.stretch) return {0, 0, window_width, window_height};
     const int width = std::min(window_width, window_height * 4 / 3), height = width * 3 / 4;
     return {(window_width - width) / 2, (window_height - height) / 2, width, height};
 }
@@ -164,7 +256,16 @@ void paint() {
     SDL_RenderClear(renderer);
     if (texture) {
         const auto to = target(width, height);
+        const Uint8 light = panel ? 85 : 255;
+        SDL_SetTextureColorMod(texture, light, light, light);
         SDL_RenderCopyEx(renderer, texture, nullptr, &to, 0, nullptr, SDL_FLIP_VERTICAL);
+    }
+    if (panel) {
+        SDL_Rect to{};
+        SDL_QueryTexture(panel, nullptr, nullptr, &to.w, &to.h);
+        to.x = (width - to.w) / 2;
+        to.y = (height - to.h) / 2;
+        SDL_RenderCopy(renderer, panel, nullptr, &to);
     }
     SDL_RenderPresent(renderer);
 }
@@ -232,6 +333,14 @@ Key pc_key(SDL_Scancode code) {
     }
 }
 
+// SDL gives the mouse in units of the desktop, which can be larger than pixels.
+SDL_Point in_pixels(int x, int y) {
+    int width = 0, height = 0, wide = 0, high = 0;
+    SDL_GetWindowSize(handle, &width, &height);
+    SDL_GetRendererOutputSize(renderer, &wide, &high);
+    return {x * wide / std::max(width, 1), y * high / std::max(height, 1)};
+}
+
 void move_mouse(int x, int y) {
     int width = 0, height = 0;
     SDL_GetWindowSize(handle, &width, &height);
@@ -250,7 +359,7 @@ bool window::open() {
             std::fprintf(stderr, "Cannot open a window: no desktop found\n");
             return false;
         }
-        handle = SDL_CreateWindow("F1 Manager Professional", SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED, 960, 720,
+        handle = SDL_CreateWindow("F1 Manager Professional (F10: menu)", SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED, 960, 720,
                                   SDL_WINDOW_RESIZABLE | SDL_WINDOW_ALLOW_HIGHDPI);
         // Without vertical sync: waiting for the monitor would hold up the game's timer.
         if (handle) renderer = SDL_CreateRenderer(handle, -1, 0);
@@ -263,6 +372,52 @@ bool window::open() {
     SDL_ShowCursor(SDL_DISABLE); // the game draws its own
     paint();
     return true;
+}
+
+void window::change(const Look& wanted) {
+    if (!renderer) return;
+    const KeepFloatingPoint keep;
+    const bool was_fullscreen = look.fullscreen;
+    look = wanted;
+    if (look.fullscreen != was_fullscreen) SDL_SetWindowFullscreen(handle, look.fullscreen ? SDL_WINDOW_FULLSCREEN_DESKTOP : 0);
+    if (!look.fullscreen) {
+        if (SDL_GetWindowFlags(handle) & SDL_WINDOW_MAXIMIZED) SDL_RestoreWindow(handle);
+        int width = 0, height = 0, wide = 0, high = 0;
+        SDL_GetWindowSize(handle, &width, &height);
+        SDL_GetRendererOutputSize(renderer, &wide, &high);
+        SDL_SetWindowSize(handle, look.size.width * width / std::max(wide, 1), look.size.height * height / std::max(high, 1));
+        SDL_SetWindowPosition(handle, SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED);
+    }
+    paint();
+}
+
+window::Size window::size() {
+    Size size{0, 0};
+    const KeepFloatingPoint keep;
+    if (renderer) SDL_GetRendererOutputSize(renderer, &size.width, &size.height);
+    return size;
+}
+
+window::Size window::monitor() {
+    const KeepFloatingPoint keep;
+    SDL_DisplayMode mode{};
+    if (!renderer || SDL_GetDesktopDisplayMode(std::max(SDL_GetWindowDisplayIndex(handle), 0), &mode) != 0) return {0, 0};
+    // Whether this is in pixels depends on the desktop. Offering a size too many is better than one too few.
+    const auto scaled = in_pixels(mode.w, mode.h);
+    return {std::max(mode.w, scaled.x), std::max(mode.h, scaled.y)};
+}
+
+void window::show_panel(const std::uint32_t* pixels, int width, int height) {
+    if (!renderer) return;
+    const KeepFloatingPoint keep;
+    if (panel) SDL_DestroyTexture(panel);
+    panel = nullptr;
+    if (pixels) {
+        panel = SDL_CreateTexture(renderer, SDL_PIXELFORMAT_ARGB8888, SDL_TEXTUREACCESS_STATIC, width, height);
+        if (panel) SDL_UpdateTexture(panel, nullptr, pixels, width * 4);
+    }
+    SDL_ShowCursor(pixels ? SDL_ENABLE : SDL_DISABLE);
+    paint();
 }
 
 void window::show(const std::uint8_t* pixels, int width, int height) {
@@ -290,15 +445,23 @@ void window::handle_events() {
             if (event.window.event == SDL_WINDOWEVENT_EXPOSED || event.window.event == SDL_WINDOWEVENT_SIZE_CHANGED) paint();
             break;
         case SDL_MOUSEMOTION:
-            move_mouse(event.motion.x, event.motion.y);
+            if (const auto at = in_pixels(event.motion.x, event.motion.y); !menu::take_mouse(at.x, at.y)) move_mouse(event.motion.x, event.motion.y);
             break;
         case SDL_MOUSEBUTTONDOWN: case SDL_MOUSEBUTTONUP:
             if (event.button.button != SDL_BUTTON_LEFT && event.button.button != SDL_BUTTON_RIGHT) break;
-            move_mouse(event.button.x, event.button.y);
-            input::press_button(event.button.button == SDL_BUTTON_RIGHT, event.type == SDL_MOUSEBUTTONDOWN);
+            {
+                const bool right = event.button.button == SDL_BUTTON_RIGHT, down = event.type == SDL_MOUSEBUTTONDOWN;
+                const auto at = in_pixels(event.button.x, event.button.y);
+                if (menu::take_button(right, down, at.x, at.y)) break;
+                move_mouse(event.button.x, event.button.y);
+                input::press_button(right, down);
+            }
             break;
         case SDL_KEYDOWN: case SDL_KEYUP:
-            if (const auto key = pc_key(event.key.keysym.scancode); key.code) input::press_key(key.code, key.extended, event.type == SDL_KEYDOWN);
+            if (const auto key = pc_key(event.key.keysym.scancode); key.code) {
+                const bool down = event.type == SDL_KEYDOWN;
+                if (!menu::take_key(key.code, key.extended, down)) input::press_key(key.code, key.extended, down);
+            }
             break;
         }
     }

@@ -9,13 +9,23 @@ global guest_int_number
 global interrupt_check_idle
 global interrupt_check_pending
 global guest_default_interrupt
+global guest_call_return
+global guest_interrupt_return
+global guest_arena
+global save_fpu
+global load_fpu
+
+GUEST_ARENA_SIZE equ 64 << 20 ; as in memory.cpp
 
 extern interrupt_check
 extern next_interrupt
 
 %ifidn __OUTPUT_FORMAT__, elf64
 section .note.GNU-stack noalloc noexec nowrite progbits
-section .text progbits alloc exec nowrite align=16
+; Saved games hold return addresses into this code and pointers into the memory
+; at the end. Both have sections of their own, which CMake puts at fixed
+; addresses, so that saves outlive changes to the rest of the program.
+section gentry progbits alloc exec nowrite align=16
 %else
 section .text code align=16
 %endif
@@ -46,6 +56,7 @@ guest_call:
 %endif
         cld
         CALL r10
+.return:
 %ifidn __OUTPUT_FORMAT__, win64
         mov r8, [rsp+FIRST_PARAMETER_OFFSET]
         mov [r8], r11d
@@ -108,6 +119,7 @@ interrupt_check_pending:
         mov edi, [rax+24]
         mov eax, [rax+4]
         CALL r10
+.return:
         cld
         mov ecx, 1
         jmp .next
@@ -116,17 +128,48 @@ interrupt_check_pending:
         POPFD
         RET
 
+guest_call_return equ guest_call.return
+guest_interrupt_return equ interrupt_check_pending.return
+
 ; What interrupt vectors point to until the game sets them.
 align 16
 guest_default_interrupt:
         RET
 
+; void save_fpu(void* state), void load_fpu(const void* state): the x87 registers, 108 bytes
+align 16
+save_fpu:
+%ifidn __OUTPUT_FORMAT__, win64
+        fnsave [rcx]
+        frstor [rcx]
+%else
+        fnsave [rdi]
+        frstor [rdi]
+%endif
+        ret
+
+align 16
+load_fpu:
+%ifidn __OUTPUT_FORMAT__, win64
+        frstor [rcx]
+%else
+        frstor [rdi]
+%endif
+        ret
+
 %ifidn __OUTPUT_FORMAT__, elf64
 section .bss nobits alloc noexec write align=4
 %else
-section .bss bss align=4
+section .bss bss align=4096
 %endif
 guest_int_number: resd 1
+
+; Extended memory for the game.
+%ifidn __OUTPUT_FORMAT__, elf64
+section garena nobits alloc noexec write align=4096
+%endif
+alignb 4096
+guest_arena: resb GUEST_ARENA_SIZE
 
 %ifidn __OUTPUT_FORMAT__, win64
 section .text

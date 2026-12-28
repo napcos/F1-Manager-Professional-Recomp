@@ -6,6 +6,7 @@
 #include "interrupts.hpp"
 #include "memory.hpp"
 #include "sound.hpp"
+#include "state.hpp"
 #include "video.hpp"
 
 #include <algorithm>
@@ -36,13 +37,14 @@ void finish(Registers& r, int error, std::uint32_t value) {
 // Find first and find next. The search itself is kept here; its number goes in
 // the part of the result block that DOS reserves for itself.
 std::uint32_t transfer_area = 0;
+struct Search {
+    std::string folder;
+    std::vector<std::string> names;
+    std::size_t next = 0;
+};
+std::vector<Search> searches;
+
 int find_file(const char* pattern) {
-    struct Search {
-        std::string folder;
-        std::vector<std::string> names;
-        std::size_t next = 0;
-    };
-    static std::vector<Search> searches;
     auto* block = guest_pointer(transfer_area);
     std::uint32_t number;
     if (pattern) {
@@ -323,14 +325,14 @@ void dpmi_call(Registers& r) {
 
 // Not real interrupts: the replacement for the C library's delay() in
 // hints/f1 uses them. The original timed a loop of DOS calls.
+using Clock = std::chrono::steady_clock;
+Clock::time_point delay_end;
 void delay_call(std::uint32_t number, Registers& r) {
-    using Clock = std::chrono::steady_clock;
-    static Clock::time_point end;
     if (number == 0x100) {
-        end = Clock::now() + std::chrono::milliseconds(r.eax);
+        delay_end = Clock::now() + std::chrono::milliseconds(r.eax);
         return;
     }
-    r.eax = Clock::now() < end;
+    r.eax = Clock::now() < delay_end;
     if (r.eax) std::this_thread::sleep_for(std::chrono::milliseconds(1));
 }
 
@@ -352,6 +354,22 @@ void multiplex_call(Registers& r) {
 void dos::start(Files& source, bool trace) {
     files = &source;
     tracing = trace;
+}
+
+void dos::state(State& state) {
+    state.values(transfer_area);
+    searches.resize(state.count(searches.size()));
+    for (auto& search : searches) {
+        auto next = static_cast<std::uint32_t>(search.next);
+        state.text(search.folder);
+        state.values(next);
+        search.next = next;
+        search.names.resize(state.count(search.names.size()));
+        for (auto& name : search.names) state.text(name);
+    }
+    std::int64_t left = std::chrono::duration_cast<std::chrono::milliseconds>(delay_end - Clock::now()).count();
+    state.values(left);
+    if (state.loading()) delay_end = Clock::now() + std::chrono::milliseconds(left);
 }
 
 // noexcept: an exception cannot unwind through converted code.

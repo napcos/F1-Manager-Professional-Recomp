@@ -1,4 +1,5 @@
 #include "interrupts.hpp"
+#include "state.hpp"
 
 #include <algorithm>
 #include <atomic>
@@ -36,6 +37,7 @@ unsigned latch_byte = 0, write_byte = 0, written = 0;
 std::uint32_t latched = 0;
 Clock::time_point next_tick;
 bool servicing = false;
+GuestStack* current_stack = nullptr;
 std::vector<bool (*)(interrupts::Call&)> sources;
 void (*work_before)() = [] {};
 
@@ -61,6 +63,7 @@ extern "C" const interrupts::Call* next_interrupt(std::uint32_t finished, GuestS
         X86_InterruptFlag = 1;
     }
     if (servicing || !X86_InterruptFlag) return nullptr;
+    current_stack = stack;
     work_before();
     call = {};
     if (timer_due()) call.target = vectors[timer_vector];
@@ -94,6 +97,13 @@ std::uint32_t interrupts::vector(unsigned number) { return vectors[number & 255]
 void interrupts::set_vector(unsigned number, std::uint32_t handler) { vectors[number & 255] = handler; }
 std::uint32_t interrupts::real_vector(unsigned number) { return real_vectors[number & 255]; }
 void interrupts::set_real_vector(unsigned number, std::uint32_t handler) { real_vectors[number & 255] = handler; }
+
+GuestStack& interrupts::stack() { return *current_stack; }
+
+void interrupts::state(State& state) {
+    state.values(vectors, real_vectors, divisor, latch_byte, write_byte, written, latched);
+    if (state.loading()) next_tick = Clock::now() + period();
+}
 
 bool interrupts::read_port(std::uint32_t port, std::uint32_t& value) {
     if (port == 0x21 || port == 0xa1) {

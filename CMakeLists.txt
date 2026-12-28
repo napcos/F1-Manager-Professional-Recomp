@@ -58,13 +58,23 @@ else()
     target_compile_options(guest_entry PRIVATE $<$<COMPILE_LANGUAGE:CXX>:-fno-pie;-Wall;-Wextra>)
     target_compile_options(guest_link INTERFACE $<$<COMPILE_LANGUAGE:CXX>:-fno-pie>)
     target_link_options(guest_link INTERFACE -no-pie -Wl,--no-warn-rwx-segments)
+    if(NOT WIN32)
+        # Saved games only fit a program with the game at the same addresses.
+        # Changing these numbers makes existing saves unusable. Not done on
+        # Windows, which refuses programs with gaps between sections.
+        target_link_options(guest_link INTERFACE -Wl,--section-start=gentry=0x1000000
+            -Wl,--section-start=cseg01=0x1010000 -Wl,--section-start=cseg02=0x12f0000
+            -Wl,--section-start=dseg03=0x1300000 -Wl,--section-start=garena=0x2000000)
+    endif()
 endif()
 
 # Stands in for DOS and the PC hardware. Always built, so CI compiles it.
-add_library(runtime OBJECT runtime/main.cpp runtime/dos.cpp runtime/files.cpp runtime/input.cpp
-    runtime/memory.cpp runtime/sound.cpp runtime/video.cpp runtime/window.cpp
+add_library(runtime OBJECT runtime/main.cpp runtime/canvas.cpp runtime/dos.cpp runtime/files.cpp runtime/input.cpp
+    runtime/memory.cpp runtime/menu.cpp runtime/snapshot.cpp runtime/sound.cpp runtime/video.cpp runtime/window.cpp runtime/font.asm
     ${sr_asm}/asm_int.asm ${sr_asm}/asm_inout.asm)
-target_include_directories(runtime PRIVATE include runtime ${sr_asm})
+target_include_directories(runtime PRIVATE include runtime ${sr_asm} third_party/stb third_party/barlow)
+set_source_files_properties(runtime/font.asm PROPERTIES
+    OBJECT_DEPENDS "${PROJECT_SOURCE_DIR}/third_party/barlow/BarlowCondensed-SemiBold.ttf")
 if(NOT WIN32)
     target_link_libraries(runtime PRIVATE SDL2::SDL2)
 endif()

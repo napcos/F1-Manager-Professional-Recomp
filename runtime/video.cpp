@@ -1,6 +1,8 @@
 #include "video.hpp"
 
 #include "interrupts.hpp"
+#include "menu.hpp"
+#include "state.hpp"
 #include "window.hpp"
 
 #include <algorithm>
@@ -219,6 +221,7 @@ void video::start(const std::string& screenshot, bool trace) {
     if (!has_window && screenshot.empty()) std::exit(1); // nobody would see the game
     interrupts::add_source([](interrupts::Call&) {
         window::handle_events();
+        menu::run_if_open();
         refresh();
         return false;
     });
@@ -289,6 +292,34 @@ bool video::real_bios_call(std::uint32_t& eax, std::uint32_t& ebx, std::uint32_t
         return done();
     }
     return false;
+}
+
+std::vector<std::uint8_t> video::thumbnail(int width, int height) {
+    std::vector<std::uint8_t> small(static_cast<std::size_t>(width * height * 3));
+    if (!mode) return small;
+    const auto full = picture();
+    const int from_width = mode->width, from_height = static_cast<int>(lines), row = (from_width * 3 + 3) & ~3;
+    for (int y = 0; y < height; ++y) {
+        const int top = y * from_height / height, bottom = std::max(top + 1, (y + 1) * from_height / height);
+        for (int x = 0; x < width; ++x) {
+            const int left = x * from_width / width, right = std::max(left + 1, (x + 1) * from_width / width);
+            for (int c = 0; c < 3; ++c) {
+                int sum = 0;
+                for (int v = top; v < bottom; ++v)
+                    for (int u = left; u < right; ++u) sum += full[static_cast<std::size_t>((from_height - 1 - v) * row + u * 3 + c)];
+                small[static_cast<std::size_t>((y * width + x) * 3 + c)] = static_cast<std::uint8_t>(sum / ((bottom - top) * (right - left)));
+            }
+        }
+    }
+    return small;
+}
+
+void video::state(State& state) {
+    std::uint32_t number = mode ? mode->number : 0;
+    state.values(number, bank, pitch, first_byte, lines, planar, sequencer, graphics, crtc, loaded, sequencer_index, graphics_index,
+                 crtc_index, palette, palette_read, palette_write, blank);
+    state.block(memory.data(), memory.size());
+    if (state.loading()) mode = number ? find_mode(number) : nullptr;
 }
 
 bool video::bios_call(Registers& r) { return real_bios_call(r.eax, r.ebx, r.ecx, r.edx, r.edi); }
