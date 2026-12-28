@@ -13,6 +13,8 @@ Files::Files(const fs::path& iso, fs::path user)
     fs::create_directories(user_);
 }
 
+void Files::provide(const std::string& name, std::string contents) { provided_[recomp::Disc::normalize(name)] = std::move(contents); }
+
 // Drops the drive letter, as every drive has the same files, and resolves "." and "..", which cannot leave the root.
 std::string Files::relative(const std::string& path) const {
     std::string rest = recomp::Disc::normalize(path);
@@ -53,15 +55,16 @@ Files::Open* Files::get(int handle) {
 
 bool Files::exists(const std::string& path) const {
     const auto name = relative(path);
-    return !name.empty() && (fs::is_regular_file(user_ / name) || disc_.find(name));
+    return !name.empty() && (fs::is_regular_file(user_ / name) || disc_.find(name) || provided_.count(name));
 }
 
 std::uint32_t Files::size(const std::string& path) const {
     const auto name = relative(path);
     std::error_code error;
     if (fs::is_regular_file(user_ / name, error)) return static_cast<std::uint32_t>(fs::file_size(user_ / name));
-    const auto* source = disc_.find(name);
-    return source ? source->size : 0;
+    if (const auto* source = disc_.find(name)) return source->size;
+    const auto provided = provided_.find(name);
+    return provided == provided_.end() ? 0 : static_cast<std::uint32_t>(provided->second.size());
 }
 
 int Files::open(const std::string& path, bool write, int& handle) {
@@ -84,6 +87,9 @@ int Files::open(const std::string& path, bool write, int& handle) {
     } else if (source) {
         file->disc = source;
         file->size = source->size;
+    } else if (const auto provided = provided_.find(name); provided != provided_.end()) {
+        file->provided = &provided->second;
+        file->size = static_cast<std::uint32_t>(provided->second.size());
     } else {
         return not_found;
     }
@@ -109,6 +115,8 @@ int Files::read(int handle, void* out, std::uint32_t size, std::uint32_t& done) 
     done = file->position >= file->size ? 0 : std::min(size, file->size - file->position);
     if (file->disc) {
         done = disc_.read(*file->disc, file->position, out, done);
+    } else if (file->provided) {
+        std::copy_n(file->provided->data() + std::min(file->position, file->size), done, static_cast<char*>(out));
     } else if (done) {
         file->user.clear();
         file->user.seekg(file->position);
@@ -122,7 +130,7 @@ int Files::read(int handle, void* out, std::uint32_t size, std::uint32_t& done) 
 int Files::write(int handle, const void* data, std::uint32_t size, std::uint32_t& done) {
     auto* file = get(handle);
     if (!file) return bad_handle;
-    if (file->disc) return access_denied;
+    if (file->disc || file->provided) return access_denied;
     file->user.clear();
     file->user.seekp(file->position);
     if (!file->user.write(static_cast<const char*>(data), size)) return access_denied;

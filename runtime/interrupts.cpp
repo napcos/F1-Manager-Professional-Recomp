@@ -6,6 +6,14 @@
 #include <thread>
 #include <vector>
 
+#ifdef _WIN32
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
+#include <mmsystem.h>
+#endif
+
 extern "C" {
 void SR_CheckTimer();
 void interrupt_check_idle();     // returns at once
@@ -29,6 +37,7 @@ std::uint32_t latched = 0;
 Clock::time_point next_tick;
 bool servicing = false;
 std::vector<bool (*)(interrupts::Call&)> sources;
+void (*work_before)() = [] {};
 
 Clock::duration period() {
     return std::chrono::duration_cast<Clock::duration>(std::chrono::duration<double>(divisor / pit_frequency));
@@ -52,6 +61,7 @@ extern "C" const interrupts::Call* next_interrupt(std::uint32_t finished, GuestS
         X86_InterruptFlag = 1;
     }
     if (servicing || !X86_InterruptFlag) return nullptr;
+    work_before();
     call = {};
     if (timer_due()) call.target = vectors[timer_vector];
     else if (std::none_of(sources.begin(), sources.end(), [](auto source) { return source(call); })) return nullptr;
@@ -61,6 +71,7 @@ extern "C" const interrupts::Call* next_interrupt(std::uint32_t finished, GuestS
     return &call;
 }
 
+void interrupts::before_each(void (*work)()) { work_before = work; }
 void interrupts::add_source(bool (*source)(Call&)) { sources.push_back(source); }
 
 void interrupts::start() {
@@ -68,6 +79,9 @@ void interrupts::start() {
     next_tick = Clock::now() + period();
     // Converted code only looks at one pointer. This thread redirects it from
     // time to time, so that the clock is not read on every backward jump.
+#ifdef _WIN32
+    timeBeginPeriod(1); // sleeps last 16 ms otherwise
+#endif
     std::thread([] {
         for (;;) {
             std::this_thread::sleep_for(std::chrono::milliseconds(1));

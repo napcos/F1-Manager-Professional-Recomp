@@ -6,16 +6,17 @@ You need your own copy of the game. No game file, and nothing generated from one
 
 ## Status
 
-The converted game starts, plays its intro film and lets you pick a difficulty and a team with the mouse. **It is not ready to play yet**: there is no sound, and the game after the team selection is untested.
+The converted game starts, plays its films with sound and gets to the team's office, where the mouse works. **It is not ready to play yet**: there is no music, and most of the game after the office, races included, is untested.
 
 | Part | State |
 |---|---|
 | Conversion of `F1.EXE` to x64 | Complete, with the hints in `hints/f1` |
-| Startup, files, memory (DOS and DPMI calls) | Enough to choose a team; anything missing stops the program with a message |
+| Startup, files, memory (DOS and DPMI calls) | Enough to reach the office; anything missing stops the program with a message |
 | Video (VESA 640x480, VGA 320x200) | Working |
 | Window, mouse, keyboard | Windows only; keyboard untested |
 | Timer | Working |
-| Sound (Miles Sound System 3.50B) and CD audio | To do |
+| Sound of films and effects | Working on Windows; Linux can only record it |
+| Music | To do. It is on audio tracks of the CD, which an ISO file cannot hold |
 
 ## How it works
 
@@ -27,6 +28,8 @@ The converted game starts, plays its intro film and lets you pick a difficulty a
 The program reads the game files straight from the ISO and never changes it. Whatever the game writes goes to `f1-data` next to the program, and those files then take priority over the disc.
 
 Converted code uses 32-bit addresses, some of them fixed: DOS memory at `80000h` and the VGA window at `A0000h`. The program is therefore linked at a low fixed address. On Windows it starts itself a second time when something already occupies that memory.
+
+The game mixes its own sound with the Miles Sound System 3.50. The runtime takes the place of that library's Sound Blaster 16 driver and sends the mixed sound to the system.
 
 ### Hints
 
@@ -54,7 +57,7 @@ This gives the `f1` program. Put it next to your ISO and start it, or name the I
 f1 game.iso
 ```
 
-`--trace` prints every DOS call. `--screenshot file.bmp` keeps saving the picture, which is the only way to see it on Linux for now.
+`--trace` prints every DOS call. `--screenshot file.bmp` keeps saving the picture, which is the only way to see it on Linux for now. `--record file.wav` saves the sound instead of playing it.
 
 Without `F1_EXE`, only the tools, the runtime and the tests are built. The tests convert, assemble, link and run a tiny DOS program made for the purpose, so they need no game file.
 

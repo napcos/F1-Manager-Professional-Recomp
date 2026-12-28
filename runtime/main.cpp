@@ -4,6 +4,7 @@
 #include "input.hpp"
 #include "interrupts.hpp"
 #include "memory.hpp"
+#include "sound.hpp"
 #include "video.hpp"
 
 #include <cstdio>
@@ -46,10 +47,11 @@ int main(int argc, char** argv) {
     // an ISO there is used when none is given.
     const auto folder = std::filesystem::absolute(argv[0]).parent_path();
     bool trace = false;
-    std::string iso, arguments, screenshot;
+    std::string iso, arguments, screenshot, recording;
     for (int i = 1; i < argc; ++i) {
         if (!std::strcmp(argv[i], "--trace")) trace = true;
         else if (!std::strcmp(argv[i], "--screenshot") && i + 1 < argc) screenshot = argv[++i];
+        else if (!std::strcmp(argv[i], "--record") && i + 1 < argc) recording = argv[++i];
         else if (iso.empty()) iso = argv[i];
         else arguments += (arguments.empty() ? "" : " ") + std::string(argv[i]);
     }
@@ -59,7 +61,7 @@ int main(int argc, char** argv) {
             if (entry.path().extension() == ".iso" || entry.path().extension() == ".ISO") iso = entry.path().string();
     }
     if (iso.empty()) {
-        std::fprintf(stderr, "Usage: f1 [--trace] [--screenshot file.bmp] <game.iso> [game options]\n");
+        std::fprintf(stderr, "Usage: f1 [--trace] [--screenshot file.bmp] [--record file.wav] <game.iso> [game options]\n");
         return 2;
     }
     try {
@@ -67,6 +69,7 @@ int main(int argc, char** argv) {
         memory::map_low();
         video::start(screenshot, trace);
         dos::start(files, trace);
+        sound::start(files, recording);
         input::start();
         interrupts::start();
         prepare_c_runtime(arguments);

@@ -44,7 +44,7 @@ target_compile_features(guest_link INTERFACE cxx_std_17)
 target_sources(guest_link INTERFACE $<TARGET_OBJECTS:guest_entry>)
 target_link_libraries(guest_link INTERFACE Threads::Threads)
 if(WIN32)
-    target_link_libraries(guest_link INTERFACE gdi32 user32)
+    target_link_libraries(guest_link INTERFACE gdi32 user32 winmm)
 endif()
 if(MSVC)
     # The stack is larger than the space below the program, so Windows cannot
@@ -60,7 +60,7 @@ endif()
 
 # Stands in for DOS and the PC hardware. Always built, so CI compiles it.
 add_library(runtime OBJECT runtime/main.cpp runtime/dos.cpp runtime/files.cpp runtime/input.cpp
-    runtime/memory.cpp runtime/video.cpp runtime/window.cpp
+    runtime/memory.cpp runtime/sound.cpp runtime/video.cpp runtime/window.cpp
     ${sr_asm}/asm_int.asm ${sr_asm}/asm_inout.asm)
 target_include_directories(runtime PRIVATE include runtime ${sr_asm})
 target_compile_features(runtime PRIVATE cxx_std_17)

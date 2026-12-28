@@ -15,6 +15,9 @@ class Files {
 public:
     Files(const std::filesystem::path& iso, std::filesystem::path user);
 
+    // Adds a read-only file that is neither on the disc nor in the user's folder.
+    void provide(const std::string& name, std::string contents);
+
     // Results are DOS error codes, 0 for success.
     int open(const std::string& path, bool write, int& handle);
     int create(const std::string& path, int& handle);
@@ -34,6 +37,7 @@ public:
 private:
     struct Open {
         const recomp::Disc::File* disc = nullptr;
+        const std::string* provided = nullptr;
         std::fstream user;
         std::uint32_t position = 0;
         std::uint32_t size = 0;
@@ -44,6 +48,7 @@ private:
     std::map<int, std::unique_ptr<Open>> open_;
 
     std::string directory_;
+    std::map<std::string, std::string> provided_;
 
     std::string relative(const std::string& path) const;
     int add(std::unique_ptr<Open> file, int& handle);

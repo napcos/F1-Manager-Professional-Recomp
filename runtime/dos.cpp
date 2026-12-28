@@ -5,6 +5,7 @@
 #include "input.hpp"
 #include "interrupts.hpp"
 #include "memory.hpp"
+#include "sound.hpp"
 #include "video.hpp"
 
 #include <algorithm>
@@ -228,6 +229,17 @@ void real_mode_call(Registers& r) {
         return disc_request(guest_pointer(real.es * 16u + word(real.ebx)));
     if (low(r.ebx) == 0x10 && video::real_bios_call(real.eax, real.ebx, real.ecx, real.edx, real.es * 16u + word(real.edi)))
         return;
+    if (low(r.ebx) == 0x66) {
+        // The sound library puts the vector inside the driver it loaded.
+        sound::Call call{word(real.eax), word(real.ebx), word(real.ecx), word(real.edx), word(real.esi), word(real.edi)};
+        if (sound::driver_call(word(interrupts::real_vector(0x66) >> 16), call)) {
+            set_word(real.eax, call.ax);
+            set_word(real.ebx, call.bx);
+            set_word(real.ecx, call.cx);
+            set_word(real.edx, call.dx);
+            return;
+        }
+    }
     std::fprintf(stderr, "Unsupported real-mode interrupt %02Xh: eax=%08X ebx=%08X ecx=%08X edx=%08X\n", low(r.ebx), real.eax, real.ebx, real.ecx, real.edx);
     std::exit(3);
 }
@@ -357,13 +369,13 @@ extern "C" void X86_InterruptProcedure(std::uint32_t number, std::uint32_t frame
 
 extern "C" std::uint32_t X86_InPortProcedure(std::uint32_t port, std::uint32_t size) {
     std::uint32_t value = 0;
-    if (video::read_port(port, value) || input::read_port(port, value) || interrupts::read_port(port, value)) return value;
+    if (video::read_port(port, value) || input::read_port(port, value) || interrupts::read_port(port, value) || sound::read_port(port, value)) return value;
     std::fprintf(stderr, "Unsupported read of port %03X (%u bytes)\n", port, size);
     std::exit(3);
 }
 
 extern "C" void X86_OutPortProcedure(std::uint32_t port, std::uint32_t size, std::uint32_t value) {
-    if (video::write_port(port, size, value) || input::write_port(port) || interrupts::write_port(port, value)) return;
+    if (video::write_port(port, size, value) || input::write_port(port) || interrupts::write_port(port, value) || sound::write_port(port, value)) return;
     std::fprintf(stderr, "Unsupported write of %X to port %03X (%u bytes)\n", value, port, size);
     std::exit(3);
 }

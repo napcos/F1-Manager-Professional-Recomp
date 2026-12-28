@@ -107,9 +107,9 @@ class Tracer:
                         (calls if name == "call" else stack).append(operand.imm)
                     elif operand.type == X86_OP_MEM and fixups and fixups[0] in internal and (
                             operand.mem.index or operand.mem.base):
-                        tables.append(internal[fixups[0]])
+                        tables.append((internal[fixups[0]], name == "call"))
                     elif operand.type == X86_OP_MEM and keys is not None and ins.reg_name(operand.mem.base) == "edi":
-                        tables.append(keys + 4 + operand.mem.disp)
+                        tables.append((keys + 4 + operand.mem.disp, False))
                     if name == "jmp":
                         break
                 if name == "mov" and ins.op_str.startswith("edi, ") and fixups and fixups[0] in internal:
@@ -131,13 +131,19 @@ class Tracer:
             self.owner[at] = self.START
             for x in range(at + 1, at + ins.size):
                 self.owner[x] = self.INSIDE
-        for table in tables:
+        for table, functions in tables:
             if table not in self.tables:
                 self.tables.add(table)
                 # Some switches index from before the first entry.
                 table = next((t for t in range(table, table + 17) if t in internal), table)
-                while table in internal:
-                    self.queue.append(internal[table])
+                # Tables of functions, unlike those of switches, may have empty entries.
+                empty = 0
+                while table in internal or (functions and empty < 16 and code[table:table + 4] == bytes(4)):
+                    if table in internal:
+                        self.queue.append(internal[table])
+                        empty = 0
+                    else:
+                        empty += 1
                     table += 4
         self.pointers += pointers
         self.queue += calls

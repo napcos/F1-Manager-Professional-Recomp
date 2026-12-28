@@ -12,6 +12,8 @@ struct Call {
 void start();
 // Asked for work after the timer; returns true when it filled in a call.
 void add_source(bool (*source)(Call&));
+// Called whenever a handler could run, also between two in a row.
+void before_each(void (*work)());
 std::uint32_t vector(unsigned number); // protected mode
 void set_vector(unsigned number, std::uint32_t handler);
 std::uint32_t real_vector(unsigned number); // segment << 16 | offset
