@@ -101,7 +101,7 @@ ctest --test-dir build -C Release --output-on-failure
 
 The result is `f1.exe` in `build/Release`. Copy it wherever you like; it needs no other file.
 
-### Windows program from Linux
+### Windows from Linux
 
 MinGW-w64 builds the same Windows program without leaving Linux. These steps were tested on Arch Linux and Ubuntu 24.04, and the result under Wine.
 
