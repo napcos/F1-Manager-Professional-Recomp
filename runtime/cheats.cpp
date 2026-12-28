@@ -9,8 +9,16 @@
 #include <string>
 
 namespace {
-// Addresses are those of F1.EXE, as in hints/f1. Its data starts here.
-constexpr std::uint32_t data_start = 0x180000;
+// Addresses are those of the Italian F1.EXE, as in hints/f1.
+constexpr std::uint32_t turn = 0x1aba7c;    // whose turn it is, from 1
+constexpr std::uint32_t sliders = 0x18ce94; // four, of the screen that improves a design
+
+// Other editions have the same variables in the same order. Those with a value
+// from the start, like the sliders, moved by another distance than the rest.
+std::uint8_t* place(std::uint32_t address) {
+    constexpr std::uint32_t first_without_value = 0x199ed0;
+    return address < first_without_value ? game::sliders + (address - sliders) : game::turn + (static_cast<std::int32_t>(address) - static_cast<std::int32_t>(turn));
+}
 
 // A list of records in the game's data. Number 0 is never used.
 struct Table {
@@ -22,17 +30,16 @@ struct Table {
 
 int get(std::uint32_t address) {
     std::int32_t value;
-    std::memcpy(&value, game::data + (address - data_start), sizeof value);
+    std::memcpy(&value, place(address), sizeof value);
     return value;
 }
 
 void set(std::uint32_t address, int value) {
     const std::int32_t stored = value;
-    std::memcpy(game::data + (address - data_start), &stored, sizeof stored);
+    std::memcpy(place(address), &stored, sizeof stored);
 }
 
 // Up to four people play in turns.
-constexpr std::uint32_t turn = 0x1aba7c;           // whose turn it is, from 1
 constexpr std::uint32_t player_of_turn = 0x1b496c; // the order of the players
 constexpr std::uint32_t team_of_player = 0x298428;
 
@@ -58,7 +65,7 @@ constexpr int all_experience = 160;
 // The screen that improves a design works on a copy of its points, and has a bar
 // that shows them. It counts what is spent from where each slider started.
 constexpr std::uint32_t screen_experience = 0x282878, screen_used = 0x282868, screen_spent = 0x2828c0;
-constexpr std::uint32_t sliders = 0x18ce94, slider_starts = 0x18ceb4; // four of each
+constexpr std::uint32_t slider_starts = 0x18ceb4; // four
 constexpr int slider_zero = 0xef;
 constexpr std::uint32_t stars_at_start = 0x18ceac;
 constexpr int most_stars = 5;

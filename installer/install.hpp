@@ -30,7 +30,7 @@ constexpr char program_name[] = "f1.exe";
 constexpr char program_name[] = "f1";
 #endif
 
-// Checks that a disc has the supported version of the game.
+// Checks that a disc has a supported edition of the game: Italian or English.
 void check_disc(DiscSource& disc);
 void check_backgrounds(const std::filesystem::path& file);
 

@@ -7,7 +7,7 @@
 #include <cstring>
 
 static std::uint8_t memory[0x14e9f0]; // stands in for the data of the game
-std::uint8_t* game::data = memory;
+std::uint8_t *game::sliders = memory + 0x18ce94 - 0x180000, *game::turn = memory + 0x1aba7c - 0x180000;
 
 namespace {
 void check(bool ok, const char* what) {

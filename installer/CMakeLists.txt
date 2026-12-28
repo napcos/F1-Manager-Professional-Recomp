@@ -43,7 +43,7 @@ else()
 endif()
 
 set(files "")
-foreach(program IN ITEMS f1 drivers)
+foreach(program IN ITEMS f1 f1-english drivers)
     file(GLOB hints CONFIGURE_DEPENDS ${root}/hints/${program}/*.sci ${root}/hints/${program}/*.cfg)
     foreach(file IN LISTS hints)
         get_filename_component(name "${file}" NAME)

@@ -2,3 +2,6 @@ loc_129C82,guest_crt_start
 loc_180000,guest_data
 loc_10000,guest_code
 loc_165B8B,guest_code_end
+loc_18CE94,guest_sliders
+loc_1ABA7C,guest_turn
+loc_191BEC,guest_c_runtime

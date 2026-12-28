@@ -6,7 +6,7 @@
 #include <stdexcept>
 #include <vector>
 
-std::uint8_t *game::code, *game::code_end, *game::data, *game::stack;
+std::uint8_t *game::code, *game::code_end, *game::data, *game::stack, *game::c_runtime, *game::sliders, *game::turn;
 const std::uint8_t* game::drivers;
 std::uint32_t game::entry;
 
@@ -25,6 +25,9 @@ void game::load(std::istream& program) {
     code_end = guest_pointer(image.symbol("guest_code_end"));
     data = guest_pointer(image.symbol("guest_data"));
     stack = guest_pointer(image.symbol("stack_start"));
+    c_runtime = guest_pointer(image.symbol("guest_c_runtime"));
+    sliders = guest_pointer(image.symbol("guest_sliders"));
+    turn = guest_pointer(image.symbol("guest_turn"));
     drivers = guest_pointer(image.symbol("driver_table"));
     entry = image.symbol("guest_crt_start");
 }

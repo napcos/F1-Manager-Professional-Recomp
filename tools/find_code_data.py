@@ -1,13 +1,20 @@
 #!/usr/bin/env python3
 """Tell code from data among the relocation targets of a DOS LE executable.
 
-Usage: find_code_data.py F1.EXE hints/f1
+Usage: find_code_data.py F1.EXE hints/f1 [address of data ...]
 
 Follows the code from the entry point and from every plausible function
 pointer, then writes two hint files for SR into the given directory:
 
   fixup_interpret_as_code.sci         targets that start an instruction
   fixup_do_not_interpret_as_code.sci  all other targets in the code object
+
+Some data looks like plausible code. Name it by its address, as in the hints:
+
+  hints/f1          none
+  hints/f1-english  B2D14 130618 13061C
+
+Those were found by comparing the two editions, whose code is nearly the same.
 
 Needs the "capstone" package.
 """
@@ -195,11 +202,13 @@ class Tracer:
 
 
 def main():
-    if len(sys.argv) != 3:
+    if len(sys.argv) < 3:
         raise SystemExit(__doc__)
     with open(sys.argv[1], "rb") as file:
         image = Image(file.read())
-    for name, targets in zip(("fixup_interpret_as_code", "fixup_do_not_interpret_as_code"), Tracer(image).run()):
+    tracer = Tracer(image)
+    tracer.data.update(int(address, 16) - image.base for address in sys.argv[3:])
+    for name, targets in zip(("fixup_interpret_as_code", "fixup_do_not_interpret_as_code"), tracer.run()):
         with open("%s/%s.sci" % (sys.argv[2], name), "w", newline="\n") as out:
             out.writelines("loc_%X\n" % (image.base + target) for target in sorted(targets))
 

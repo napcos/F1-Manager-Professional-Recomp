@@ -28,7 +28,7 @@
 namespace {
 template <class T>
 void set(std::uint32_t offset, T value) {
-    std::memcpy(game::data + offset, &value, sizeof value);
+    std::memcpy(game::c_runtime + offset, &value, sizeof value);
 }
 
 // What the Watcom startup code finds out from DOS before it runs any C code.
@@ -41,17 +41,17 @@ void prepare_c_runtime(const std::string& arguments) {
     };
     const auto command_line = text(arguments), program = text("C:\\F1.EXE"), environment = text("");
     const auto top = guest_address(game::stack);
-    set(0x11bec, top); // stack pointer on entry
-    set(0x11bf0, top); // end of the program; the heap grows through DPMI
-    set(0x11bf4, command_line);
-    set(0x11bf8, program);
-    set(0x11c00, top);
-    set(0x11c04, top);
-    set(0x11c1e, std::uint8_t{1}); // DOS/4G
-    set(0x11c1f, std::uint8_t{0});
-    set(0x11c21, environment);
-    set(0x11c27, std::uint8_t{6}); // DOS 6.22
-    set(0x11c28, std::uint8_t{22});
+    set(0x00, top); // stack pointer on entry
+    set(0x04, top); // end of the program; the heap grows through DPMI
+    set(0x08, command_line);
+    set(0x0c, program);
+    set(0x14, top);
+    set(0x18, top);
+    set(0x32, std::uint8_t{1}); // DOS/4G
+    set(0x33, std::uint8_t{0});
+    set(0x35, environment);
+    set(0x3b, std::uint8_t{6}); // DOS 6.22
+    set(0x3c, std::uint8_t{22});
 }
 
 std::filesystem::path program_path() {
