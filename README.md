@@ -1,5 +1,7 @@
 # F1 Manager Professional Recomp
 
+<a href="https://recomplauncher.com"><picture><source media="(prefers-color-scheme: dark)" srcset="https://recomplauncher.com/assets/press/launcher/badge-light.svg"><img alt="Get it on RecompLauncher" src="https://recomplauncher.com/assets/press/launcher/badge-dark.svg" height="48"></picture></a>
+
 Static recompilation of the DOS game *F1 Manager Professional* (Software 2000, 1997) into a native 64-bit program for Windows and Linux. The game's own code is converted, not rewritten.
 
 You need an image of your own copy of the game's CD, in Italian or in English. The launcher converts it and installs a program that carries the game's data inside, so it runs without the disc. For the same reason, **do not share the installed program**: it contains the whole game. No game file, and nothing generated from one, belongs in this repository.
@@ -37,6 +39,21 @@ After that it starts the game, also the next time you open it. The launcher itse
 Each run of the *Native x64* workflow on GitHub keeps a launcher for Linux and one for Windows under *Artifacts*. On Linux, make the file executable; it needs SDL 2 (`sdl2-compat` on Arch Linux, `libsdl2-2.0-0` on Ubuntu) and a system at least as new as the one that built it. File dialogs come from `kdialog` or `zenity`; without them the launcher shows its own.
 
 The launcher, its editor and the game's F10 menu speak Italian and English: Italian on an Italian system, otherwise English. The button at the top right of the launcher changes that, also for the installed game. The game itself keeps the language of its disc.
+
+### RecompLauncher and other launchers
+
+`recomplauncher.json` tells [RecompLauncher](https://github.com/elripalda/RecompLauncher) how to set up the game: the player chooses the CD image, and *Play* starts the game without our launcher's window. Everything stays in the folder that RecompLauncher gives. Our editor is still in our launcher, which RecompLauncher opens with *Skip Easy Setup*.
+
+It uses these options of `f1-launcher`, which any script can use too:
+
+```sh
+f1-launcher --prepare --folder=FOLDER --game=DISC [--backgrounds=f1-hd.dat]
+f1-launcher --play --folder=FOLDER [options of the game]
+```
+
+`--prepare` installs without a window and prints its progress. Without `--game` it makes the game again from the installed one, which has the disc inside, for example after an update. When nothing changed it does nothing. `--play` ends with code 20 when there is no game in the folder.
+
+When a release is published on GitHub, the workflow *Release files* builds a zip for Windows and an AppImage for Linux with `packaging/package.sh` and attaches them. Both have `recomplauncher.json` inside, which RecompLauncher needs, so do not replace them with files packed by hand.
 
 ## Menu
 
@@ -216,11 +233,15 @@ The result is `build-windows/f1-launcher.exe`. Copy that one file to the Windows
 
 For development, `-DF1_ISO=/path/to/F1_PRO.iso` (or a CUE file) also makes the finished game, `f1`, in the build directory each time.
 
+### Without the SDL package
+
+On Linux, `-DF1_STATIC_SDL=ON` downloads SDL 2 and builds it into the launcher and the game, which then need no SDL package on the player's computer. The files of a release are made like this. `.github/workflows/release-files.yml` lists the packages it needs.
+
 ### Options and tools
 
 These are options of the game, `f1`.
 
-`--no-vulkan` draws without the graphics card, and `--slow-vulkan` accepts a Vulkan driver that is itself a program, such as Mesa's llvmpipe, for tests. `--trace` prints every DOS call. `--screenshot file.bmp` keeps saving the picture. `--record file.wav` saves the sound instead of playing it. With `--screenshot`, the game also runs where there is no desktop.
+`--full-screen` or `--window`, `--shape=wide`, `original` or `stretched`, and `--filter=hd`, `soft` or `none` take the place of the settings in the F10 menu. `--no-vulkan` draws without the graphics card, and `--slow-vulkan` accepts a Vulkan driver that is itself a program, such as Mesa's llvmpipe, for tests. `--trace` prints every DOS call. `--screenshot file.bmp` keeps saving the picture. `--record file.wav` saves the sound instead of playing it. With `--screenshot`, the game also runs where there is no desktop.
 
 The tests convert and run a tiny DOS program and read a tiny CD, both made for the purpose, so they need no game file.
 
@@ -239,4 +260,4 @@ The license does not cover:
 
 ## Third-party code
 
-See `third_party/sr/README.md` for the origin and licenses of SR and udis86, `third_party/nasm/README.md` for NASM, and `third_party/vulkan/README.md` for the Vulkan headers. The menu uses stb_truetype and the high-definition backgrounds use stb_image, both from [stb](https://github.com/nothings/stb) (public domain or MIT). The menu's font is [Barlow Condensed](https://github.com/jpt/barlow) (SIL Open Font License, in `third_party/barlow/OFL.txt`).
+See `third_party/sr/README.md` for the origin and licenses of SR and udis86, `third_party/nasm/README.md` for NASM, and `third_party/vulkan/README.md` for the Vulkan headers. The menu uses stb_truetype and the high-definition backgrounds use stb_image, both from [stb](https://github.com/nothings/stb) (public domain or MIT). SDL 2 (zlib license) is part of the Linux files of a release, and the AppImage starts with the [AppImage runtime](https://github.com/AppImage/type2-runtime) (MIT). The menu's font is [Barlow Condensed](https://github.com/jpt/barlow) (SIL Open Font License, in `third_party/barlow/OFL.txt`).
