@@ -14,3 +14,5 @@ original/
 assets/
 generated/
 output/
+private_initializers.cpp
+initializer-probe

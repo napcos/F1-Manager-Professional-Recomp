@@ -188,7 +188,11 @@ if(BUILD_TESTING AND NOT CMAKE_CROSSCOMPILING)
         "dd 03 dd 43 08 dd 43 10 d9 c9 d8 f1 de c9 de e9 dc 5b 18 df e0 c3")
     translated_fixture(translated-segment-loop tests/test_segment_loop.cpp
         "0f a0 0f a8 8e e0 8e e8 26 80 38 00 0f 84 06 00 00 00 40 e9 f0 ff ff ff 26 3a 10 0f 85 01 00 00 00 40 a8 03 e9 01 00 00 00 40 0f a9 0f a1 c3")
-    foreach(bad IN ITEMS "0f85ff0000" "e9010000" "268038" "a8" "dd44" "dc1d0000" "d8f8c3" "decac3" "668704" "d92c" "def8c3" "dfe1c3" "db" "d93c" "d9ffc3" "25ff00" "ff14" "ff548b" "ff15000000" "ff13c3" "8ec8c3" "8ed0c3" "8cf0c3" "668e04"
+    translated_fixture(translated-dos-time tests/test_dos_time.cpp
+        "f8 b4 2c cd 21" --fragment)
+    translated_fixture(translated-rep-copy tests/test_rep_copy.cpp
+        "f2 a5 b9 01 00 00 00 f2 a4 ff 03 c3")
+    foreach(bad IN ITEMS "ff04" "ff050000" "f2" "0f85ff0000" "e9010000" "268038" "a8" "dd44" "dc1d0000" "d8f8c3" "decac3" "668704" "d92c" "def8c3" "dfe1c3" "db" "d93c" "d9ffc3" "25ff00" "ff14" "ff548b" "ff15000000" "ff13c3" "8ec8c3" "8ed0c3" "8cf0c3" "668e04"
         "cd" "66a30102" "a00000" "663d00" "3c" "3d000000"
         "0faf" "660faf04" "6b03" "69c00200" "c00b"
         "66" "66b801" "6681c001" "f6" "66f774" "c1e0" "d3f0c3" "66d1"
@@ -196,4 +200,25 @@ if(BUILD_TESTING AND NOT CMAKE_CROSSCOMPILING)
         add_test(NAME reject-${bad} COMMAND x86-emit "${bad}")
         set_tests_properties(reject-${bad} PROPERTIES WILL_FAIL TRUE)
     endforeach()
+endif()
+
+# Private integration test. Default builds never read a game executable.
+set(RECOMP_INITIALIZER_EXE "" CACHE FILEPATH "Local F1.EXE for the nine-initializer probe")
+if(RECOMP_INITIALIZER_EXE)
+    if(CMAKE_CROSSCOMPILING OR NOT EXISTS "${RECOMP_INITIALIZER_EXE}")
+        message(FATAL_ERROR "The initializer probe requires a native build and a local F1.EXE")
+    endif()
+    add_executable(initializer-gen probes/generate.cpp src/emit.cpp)
+    target_compile_definitions(initializer-gen PRIVATE RECOMP_PROBE_GENERATOR)
+    target_link_libraries(initializer-gen PRIVATE recomp_x86 recomp_le)
+    set(probe_source "${CMAKE_CURRENT_BINARY_DIR}/private_initializers.cpp")
+    add_custom_command(OUTPUT "${probe_source}"
+        COMMAND initializer-gen "${RECOMP_INITIALIZER_EXE}" "${probe_source}"
+        DEPENDS initializer-gen "${RECOMP_INITIALIZER_EXE}" VERBATIM)
+    add_executable(initializer-probe probes/initializers.cpp "${probe_source}")
+    target_include_directories(initializer-probe PRIVATE probes)
+    target_link_libraries(initializer-probe PRIVATE recomp_cpu recomp_le)
+    if(BUILD_TESTING)
+        add_test(NAME initializer-probe COMMAND initializer-probe "${RECOMP_INITIALIZER_EXE}")
+    endif()
 endif()

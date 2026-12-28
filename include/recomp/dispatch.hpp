@@ -1,6 +1,7 @@
 #pragma once
 #include "recomp/cpu.hpp"
 #include <map>
+#include <functional>
 #include <string>
 #include <vector>
 
@@ -11,7 +12,8 @@ using FragmentTable=std::map<Address32,Fragment>;
 // Only explicitly registered entries can execute. A normal fragment return
 // represents RET. The outermost return leaves the caller's stack untouched.
 inline std::uint32_t dispatch(const FragmentTable& table,Address32 pc,CpuState& c,
-                              GuestMemory& mem,std::size_t steps,std::size_t block_limit) {
+                              GuestMemory& mem,std::size_t steps,std::size_t block_limit,
+                              const std::function<bool(CpuState&,const GuestInterrupt&)>& interrupt={}) {
     struct Frame {Address32 sp,next;};
     std::vector<Frame> frames;
     auto resolve=[&](Address32 address) {
@@ -37,6 +39,12 @@ inline std::uint32_t dispatch(const FragmentTable& table,Address32 pc,CpuState& 
             continue;
         } catch(const GuestIndirectCall& e) {
             call(e.target_address,pc+e.next_offset);
+            continue;
+        } catch(const GuestInterrupt& e) {
+            if(!interrupt) throw;
+            resolve(pc+e.next_offset);
+            if(!interrupt(c,e)) throw;
+            pc+=e.next_offset;
             continue;
         } catch(const GuestBranch& e) {
             pc+=e.target_offset;

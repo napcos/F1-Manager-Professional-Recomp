@@ -3,6 +3,17 @@
 #include <optional>
 
 namespace recomp::dos {
+// INT 21h/AH=2Ch. The caller supplies local hundredths since midnight.
+inline bool reply_time(x86::CpuState& c,const x86::GuestInterrupt& event,
+                       std::uint32_t ticks) {
+    using x86::Register;
+    if(event.vector!=0x21 || c.high8(Register::eax)!=0x2c) return false;
+    if(ticks>=8640000u) throw std::invalid_argument("Invalid DOS time");
+    c.set_low16(Register::ecx,static_cast<std::uint16_t>(((ticks/360000u)<<8)|(ticks/6000u%60)));
+    c.set_low16(Register::edx,static_cast<std::uint16_t>(((ticks/100u%60)<<8)|(ticks%100)));
+    return true;
+}
+
 struct Version {
     std::uint8_t major,minor,oem,flags;
 };

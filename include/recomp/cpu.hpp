@@ -139,13 +139,19 @@ void compare(CpuState&,Width,std::uint32_t,std::uint32_t);
 // Read and write in guest order, including overlapping copies. On a fault
 // only fully completed iterations have advanced the indices and count.
 inline void string_store(CpuState& c,GuestMemory& mem,std::size_t& budget,
-                         bool copy,bool repeat) {
+                         bool copy,bool repeat,unsigned width=1) {
+    if(width!=1 && !(copy && width==4)) throw std::invalid_argument("Invalid string width");
     while(!repeat || c.get(Register::ecx)) {
         if(repeat && !budget) throw std::runtime_error("String budget exhausted");
         const auto src=c.get(Register::esi),dst=c.get(Register::edi);
-        const auto value=copy?mem.read8(c.data_address(Segment::ds,src,1)):c.low8(Register::eax);
-        mem.write8(c.es_address(dst,1),value);
-        const auto delta=c.has(flag::df)?0xffffffffu:1u;
+        if(width==4) {
+            const auto value=mem.read32(c.data_address(Segment::ds,src,4));
+            mem.write32(c.es_address(dst,4),value);
+        } else {
+            const auto value=copy?mem.read8(c.data_address(Segment::ds,src,1)):c.low8(Register::eax);
+            mem.write8(c.es_address(dst,1),value);
+        }
+        const auto delta=c.has(flag::df)?0u-width:width;
         if(copy) c.set(Register::esi,src+delta);
         c.set(Register::edi,dst+delta);
         if(!repeat) break;

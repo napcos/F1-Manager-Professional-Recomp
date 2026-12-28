@@ -4,14 +4,14 @@ Independent static recompilation research project targeting native Linux and Win
 
 ## Progress
 
-**Status** — The initial eleven startup fragments from a privately supplied LE executable ran as compiled C++17 on Linux x64 with simulated DOS, DOS/4G and DPMI responses. An explicitly bound DS save slot allowed the ninth fragment to reach offset 482 with read-only code. A separate restore probe recovered DS. CI uses synthetic inputs only. No playable game build exists.
+**Status** — The initial eleven startup fragments from a privately supplied LE executable ran as compiled C++17 on Linux x64 with simulated DOS, DOS/4G and DPMI responses. An explicitly bound DS save slot allowed the ninth fragment to reach offset 482 with read-only code. A separate restore probe recovered DS. A separate native probe now runs the original initializer loop through all nine entries and returns to the caller. CI uses synthetic inputs only. No playable game build exists.
 
 | Milestone | Progress |
 |---|---:|
 | Binary analysis and reproducible inventory | 30% |
 | LE loader and fixups | 50% |
-| x86 static translation | The initial eleven startup fragments tested locally |
-| DOS runtime compatibility | DOS version, DOS/4G detection and DPMI base lookup |
+| x86 static translation | Eleven startup fragments and a separate nine-initializer probe |
+| DOS runtime compatibility | DOS version, simulated time, DOS/4G detection and DPMI base lookup |
 | Graphics, audio and input | 0% |
 | Linux build and validation | Native tools and startup probe |
 | Windows build and validation | Native tools and synthetic tests |
@@ -283,3 +283,29 @@ In the private Linux x64 initializer-loop harness, priority 3 returned with an e
 The translator supports FS/GS selector pushes and pops in four-byte slots, near Jcc and JMP with signed 32-bit displacements, TEST AL,imm8 and ES byte comparisons (3A and 80 /7). A synthetic scan exercises both segment bounds and selector restoration.
 
 The private Linux x64 loop harness registered the fourth initializer at 0x163d83 and its translated memory-fill helpers. It supplied a synthetic DOS environment and simulated allocation and release callbacks. The original heap manager remains untested. The 48 cases combined ceilings 3, 32 and 255 with 0, 1, 3 or 8 strings and four modes (success, either allocation failing, or a pre-existing table). Ceiling 3 skipped this initializer. Higher ceilings marked four records complete and reached 0x158864 (object offset 0x148864), where execution stopped before the fifth initializer. Checks included allocation sizes, copied strings, pointer termination, zeroed flags, FS restoration and release after a failed second allocation.
+
+## Run the nine-initializer probe locally
+
+This optional C++17 target requires the original LE executable with SHA-256
+`7fa367e78a3ed20ddbb4aecf52e1b88bfa7422e178b7274ea076e1039507be25`.
+Use a separate private build directory. Keep the executable, generated C++ and compiled probe local.
+
+```sh
+cmake -S . -B build/probe -DCMAKE_BUILD_TYPE=Release -DRECOMP_INITIALIZER_EXE="/absolute/path/to/F1.EXE"
+cmake --build build/probe --config Release --target initializer-probe
+(cd build/probe && ctest -C Release -R '^initializer-probe$' --output-on-failure)
+```
+
+The generator validates the input, relocates the LE objects with simulated selectors and translates selected ranges. The probe starts at guest address 0x129c82, enters the original loop at 0x13d5d2 and stops at 0x129c8c after the loop returns. It checks all nine completion bytes, ESP, ES and FS. It does not execute the entire program from its LE entry point.
+
+| Entry | Guest address | Additional check |
+|---|---|---|
+| 5 | 0x158864 | Five linked descriptor nodes in the expected order |
+| 6 | 0x13e888 | Two function addresses stored in guest data |
+| 7 | 0x13d6fb | Argument count, strings, program pointer and null terminator |
+| 8 | 0x13cf72 | Hundredths since midnight |
+| 9 | 0x13ce2f | Four polls per simulated second |
+
+The 64 cases combine two clock start times (including midnight rollover), two environment sizes, four environment setup modes and four command tails including quoted arguments. The DOS clock advances 25 hundredths per read. The calibration result validates loop behavior only. The heap uses separate guest mappings with simulated allocation and release callbacks. The original heap, real timing and the post-loop startup path remain unverified.
+
+The new emitter paths include CLC, INC dword memory and repeated MOVSB/MOVSD. The dispatch interrupt callback is optional. Unhandled requests still raise GuestInterrupt. Default builds require no game data.

@@ -146,10 +146,14 @@ std::optional<Decoded> subset(const std::uint8_t* p,std::size_t n) {
     const auto op=p[0];
     if(op==0x66 && n>=8 && p[1]==0x2e && p[2]==0x8e && p[3]==0x1d)
         return Decoded{8,"mov"};
+    if(op==0xf8) return Decoded{1,"clc"};
+    if(op==0xff && n>=2 && p[1]<0xc0 && !(p[1]&0x38))
+        return Decoded{memory_operand(p,n).length,"inc"};
+    if((op==0xf2 || op==0xf3) && n>=2 && (p[1]==0xa4 || p[1]==0xa5))
+        return Decoded{2,p[1]==0xa4?"movsb":"movsd"};
     if(op==0xfc || op==0xfd) return Decoded{1,op==0xfc?"cld":"std"};
     if(op==0xa4 || op==0xaa) return Decoded{1,op==0xa4?"movsb":"stosb"};
-    if(op==0xf3 && n>=2 && (p[1]==0xa4 || p[1]==0xaa))
-        return Decoded{2,p[1]==0xa4?"movsb":"stosb"};
+    if(op==0xf3 && n>=2 && p[1]==0xaa) return Decoded{2,"stosb"};
     if(op==0xf3 && n>=2 && p[1]==0xae) return Decoded{2,"scasb"};
     if(op==0x3e && n>=6 && p[1]>=0xb8 && p[1]<=0xbf) return Decoded{6,"mov"};
     if(op==0xab) return Decoded{1,"stosd"};
@@ -362,6 +366,19 @@ void emit_operation(std::ostream& out,const std::uint8_t* p,std::size_t length) 
         out<<"    c.restore_ds(mem, "<<little32(p+4)<<"u);\n";
         return;
     }
+    if(op==0xf8) {out<<"    c.eflags &= ~flag::cf;\n"; return;}
+    if(op==0xff) {
+        const auto operand=memory_operand(p,length);
+        const auto addr=operand.stack?operand.address:"c.ds_address("+operand.address+", 4u)";
+        out<<"    { const auto addr="<<addr<<"; CpuState staged=c;\n"
+             "      mem.write32(addr,inc(staged,Width::dword,mem.read32(addr)));\n"
+             "      c.eflags=staged.eflags; }\n";
+        return;
+    }
+    if((op==0xf2 || op==0xf3) && (p[1]==0xa4 || p[1]==0xa5)) {
+        out<<"    string_store(c, mem, budget, true, true, "<<(p[1]==0xa4?1:4)<<");\n";
+        return;
+    }
     if(op==0xfc || op==0xfd) {
         out<<"    c.eflags "<<(op==0xfc?"&= ~":"|= ")<<"flag::df;\n";
         return;
@@ -509,7 +526,7 @@ void emit_operation(std::ostream& out,const std::uint8_t* p,std::size_t length) 
     out<<"    }\n";
 }
 
-std::string translate(const Bytes& data,bool fragment) {
+std::string translate(const Bytes& data,bool fragment,const std::string& name="translated") {
     if(data.empty()) throw std::invalid_argument("Empty input");
     Decoder decoder=subset;
 #ifdef RECOMP_CHECK_ZYDIS
@@ -547,7 +564,7 @@ std::string translate(const Bytes& data,bool fragment) {
     std::ostringstream out;
     out<<"#include \"recomp/cpu.hpp\"\n#include \"recomp/x87_math.hpp\"\n#include <cstddef>\n#include <stdexcept>\n"
           "using namespace recomp::x86;\n"
-          "std::uint32_t translated(CpuState& c, recomp::GuestMemory& mem, std::size_t budget) {\n"
+          "std::uint32_t "<<name<<"(CpuState& c, recomp::GuestMemory& mem, std::size_t budget) {\n"
           "    (void)c; (void)mem;\n";
     if(!returns.empty()) out<<"    std::vector<std::uint32_t> returns;\n";
     out<<"    goto block_0;\n";
@@ -617,13 +634,18 @@ std::string translate(const Bytes& data,bool fragment) {
         out<<"    default: throw std::runtime_error(\"Invalid return site\");\n    }\n";
     }
     out<<"}\n"
-         "std::uint32_t translated(CpuState& c, std::size_t budget) {\n"
+         "std::uint32_t "<<name<<"(CpuState& c, std::size_t budget) {\n"
          "    recomp::GuestMemory mem;\n"
-         "    return translated(c, mem, budget);\n}\n";
+         "    return "<<name<<"(c, mem, budget);\n}\n";
     return out.str();
 }
 }
 
+#ifdef RECOMP_PROBE_GENERATOR
+std::string emit_fragment(const std::vector<std::uint8_t>& bytes,const std::string& name) {
+    return translate(bytes,true,name);
+}
+#else
 int main(int argc,char** argv) {
     const bool fragment=argc>1 && std::string(argv[1])=="--fragment";
     const int input=fragment?2:1;
@@ -647,3 +669,4 @@ int main(int argc,char** argv) {
         return 1;
     }
 }
+#endif
