@@ -67,6 +67,7 @@ loc_151107,3,nop ; ring 0 only
 loc_15FFE8,2,cpuid
 loc_15FFF4,2,cpuid
 loc_161C77,2,fpatan
+loc_162FB8,7,mov eax, [r11d+0x178]|mov edx, ebp|mov r9d, 0x102|CALL x86_int ; a 3D driver was loaded
 loc_16510C,2,ftst
 loc_165434,2,mov r8b, 10|div r8b|xchg al, ah
 loc_165439,2,mov r8b, 10|div r8b|xchg al, ah

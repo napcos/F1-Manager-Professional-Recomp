@@ -92,9 +92,10 @@ class Tracer:
                 ins = next(self.decoder.disasm(code[at:at + 16], at), None)
                 if ins is None or any(at - back in sources for back in (1, 2, 3)):
                     return
-                if weak and (ins.mnemonic in IMPLAUSIBLE or code[at:at + 2] == b"\0\0"):
-                    return
                 fixups = [s for s in range(at, at + ins.size) if s in sources]
+                far = ins.mnemonic in ("lcall", "ljmp") and fixups  # a relocated operand makes these plausible
+                if weak and ((ins.mnemonic in IMPLAUSIBLE and not far) or code[at:at + 2] == b"\0\0"):
+                    return
                 if any(s + 4 > at + ins.size for s in fixups):
                     return
                 found[at] = ins
@@ -114,9 +115,13 @@ class Tracer:
                         break
                 if name == "mov" and ins.op_str.startswith("edi, ") and fixups and fixups[0] in internal:
                     keys = internal[fixups[0]]
+                if "scas" in name and keys is not None:
+                    self.data.add(keys)
                 for source in fixups:
                     if source in internal and name[0] != "j" and name != "call":
                         memory = ins.disp_offset and source - at == ins.disp_offset
+                        if name == "lea" and not (ins.operands[1].mem.base or ins.operands[1].mem.index):
+                            memory = False  # takes the address, like an immediate
                         if memory:
                             self.data.add(internal[source])
                         else:
@@ -159,6 +164,16 @@ class Tracer:
         end = self.image.code.find(b"\0", at, at + 400)
         return end - at >= 3 and all(32 <= c < 127 or c in (9, 10, 13) for c in self.image.code[at:end])
 
+    def table_entries(self):
+        """Targets of pointers in a row among the data, such as method tables."""
+        found = []
+        for source, target in self.image.internal.items():
+            if (target not in self.done and target not in self.data and not self.owner[source]
+                    and not self.is_text(target)
+                    and any(x in self.image.internal and not self.owner[x] for x in (source - 4, source + 4))):
+                found.append(target)
+        return found
+
     def run(self):
         self.queue.append(self.image.entry)
         self.drain()
@@ -167,6 +182,8 @@ class Tracer:
             seeds = [t for t in self.pointers + from_data
                      if t not in self.done and t not in self.data and not self.is_text(t)]
             self.pointers = []
+            if not seeds:
+                seeds = self.table_entries()
             if not seeds:
                 break
             self.weak.update(seeds)
