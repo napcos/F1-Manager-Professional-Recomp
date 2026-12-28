@@ -1,8 +1,8 @@
 # The program that players use. It holds the installer and the runtime.
-add_executable(launcher WIN32 launcher/main.cpp runtime/canvas.cpp runtime/font.asm)
+add_executable(launcher WIN32 launcher/main.cpp launcher/drawing.cpp launcher/editor_page.cpp runtime/canvas.cpp runtime/font.asm)
 set_target_properties(launcher PROPERTIES OUTPUT_NAME f1-launcher)
 target_include_directories(launcher PRIVATE launcher runtime third_party/stb third_party/barlow)
-target_link_libraries(launcher PRIVATE installer)
+target_link_libraries(launcher PRIVATE installer editor)
 if(WIN32)
     target_sources(launcher PRIVATE launcher/desktop_windows.cpp)
     target_link_libraries(launcher PRIVATE gdi32 ole32 shell32 user32 uuid)

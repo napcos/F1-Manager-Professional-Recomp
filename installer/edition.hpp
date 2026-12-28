@@ -13,8 +13,8 @@ struct Game { // what the conversion needs from the disc
     std::vector<std::uint8_t> program, resources;
 };
 
-// Finds out which edition a disc has. Throws a message for the user, in
-// Italian, when it has another language or another version.
+// Finds out which edition a disc has. Throws a message for the user when
+// it has another language or another version.
 Game recognize(DiscSource& disc);
 
 const char* hints_of(Edition edition); // the folder in "hints"

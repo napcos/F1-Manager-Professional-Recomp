@@ -87,7 +87,7 @@ int main(int argc, char** argv) {
         const auto data = program.parent_path() / "f1-data";
         Files files(program, data);
         snapshot::start(files);
-        window::use_scenery(program.parent_path() / "f1-hd.dat");
+        window::use_scenery(program.parent_path() / "f1-hd.dat", data / "sfondi");
         video::start(screenshot, trace);
         menu::start(data / "menu");
         dos::start(files, trace);

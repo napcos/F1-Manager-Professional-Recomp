@@ -43,7 +43,17 @@ LRESULT CALLBACK procedure(HWND w, UINT message, WPARAM value, LPARAM more) {
         return 0;
     }
     case WM_MOUSEMOVE: listener->moved(GET_X_LPARAM(more), GET_Y_LPARAM(more)); return 0;
-    case WM_LBUTTONDOWN: listener->clicked(GET_X_LPARAM(more), GET_Y_LPARAM(more)); return 0;
+    case WM_LBUTTONDOWN:
+        SetCapture(w); // to follow the mouse outside too
+        listener->clicked(GET_X_LPARAM(more), GET_Y_LPARAM(more));
+        return 0;
+    case WM_LBUTTONUP:
+        ReleaseCapture();
+        listener->released();
+        return 0;
+    case WM_CHAR:
+        if (value >= 32 && value != 127 && (value < 0xd800 || value > 0xdfff)) listener->typed(fs::path(std::wstring(1, static_cast<wchar_t>(value))).u8string());
+        return 0;
     case WM_MOUSEWHEEL: listener->turned(-GET_WHEEL_DELTA_WPARAM(value) / WHEEL_DELTA); return 0;
     case WM_DROPFILES: {
         const auto drop = reinterpret_cast<HDROP>(value);
@@ -56,8 +66,15 @@ LRESULT CALLBACK procedure(HWND w, UINT message, WPARAM value, LPARAM more) {
     case WM_KEYDOWN:
         switch (value) {
         case VK_UP: listener->pressed(desktop::Key::up); return 0;
-        case VK_DOWN: case VK_TAB: listener->pressed(desktop::Key::down); return 0;
-        case VK_RETURN: case VK_SPACE: listener->pressed(desktop::Key::enter); return 0;
+        case VK_DOWN: listener->pressed(desktop::Key::down); return 0;
+        case VK_LEFT: listener->pressed(desktop::Key::left); return 0;
+        case VK_RIGHT: listener->pressed(desktop::Key::right); return 0;
+        case VK_HOME: listener->pressed(desktop::Key::home); return 0;
+        case VK_END: listener->pressed(desktop::Key::end); return 0;
+        case VK_TAB: listener->pressed(desktop::Key::tab); return 0;
+        case VK_BACK: listener->pressed(desktop::Key::backspace); return 0;
+        case VK_DELETE: listener->pressed(desktop::Key::erase); return 0;
+        case VK_RETURN: listener->pressed(desktop::Key::enter); return 0;
         case VK_ESCAPE: listener->pressed(desktop::Key::escape); return 0;
         }
     }
@@ -79,7 +96,7 @@ desktop::Answer choose(bool folder, const std::string& title, const desktop::Fil
     dialog->GetOptions(&options);
     dialog->SetOptions(options | FOS_FORCEFILESYSTEM | (folder ? FOS_PICKFOLDERS : FOS_FILEMUSTEXIST));
     dialog->SetTitle(wide(title).c_str());
-    const auto description = folder ? std::wstring() : wide(type.description);
+    const auto description = folder ? std::wstring() : wide(type.description.get());
     std::wstring patterns;
     for (const auto& extension : type.extensions) patterns += (patterns.empty() ? L"*." : L";*.") + wide(extension);
     const COMDLG_FILTERSPEC filter{description.c_str(), patterns.c_str()};
@@ -145,7 +162,10 @@ void desktop::show(const std::uint32_t* pixels, int width, int height) {
 void desktop::handle_events(int wait_ms) {
     MsgWaitForMultipleObjects(0, nullptr, FALSE, static_cast<DWORD>(wait_ms), QS_ALLINPUT);
     MSG message;
-    while (PeekMessageW(&message, nullptr, 0, 0, PM_REMOVE)) DispatchMessageW(&message);
+    while (PeekMessageW(&message, nullptr, 0, 0, PM_REMOVE)) {
+        TranslateMessage(&message);
+        DispatchMessageW(&message);
+    }
 }
 
 desktop::Answer desktop::choose_file(const std::string& title, const FileType& type, const fs::path& start, fs::path& chosen) {

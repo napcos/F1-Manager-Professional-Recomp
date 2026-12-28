@@ -13,7 +13,7 @@
 
 namespace {
 std::shared_ptr<Scenery> scenery;
-std::filesystem::path scenery_file;
+std::filesystem::path scenery_file, own_scenery;
 // One of these draws. The second is for computers without Vulkan.
 std::unique_ptr<Gpu> gpu;
 std::unique_ptr<Upscaler> upscaler; // made when first needed; ends before the scenery
@@ -55,7 +55,7 @@ void arrange(int window_width, int window_height, int left, int top, int width, 
 
 void open_scenery() {
     try {
-        scenery = std::make_shared<Scenery>(scenery_file);
+        scenery = std::make_shared<Scenery>(scenery_file, own_scenery);
     } catch (const std::exception& e) {
         scenery = nullptr;
         std::fprintf(stderr, "Cannot use %s: %s\n", scenery_file.string().c_str(), e.what());
@@ -108,10 +108,11 @@ void enlarge(const std::uint8_t* pixels, int width, int height, int to_width, in
 }
 }
 
-void window::use_scenery(const std::filesystem::path& file) {
+void window::use_scenery(const std::filesystem::path& file, const std::filesystem::path& own) {
     std::error_code error;
     if (!std::filesystem::exists(file, error)) return;
     scenery_file = file;
+    own_scenery = own;
     open_scenery();
 }
 bool window::has_scenery() { return scenery != nullptr; }

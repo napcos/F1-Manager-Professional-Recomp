@@ -46,8 +46,14 @@ void handle(const SDL_Event& event) {
     case SDL_MOUSEBUTTONDOWN: {
         if (event.button.button != SDL_BUTTON_LEFT) return;
         const auto at = in_pixels(event.button.x, event.button.y);
+        SDL_CaptureMouse(SDL_TRUE);
         return listener->clicked(at.x, at.y);
     }
+    case SDL_MOUSEBUTTONUP:
+        if (event.button.button != SDL_BUTTON_LEFT) return;
+        SDL_CaptureMouse(SDL_FALSE);
+        return listener->released();
+    case SDL_TEXTINPUT: return listener->typed(event.text.text);
     case SDL_MOUSEWHEEL: return listener->turned(-event.wheel.y);
     case SDL_DROPFILE: {
         const fs::path file = event.drop.file;
@@ -57,8 +63,15 @@ void handle(const SDL_Event& event) {
     case SDL_KEYDOWN:
         switch (event.key.keysym.sym) {
         case SDLK_UP: return listener->pressed(desktop::Key::up);
-        case SDLK_DOWN: case SDLK_TAB: return listener->pressed(desktop::Key::down);
-        case SDLK_RETURN: case SDLK_KP_ENTER: case SDLK_SPACE: return listener->pressed(desktop::Key::enter);
+        case SDLK_DOWN: return listener->pressed(desktop::Key::down);
+        case SDLK_LEFT: return listener->pressed(desktop::Key::left);
+        case SDLK_RIGHT: return listener->pressed(desktop::Key::right);
+        case SDLK_HOME: return listener->pressed(desktop::Key::home);
+        case SDLK_END: return listener->pressed(desktop::Key::end);
+        case SDLK_TAB: return listener->pressed(desktop::Key::tab);
+        case SDLK_BACKSPACE: return listener->pressed(desktop::Key::backspace);
+        case SDLK_DELETE: return listener->pressed(desktop::Key::erase);
+        case SDLK_RETURN: case SDLK_KP_ENTER: return listener->pressed(desktop::Key::enter);
         case SDLK_ESCAPE: return listener->pressed(desktop::Key::escape);
         }
     }
@@ -142,14 +155,14 @@ desktop::Answer choose(bool folder, const std::string& title, const desktop::Fil
         const auto program = find_program("kdialog");
         if (program.empty()) return desktop::Answer::unavailable;
         if (folder) return ask({program, "--title", title, "--getexistingdirectory", start}, chosen);
-        return ask({program, "--title", title, "--getopenfilename", start, std::string(type.description) + " (" + patterns + ")"}, chosen);
+        return ask({program, "--title", title, "--getopenfilename", start, std::string(type.description.get()) + " (" + patterns + ")"}, chosen);
     };
     const auto zenity = [&] {
         const auto program = find_program("zenity");
         if (program.empty()) return desktop::Answer::unavailable;
         std::vector<std::string> words{program, "--file-selection", "--title=" + title, "--filename=" + (start / "").string()};
         if (folder) words.push_back("--directory");
-        else words.push_back("--file-filter=" + std::string(type.description) + " | " + patterns);
+        else words.push_back("--file-filter=" + std::string(type.description.get()) + " | " + patterns);
         return ask(words, chosen);
     };
     const bool kde = environment("XDG_CURRENT_DESKTOP").find("KDE") != std::string::npos;
@@ -183,6 +196,7 @@ void desktop::open(const char* title, Size units, Listener& to) {
     if (!renderer) throw std::runtime_error(SDL_GetError());
     SDL_SetWindowMinimumSize(window, units.width / 2, units.height / 2);
     SDL_EventState(SDL_DROPFILE, SDL_ENABLE);
+    SDL_StartTextInput();
 }
 
 desktop::Size desktop::size() {

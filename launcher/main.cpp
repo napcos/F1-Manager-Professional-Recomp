@@ -2,9 +2,12 @@
 // starts it. All of our code is in this one program, none of the game's is.
 #include "canvas.hpp"
 #include "desktop.hpp"
+#include "drawing.hpp"
 #include "edition.hpp"
+#include "editor_page.hpp"
 #include "install.hpp"
 #include "payload.hpp"
+#include "recomp/language.hpp"
 #include "tools.hpp"
 
 #include <algorithm>
@@ -17,6 +20,7 @@
 #include <fstream>
 #include <functional>
 #include <iterator>
+#include <memory>
 #include <mutex>
 #include <string>
 #include <thread>
@@ -25,12 +29,12 @@
 extern "C" const EmbeddedFile launcher_files[]; // the runtime and the licenses
 
 namespace fs = std::filesystem;
+using recomp::tr;
 namespace {
 using Clock = std::chrono::steady_clock;
 constexpr float width = 960, height = 660;
-constexpr std::uint32_t orange = 0xffa81e, white = 0xffffff, grey = 0x8f88a8, lilac = 0xcfc4ff, green = 0x8df29a, red = 0xff6a5e; // as in the game's menu
 constexpr char game_name[] = "F1 Manager Professional";
-const desktop::FileType disc_type{"Immagine del CD", {"iso", "cue", "bin"}}, backgrounds_type{"Grafica HD", {"dat"}};
+const desktop::FileType disc_type{{"Immagine del CD", "CD image"}, {"iso", "cue", "bin"}}, backgrounds_type{{"Grafica HD", "HD graphics"}, {"dat"}};
 
 const EmbeddedFile& embedded(const char* name) {
     const auto* file = launcher_files;
@@ -48,47 +52,7 @@ bool is_folder(const fs::path& path) {
     return !path.empty() && fs::is_directory(path, error);
 }
 
-// Shortens a text in the middle, where paths say least.
-std::string shorten(const std::string& text, float size, float room) {
-    if (Canvas::text_width(text, size) <= room) return text;
-    const auto whole = [&](std::size_t at) { // not inside a character
-        while (at < text.size() && (static_cast<unsigned char>(text[at]) & 0xc0) == 0x80) ++at;
-        return at;
-    };
-    for (std::size_t left = text.size() / 2, right = left;;) {
-        const auto shorter = text.substr(0, whole(left)) + "…" + text.substr(whole(right));
-        if (left == 0 || Canvas::text_width(shorter, size) <= room) return shorter;
-        --left;
-        right = std::min(right + 1, text.size());
-    }
-}
-
-std::vector<std::string> wrap(const std::string& text, float size, float room, std::size_t most) {
-    std::vector<std::string> lines;
-    std::string line, word;
-    const auto add = [&] {
-        if (word.empty()) return;
-        const auto longer = line.empty() ? word : line + " " + word;
-        if (Canvas::text_width(longer, size) <= room) {
-            line = longer;
-        } else {
-            if (!line.empty()) lines.push_back(line);
-            line = shorten(word, size, room);
-        }
-        word.clear();
-    };
-    for (const char c : text) {
-        if (c == ' ' || c == '\n') add();
-        else word += c;
-        if (c == '\n' && !line.empty()) lines.push_back(line), line.clear();
-    }
-    add();
-    if (!line.empty()) lines.push_back(line);
-    if (lines.size() > most) lines.resize(most), lines.back() += " …";
-    return lines;
-}
-
-enum class Page { home, setup, browse, working, done, failed, licenses };
+enum class Page { home, setup, browse, working, done, failed, licenses, editor };
 
 struct Item {
     Box box;
@@ -105,19 +69,21 @@ struct Choice {
     bool good = false;
 };
 
-class Launcher : public desktop::Listener {
+class Launcher : public desktop::Listener, public EditorPage::Host {
 public:
     void run();
 
     void moved(int x, int y) override;
     void clicked(int x, int y) override;
+    void released() override;
     void turned(int steps) override;
     void pressed(desktop::Key key) override;
+    void typed(const std::string& text) override;
     void dropped(const fs::path& file) override;
     void closed() override;
 
 private:
-    Page page_ = Page::setup;
+    Page page_ = Page::setup, asked_ = Page::setup; // the page that a file is chosen for
     std::vector<Item> items_;
     int selected_ = -1;
     bool dirty_ = true, end_ = false;
@@ -138,6 +104,9 @@ private:
     std::size_t first_ = 0;
     const desktop::FileType* wanted_ = nullptr; // null: a folder
     std::function<void(const fs::path&)> found_;
+    fs::path last_choice_; // of the editor
+
+    std::unique_ptr<EditorPage> editor_;
 
     // The installation, on a thread of its own
     std::thread worker_;
@@ -167,11 +136,16 @@ private:
     void start_installation();
     void finish_installation();
     void play();
+    void edit();
+    void change_language();
+    void choose(const std::string& title, const desktop::FileType* type, std::function<void(const fs::path&)> found) override;
+    void leave_editor(bool quit) override;
     float progress();
 };
 
 // Settings: one path on each line, after its name
 void Launcher::read_settings() {
+    recomp::language = recomp::system_language();
     std::ifstream in(desktop::settings_folder() / "launcher.txt", std::ios::binary);
     for (std::string line; std::getline(in, line);) {
         const auto at = line.find('=');
@@ -179,6 +153,7 @@ void Launcher::read_settings() {
         const auto name = line.substr(0, at);
         const auto path = fs::u8path(line.substr(at + 1));
         if (name == "gioco") folder_.path = path;
+        if (name == "lingua") recomp::language = recomp::language_of(line.substr(at + 1));
         if (name == "disco" && is_file(path)) set_disc(path);
         if (name == "grafica" && is_file(path)) set_backgrounds(path);
     }
@@ -192,7 +167,7 @@ void Launcher::write_settings() {
     std::error_code ignored;
     fs::create_directories(desktop::settings_folder(), ignored);
     std::ofstream out(desktop::settings_folder() / "launcher.txt", std::ios::binary);
-    out << "gioco=" << folder_.path.u8string() << "\ndisco=" << disc_.path.u8string() << "\ngrafica=" << backgrounds_.path.u8string() << "\n";
+    out << "lingua=" << recomp::language_code() << "\ngioco=" << folder_.path.u8string() << "\ndisco=" << disc_.path.u8string() << "\ngrafica=" << backgrounds_.path.u8string() << "\n";
 }
 
 // Choices
@@ -200,10 +175,11 @@ void Launcher::set_disc(const fs::path& file) {
     disc_ = {file, "", false};
     try {
         DiscSource disc(file);
-        const std::string language = recognize(disc).edition == Edition::italian ? "italiano" : "inglese";
+        const bool italian = recognize(disc).edition == Edition::italian;
         const auto tracks = disc.audio().size();
         has_music_ = tracks != 0;
-        disc_.note = tracks ? "Disco " + language + ", con " + std::to_string(tracks) + (tracks == 1 ? " traccia" : " tracce") + " di musica" : "Disco " + language + ", senza musica";
+        disc_.note = italian ? tr("Disco italiano, ", "Italian disc, ") : tr("Disco inglese, ", "English disc, ");
+        disc_.note += tracks ? tr("con ", "with ") + std::to_string(tracks) + (tracks == 1 ? tr(" traccia", " track") : tr(" tracce", " tracks")) + tr(" di musica", " of music") : tr("senza musica", "without music");
         disc_.good = true;
     } catch (const std::exception& e) {
         disc_.note = e.what();
@@ -217,7 +193,7 @@ void Launcher::set_backgrounds(const fs::path& file) {
         backgrounds_ = {};
         return;
     }
-    backgrounds_ = {file, "Grafica HD riconosciuta", true};
+    backgrounds_ = {file, tr("Grafica HD riconosciuta", "HD graphics recognised"), true};
     try {
         install::check_backgrounds(file);
     } catch (const std::exception& e) {
@@ -232,17 +208,18 @@ void Launcher::set_folder(const fs::path& folder) {
     const bool has_game = is_file(path / install::program_name);
     // The game gets a folder of its own.
     if (!has_game && is_folder(path) && !fs::is_empty(path, error) && path.filename() != game_name) path /= game_name;
-    folder_ = {path, is_file(path / install::program_name) ? "Il gioco c'è già: verrà aggiornato, i salvataggi restano" : "Verrà creata se non esiste", true};
+    folder_ = {path, is_file(path / install::program_name) ? tr("Il gioco c'è già: verrà aggiornato, i salvataggi restano", "The game is already here: it will be updated, saved games stay") : tr("Verrà creata se non esiste", "Will be created if it does not exist"), true};
 }
 
 void Launcher::ask(const std::string& title, const desktop::FileType* type, const Choice& now, std::function<void(const fs::path&)> found) {
+    asked_ = page_;
     auto start = now.path;
     while (!start.empty() && !is_folder(start) && start != start.parent_path()) start = start.parent_path();
     if (!is_folder(start)) start = desktop::home();
     fs::path chosen;
     const auto answer = type ? desktop::choose_file(title, *type, start, chosen) : desktop::choose_folder(title, start, chosen);
     if (answer == desktop::Answer::chosen) found(chosen);
-    if (answer != desktop::Answer::unavailable) return show(Page::setup);
+    if (answer != desktop::Answer::unavailable) return show(asked_);
     wanted_ = type;
     found_ = std::move(found);
     message_ = title;
@@ -309,6 +286,7 @@ void Launcher::finish_installation() {
         return show(Page::setup);
     }
     if (!error_.empty()) return show(Page::failed);
+    if (std::error_code error; !fs::exists(recomp::language_file(folder_.path / "f1-data"), error)) recomp::write_language(folder_.path / "f1-data");
     installed_ = folder_.path / install::program_name;
     set_folder(folder_.path);
     show(Page::done);
@@ -337,8 +315,49 @@ void Launcher::play() {
         return;
     }
     std::ifstream in(log);
-    error_ = "Il gioco non è partito.\n" + std::string(std::istreambuf_iterator<char>(in), {});
+    error_ = tr("Il gioco non è partito.\n", "The game did not start.\n") + std::string(std::istreambuf_iterator<char>(in), {});
     show(Page::failed);
+}
+
+// The editor
+void Launcher::edit() {
+    try {
+        // Older versions of the game's program do not know the player's own backgrounds.
+        const auto& runtime = embedded("runtime");
+        std::vector<unsigned char> start(runtime.size);
+        std::ifstream in(installed_, std::ios::binary);
+        in.read(reinterpret_cast<char*>(start.data()), static_cast<std::streamsize>(start.size()));
+        const bool current = in && std::memcmp(start.data(), runtime.data, runtime.size) == 0;
+        editor_ = std::make_unique<EditorPage>(installed_, current, *this);
+        show(Page::editor);
+    } catch (const std::exception& e) {
+        error_ = std::string(tr("Non posso aprire l'editor.\n", "Cannot open the editor.\n")) + e.what();
+        show(Page::failed);
+    }
+}
+void Launcher::choose(const std::string& title, const desktop::FileType* type, std::function<void(const fs::path&)> found) {
+    ask(title, type, Choice{last_choice_, "", false}, [this, found](const fs::path& path) {
+        last_choice_ = path;
+        found(path);
+    });
+}
+void Launcher::leave_editor(bool quit) {
+    if (quit) end_ = true;
+    show(Page::home); // the editor itself stays until it is opened again, because it called this
+}
+
+// The installed game follows; its own menu can change that again.
+void Launcher::change_language() {
+    recomp::language = recomp::language == recomp::Language::italian ? recomp::Language::english : recomp::Language::italian;
+    // The notes below the user's choices.
+    const auto disc = disc_.path, backgrounds = backgrounds_.path;
+    if (!disc.empty()) set_disc(disc);
+    if (!backgrounds.empty()) set_backgrounds(backgrounds);
+    set_folder(folder_.path);
+    write_settings();
+    if (!installed_.empty()) recomp::write_language(installed_.parent_path() / "f1-data");
+    if (page_ == Page::editor) editor_->language_changed();
+    show(page_);
 }
 
 // Pages
@@ -356,60 +375,64 @@ void Launcher::build_items() {
     };
     switch (page_) {
     case Page::home:
-        row(210, "Gioca", [this] { play(); }, true);
-        row(296, "Reinstalla o aggiorna", [this] { show(Page::setup); });
-        row(382, "Apri la cartella del gioco", [this] { desktop::show_folder(installed_.parent_path()); });
-        row(468, "Esci", [this] { end_ = true; });
+        row(196, tr("Gioca", "Play"), [this] { play(); }, true);
+        row(278, "Editor", [this] { edit(); });
+        row(360, tr("Reinstalla o aggiorna", "Reinstall or update"), [this] { show(Page::setup); });
+        row(442, tr("Apri la cartella del gioco", "Open the game's folder"), [this] { desktop::show_folder(installed_.parent_path()); });
+        row(524, tr("Esci", "Quit"), [this] { end_ = true; });
         break;
     case Page::setup: {
-        items_.push_back({{740, 172, 160, 46}, "Scegli…", [this] { ask("Scegli il disco del gioco", &disc_type, disc_, [this](const auto& path) { set_disc(path); }); }});
-        items_.push_back({{740, 298, 160, 46}, "Scegli…", [this] { ask("Scegli il file f1-hd.dat", &backgrounds_type, backgrounds_, [this](const auto& path) { set_backgrounds(path); }); }});
+        items_.push_back({{740, 172, 160, 46}, tr("Scegli…", "Choose…"), [this] { ask(tr("Scegli il disco del gioco", "Choose the game's disc"), &disc_type, disc_, [this](const auto& path) { set_disc(path); }); }});
+        items_.push_back({{740, 298, 160, 46}, tr("Scegli…", "Choose…"), [this] { ask(tr("Scegli il file f1-hd.dat", "Choose the file f1-hd.dat"), &backgrounds_type, backgrounds_, [this](const auto& path) { set_backgrounds(path); }); }});
         if (!backgrounds_.path.empty())
-            items_.push_back({{740, 350, 160, 30}, "Non usarla", [this] {
+            items_.push_back({{740, 350, 160, 30}, tr("Non usarla", "Do not use it"), [this] {
                 backgrounds_ = {};
                 show(Page::setup);
             }, 15});
-        items_.push_back({{740, 424, 160, 46}, "Scegli…", [this] { ask("Scegli dove installare il gioco", nullptr, folder_, [this](const auto& path) { set_folder(path); }); }});
+        items_.push_back({{740, 424, 160, 46}, tr("Scegli…", "Choose…"), [this] { ask(tr("Scegli dove installare il gioco", "Choose where to install the game"), nullptr, folder_, [this](const auto& path) { set_folder(path); }); }});
         const bool ready = disc_.good && (backgrounds_.path.empty() || backgrounds_.good);
-        items_.push_back({{540, 552, 360, 66}, "Installa", ready ? std::function<void()>([this] { start_installation(); }) : nullptr, 27, true});
-        items_.push_back({{60, 566, 160, 42}, "Licenze", [this] { show(Page::licenses); }, 17});
-        if (!installed_.empty()) items_.push_back({{236, 566, 160, 42}, "Indietro", [this] { show(Page::home); }, 17});
+        items_.push_back({{540, 552, 360, 66}, tr("Installa", "Install"), ready ? std::function<void()>([this] { start_installation(); }) : nullptr, 27, true});
+        items_.push_back({{60, 566, 160, 42}, tr("Licenze", "Licences"), [this] { show(Page::licenses); }, 17});
+        if (!installed_.empty()) items_.push_back({{236, 566, 160, 42}, tr("Indietro", "Back"), [this] { show(Page::home); }, 17});
         break;
     }
     case Page::browse: {
         for (std::size_t i = 0; i < 9 && first_ + i < entries_.size(); ++i) {
             const auto& entry = entries_[first_ + i];
             const bool up = entry.path == place_.parent_path();
-            items_.push_back({{60, 158 + static_cast<float>(i) * 42, 840, 38}, up ? "‹ Cartella superiore" : entry.path.filename().u8string() + (entry.folder ? " ›" : ""),
+            items_.push_back({{60, 158 + static_cast<float>(i) * 42, 840, 38}, up ? tr("‹ Cartella superiore", "‹ Parent folder") : entry.path.filename().u8string() + (entry.folder ? " ›" : ""),
                               [this, entry] {
                                   if (entry.folder) return browse(entry.path);
                                   found_(entry.path);
-                                  show(Page::setup);
+                                  show(asked_);
                               }, 18});
         }
-        items_.push_back({{60, 566, 160, 42}, "Annulla", [this] { show(Page::setup); }, 17});
+        items_.push_back({{60, 566, 160, 42}, tr("Annulla", "Cancel"), [this] { show(asked_); }, 17});
         if (!wanted_)
-            items_.push_back({{540, 552, 360, 66}, "Usa questa cartella", [this] {
+            items_.push_back({{540, 552, 360, 66}, tr("Usa questa cartella", "Use this folder"), [this] {
                 found_(place_);
-                show(Page::setup);
+                show(asked_);
             }, 25, true});
         break;
     }
     case Page::working:
-        items_.push_back({{370, 560, 220, 50}, "Annulla", [this] { cancel_ = true; }, 20});
+        items_.push_back({{370, 560, 220, 50}, tr("Annulla", "Cancel"), [this] { cancel_ = true; }, 20});
         break;
     case Page::done:
-        row(330, "Gioca", [this] { play(); }, true);
-        row(416, "Apri la cartella del gioco", [this] { desktop::show_folder(installed_.parent_path()); });
-        row(502, "Chiudi", [this] { end_ = true; });
+        row(330, tr("Gioca", "Play"), [this] { play(); }, true);
+        row(416, tr("Apri la cartella del gioco", "Open the game's folder"), [this] { desktop::show_folder(installed_.parent_path()); });
+        row(502, tr("Chiudi", "Close"), [this] { end_ = true; });
         break;
     case Page::failed:
-        row(500, "Indietro", [this] { show(Page::setup); }, true);
+        row(500, tr("Indietro", "Back"), [this] { show(Page::setup); }, true);
         break;
     case Page::licenses:
-        row(540, "Indietro", [this] { show(Page::setup); }, true);
+        row(540, tr("Indietro", "Back"), [this] { show(Page::setup); }, true);
         break;
+    case Page::editor: break; // draws its own
     }
+    // To the other language, in that language.
+    if (page_ != Page::working && page_ != Page::browse && page_ != Page::failed) items_.push_back({{820, 64, 100, 30}, tr("English", "Italiano"), [this] { change_language(); }, 16});
 }
 
 void Launcher::draw_item(Canvas& canvas, const Item& item, bool active) {
@@ -423,7 +446,7 @@ void Launcher::draw_item(Canvas& canvas, const Item& item, bool active) {
     else if (item.strong) top = 0xffb53c, bottom = 0xf08a00, colour = 0x1a1236;
     else if (list) top = bottom = 0x21184a;
     canvas.fill(b, top, bottom, round);
-    const float room = b.w - 40;
+    const float room = b.w - std::min(40.f, b.h);
     const auto label = shorten(item.label, item.size, room);
     canvas.text(label, list ? b.x + 20 : b.x + (b.w - Canvas::text_width(label, item.size)) / 2, b.y + b.h / 2, item.size, colour);
 }
@@ -438,10 +461,10 @@ void Launcher::draw_setup(Canvas& canvas) {
         canvas.text(empty ? hint : shorten(choice.path.u8string(), 16, 580), 136, y + 60, 16, empty ? grey : lilac);
         if (!empty) canvas.text(shorten(choice.note, 15, 580), 136, y + 88, 15, choice.good ? green : red);
     };
-    card(138, "1", "Il disco del gioco", "Un file ISO, oppure BIN con il suo CUE, che ha anche la musica", disc_);
-    card(264, "2", "Grafica in alta definizione (facoltativa)", "Il file f1-hd.dat. Senza, il gioco usa la grafica originale", backgrounds_);
-    card(390, "3", "Dove installare", "", folder_);
-    canvas.text("Puoi anche trascinare qui i file.", 60, 530, 15, grey);
+    card(138, "1", tr("Il disco del gioco", "The game's disc"), tr("Un file ISO, oppure BIN con il suo CUE, che ha anche la musica", "An ISO file, or a BIN with its CUE, which also has the music"), disc_);
+    card(264, "2", tr("Grafica in alta definizione (facoltativa)", "High-definition graphics (optional)"), tr("Il file f1-hd.dat. Senza, il gioco usa la grafica originale", "The file f1-hd.dat. Without it, the game uses its original graphics"), backgrounds_);
+    card(390, "3", tr("Dove installare", "Where to install"), "", folder_);
+    canvas.text(tr("Puoi anche trascinare qui i file.", "You can also drop the files here."), 60, 530, 15, grey);
 }
 
 void Launcher::draw_browser(Canvas& canvas) {
@@ -461,11 +484,11 @@ void Launcher::draw_working(Canvas& canvas) {
     const struct {
         const char* label;
         bool used;
-    } steps[] = {{"Controllo del disco", true},
-                 {"Conversione del gioco per il tuo computer", true},
-                 {"Scrittura del gioco", true},
-                 {"Copia della musica", has_music_},
-                 {"Copia della grafica HD", backgrounds_.good}};
+    } steps[] = {{tr("Controllo del disco", "Checking the disc"), true},
+                 {tr("Conversione del gioco per il tuo computer", "Converting the game for your computer"), true},
+                 {tr("Scrittura del gioco", "Writing the game"), true},
+                 {tr("Copia della musica", "Copying the music"), has_music_},
+                 {tr("Copia della grafica HD", "Copying the HD graphics"), backgrounds_.good}};
     float y = 170;
     for (std::size_t i = 0; i < std::size(steps); ++i) {
         if (!steps[i].used) continue;
@@ -499,22 +522,23 @@ void Launcher::draw() {
         }
     canvas.fill({0, 106, width, 3}, orange, orange);
     canvas.text(game_name, 40, 40, 32, orange);
-    const char* titles[] = {"Pronto a correre", "Installazione", message_.c_str(), "Installazione in corso", "Installazione completata", "Qualcosa è andato storto", "Licenze"};
+    const char* titles[] = {tr("Pronto a correre", "Ready to race"), tr("Installazione", "Installation"), message_.c_str(), tr("Installazione in corso", "Installing"), tr("Installazione completata", "Installation complete"), tr("Qualcosa è andato storto", "Something went wrong"), tr("Licenze", "Licences"), ""};
     canvas.text(titles[static_cast<int>(page_)], 40, 84, 18, lilac);
 
     switch (page_) {
+    case Page::editor: editor_->draw(canvas, scale_); break;
     case Page::home: {
         const auto text = shorten(installed_.parent_path().u8string(), 17, 700);
-        canvas.text(text, 480 - Canvas::text_width(text, 17) / 2, 160, 17, grey);
+        canvas.text(text, 480 - Canvas::text_width(text, 17) / 2, 150, 17, grey);
         break;
     }
     case Page::setup: draw_setup(canvas); break;
     case Page::browse: draw_browser(canvas); break;
     case Page::working: draw_working(canvas); break;
     case Page::done: {
-        const std::string lines[] = {"Il gioco è installato e non ha più bisogno del disco.", shorten(installed_.parent_path().u8string(), 17, 800),
-                                     has_music_ ? "Le tracce audio del CD sono nella cartella music. Il gioco non le suona ancora." : "",
-                                     "Il programma contiene il gioco: non condividerlo."};
+        const std::string lines[] = {tr("Il gioco è installato e non ha più bisogno del disco.", "The game is installed and no longer needs the disc."), shorten(installed_.parent_path().u8string(), 17, 800),
+                                     has_music_ ? tr("Le tracce audio del CD sono nella cartella music. Il gioco non le suona ancora.", "The audio tracks of the CD are in the folder music. The game does not play them yet.") : "",
+                                     tr("Il programma contiene il gioco: non condividerlo.", "The program contains the game: do not share it.")};
         float y = 160;
         for (const auto& line : lines) {
             if (line.empty()) continue;
@@ -529,15 +553,15 @@ void Launcher::draw() {
         break;
     }
     case Page::licenses: {
-        const char* lines[] = {"Software libero con licenza GNU GPL versione 3, senza alcuna garanzia.",
-                               "Codice: github.com/napcos/F1-Manager-Professional-Recomp. Contiene anche:",
-                               "SR, di Roman Pauer (licenza MIT), che converte il gioco, con udis86 (BSD)",
-                               "NASM, The NASM Authors (BSD a 2 clausole)",
-                               "stb_truetype e stb_image, di Sean Barrett (MIT o pubblico dominio)",
+        const char* lines[] = {tr("Software libero con licenza GNU GPL versione 3, senza alcuna garanzia.", "Free software under the GNU GPL version 3, without any warranty."),
+                               tr("Codice: github.com/napcos/F1-Manager-Professional-Recomp. Contiene anche:", "Code: github.com/napcos/F1-Manager-Professional-Recomp. It also contains:"),
+                               tr("SR, di Roman Pauer (licenza MIT), che converte il gioco, con udis86 (BSD)", "SR, by Roman Pauer (MIT licence), which converts the game, with udis86 (BSD)"),
+                               tr("NASM, The NASM Authors (BSD a 2 clausole)", "NASM, The NASM Authors (2-clause BSD)"),
+                               tr("stb_truetype e stb_image, di Sean Barrett (MIT o pubblico dominio)", "stb_truetype and stb_image, by Sean Barrett (MIT or public domain)"),
                                "Vulkan Headers, The Khronos Group (Apache 2.0)",
-                               "Il carattere Barlow, di Jeremy Tribby (SIL Open Font License)",
-                               "Non contiene alcuna parte del gioco, che viene dal tuo disco.",
-                               "I testi completi vengono scritti in LICENZE.txt, nella cartella del gioco."};
+                               tr("Il carattere Barlow, di Jeremy Tribby (SIL Open Font License)", "The Barlow font, by Jeremy Tribby (SIL Open Font License)"),
+                               tr("Non contiene alcuna parte del gioco, che viene dal tuo disco.", "It contains no part of the game, which comes from your disc."),
+                               tr("I testi completi vengono scritti in LICENZE.txt, nella cartella del gioco.", "The complete texts are written to LICENZE.txt, in the game's folder.")};
         float y = 160;
         for (const auto* line : lines) canvas.text(line, 60, y, 19, y > 160 ? lilac : white), y += 40;
         break;
@@ -557,6 +581,7 @@ void Launcher::draw() {
 // Input
 void Launcher::moved(int x, int y) {
     const float px = static_cast<float>(x - left_) / scale_, py = static_cast<float>(y - top_) / scale_;
+    if (page_ == Page::editor) dirty_ |= editor_->moved(px, py);
     int over = -1;
     for (std::size_t i = 0; i < items_.size(); ++i)
         if (items_[i].choose && items_[i].box.contains(px, py)) over = static_cast<int>(i);
@@ -567,12 +592,34 @@ void Launcher::moved(int x, int y) {
 
 void Launcher::clicked(int x, int y) {
     moved(x, y);
+    if (page_ == Page::editor && selected_ < 0) {
+        dirty_ = true;
+        return editor_->clicked(static_cast<float>(x - left_) / scale_, static_cast<float>(y - top_) / scale_);
+    }
     if (selected_ < 0) return;
     const auto choose = items_[static_cast<std::size_t>(selected_)].choose; // a copy: actions replace the list
     choose();
 }
 
+void Launcher::released() {
+    if (page_ == Page::editor) editor_->released();
+}
+
+void Launcher::typed(const std::string& text) {
+    if (page_ == Page::editor) {
+        editor_->typed(text);
+        dirty_ = true;
+    } else if (text == " ") {
+        pressed(desktop::Key::enter);
+    }
+}
+
 void Launcher::turned(int steps) {
+    if (page_ == Page::editor) {
+        editor_->turned(steps);
+        dirty_ = true;
+        return;
+    }
     if (page_ != Page::browse || entries_.size() <= 9) return;
     const auto last = static_cast<std::ptrdiff_t>(entries_.size() - 9);
     first_ = static_cast<std::size_t>(std::clamp<std::ptrdiff_t>(static_cast<std::ptrdiff_t>(first_) + steps * 3, 0, last));
@@ -582,6 +629,7 @@ void Launcher::turned(int steps) {
 void Launcher::pressed(desktop::Key key) {
     const int count = static_cast<int>(items_.size());
     dirty_ = true;
+    if (page_ == Page::editor) return editor_->pressed(key);
     if (key == desktop::Key::enter) {
         if (selected_ < 0) return;
         const auto choose = items_[static_cast<std::size_t>(selected_)].choose;
@@ -589,11 +637,13 @@ void Launcher::pressed(desktop::Key key) {
     }
     if (key == desktop::Key::escape) {
         if (page_ == Page::working) cancel_ = true;
+        else if (page_ == Page::browse) show(asked_);
         else if (page_ == Page::setup ? !installed_.empty() : page_ == Page::done) show(Page::home);
         else if (page_ != Page::setup && page_ != Page::home) show(Page::setup);
         return;
     }
-    const int step = key == desktop::Key::down ? 1 : -1;
+    if (key != desktop::Key::down && key != desktop::Key::tab && key != desktop::Key::up) return;
+    const int step = key == desktop::Key::up ? -1 : 1;
     // The list goes on beyond what is visible.
     if (page_ == Page::browse && entries_.size() > 9 && ((step > 0 && selected_ == 8 && first_ + 9 < entries_.size()) || (step < 0 && selected_ == 0 && first_))) {
         const int at = selected_;
@@ -612,6 +662,10 @@ void Launcher::pressed(desktop::Key key) {
 }
 
 void Launcher::dropped(const fs::path& file) {
+    if (page_ == Page::editor) {
+        editor_->dropped(file);
+        dirty_ = true;
+    }
     if (page_ != Page::setup) return;
     if (is_folder(file)) set_folder(file);
     else if (auto extension = file.extension().u8string(); extension == ".dat" || extension == ".DAT") set_backgrounds(file);
@@ -620,6 +674,8 @@ void Launcher::dropped(const fs::path& file) {
 }
 
 void Launcher::closed() {
+    const bool editing = page_ == Page::editor || (page_ == Page::browse && asked_ == Page::editor);
+    if (editing && !editor_->may_quit()) return show(Page::editor);
     cancel_ = true;
     end_ = true;
 }
