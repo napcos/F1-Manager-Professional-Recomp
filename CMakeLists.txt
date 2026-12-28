@@ -186,7 +186,9 @@ if(BUILD_TESTING AND NOT CMAKE_CROSSCOMPILING)
         "66 52 9b db e3 d9 e8 d9 e0 d9 ee de f9 d9 c0 d9 e0 de d9 df e0 9e d9 2c 24 66 87 1c 24 66 59 c3")
     translated_fixture(translated-fpu-binary64 tests/test_fpu_binary64.cpp
         "dd 03 dd 43 08 dd 43 10 d9 c9 d8 f1 de c9 de e9 dc 5b 18 df e0 c3")
-    foreach(bad IN ITEMS "dd44" "dc1d0000" "d8f8c3" "decac3" "668704" "d92c" "def8c3" "dfe1c3" "db" "d93c" "d9ffc3" "25ff00" "ff14" "ff548b" "ff15000000" "ff13c3" "8ec8c3" "8ed0c3" "8cf0c3" "668e04"
+    translated_fixture(translated-segment-loop tests/test_segment_loop.cpp
+        "0f a0 0f a8 8e e0 8e e8 26 80 38 00 0f 84 06 00 00 00 40 e9 f0 ff ff ff 26 3a 10 0f 85 01 00 00 00 40 a8 03 e9 01 00 00 00 40 0f a9 0f a1 c3")
+    foreach(bad IN ITEMS "0f85ff0000" "e9010000" "268038" "a8" "dd44" "dc1d0000" "d8f8c3" "decac3" "668704" "d92c" "def8c3" "dfe1c3" "db" "d93c" "d9ffc3" "25ff00" "ff14" "ff548b" "ff15000000" "ff13c3" "8ec8c3" "8ed0c3" "8cf0c3" "668e04"
         "cd" "66a30102" "a00000" "663d00" "3c" "3d000000"
         "0faf" "660faf04" "6b03" "69c00200" "c00b"
         "66" "66b801" "6681c001" "f6" "66f774" "c1e0" "d3f0c3" "66d1"

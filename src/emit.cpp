@@ -68,7 +68,9 @@ std::optional<Operation> parse_operation(const std::uint8_t* p,std::size_t n) {
         const unsigned skip=n>1 && p[1]==0x66?2:1;
         if(n<skip+2 || (prefix && skip==2)) return {};
         const auto opcode=p[skip];
-        if(opcode<0x88 || opcode>0x8e || opcode==0x8d || p[skip+1]>=0xc0) return {};
+        const bool byte_cmp=opcode==0x3a || (opcode==0x80 && (p[skip+1]&0x38)==0x38);
+        if(p[skip+1]>=0xc0 || (!byte_cmp && (opcode<0x88 || opcode>0x8e || opcode==0x8d)))
+            return {};
         auto a=parse_operation(p+skip,n-skip);
         if(!a) return {};
         a->es=true;
@@ -204,9 +206,15 @@ std::optional<Decoded> subset(const std::uint8_t* p,std::size_t n) {
     if(op>=0xb8 && op<=0xbf && n>=5) return Decoded{5,"mov"};
     if(op>=0x40 && op<=0x4f) return Decoded{1,op<0x48?"inc":"dec"};
     if(op>=0x50 && op<=0x5f) return Decoded{1,op<0x58?"push":"pop"};
-    if(op==0xe8 && n>=5) {
-        const auto raw=little32(p+1);
+    if(op==0xa8 && n>=2) return Decoded{2,"test"};
+    if(op==0x0f && n>=2 && (p[1]&0xf6)==0xa0)
+        return Decoded{2,(p[1]&1)?"pop":"push"};
+    const bool near_branch=op==0x0f && n>=6 && (p[1]&0xf0)==0x80;
+    if(near_branch || ((op==0xe8 || op==0xe9) && n>=5)) {
+        const auto raw=little32(p+(near_branch?2:1));
         const auto delta=raw<0x80000000u?std::int64_t(raw):std::int64_t(raw)-0x100000000LL;
+        if(near_branch) return Decoded{6,"branch",Flow::conditional,static_cast<std::int32_t>(delta)};
+        if(op==0xe9) return Decoded{5,"jmp",Flow::jump,static_cast<std::int32_t>(delta)};
         return Decoded{5,"call",Flow::call,static_cast<std::int32_t>(delta)};
     }
     if(n<2) return {};
@@ -251,6 +259,17 @@ void emit_operation(std::ostream& out,const std::uint8_t* p,std::size_t length) 
     if(op==0xac) {
         out<<"    c.set_low8(Register::eax, mem.read8(c.ds_address(c.get(Register::esi), 1)));\n"
              "    c.set(Register::esi, c.get(Register::esi)+(c.has(flag::df)?0xffffffffu:1u));\n";
+        return;
+    }
+    if(op==0xa8) {
+        out<<"    test_bits(c, Width::byte, c.low8(Register::eax), "<<unsigned(p[1])<<"u);\n";
+        return;
+    }
+    if(op==0x0f && (p[1]&0xf6)==0xa0) {
+        const auto seg=(p[1]&8)?"gs":"fs";
+        if(p[1]&1)
+            out<<"    c.set_selector(Segment::"<<seg<<", static_cast<std::uint16_t>(pop32(c, mem)));\n";
+        else out<<"    push32(c, mem, c.selector(Segment::"<<seg<<"));\n";
         return;
     }
     if(op==0x06 || op==0x1e) {
@@ -581,7 +600,7 @@ std::string translate(const Bytes& data,bool fragment) {
                 throw std::runtime_error("Unresolved target or missing return");
             out<<"    ";
             if(last.decoded.flow==Flow::conditional && edge.kind==EdgeKind::branch)
-                out<<"if (condition(c, static_cast<Condition>("<<unsigned(data[last.address]&15)<<"))) ";
+                out<<"if (condition(c, static_cast<Condition>("<<unsigned(data[last.address+(last.decoded.length==6?1:0)]&15)<<"))) ";
             if(*edge.target>=data.size())
                 out<<"throw GuestBranch("<<*edge.target<<"u);\n";
             else out<<"goto block_"<<*edge.target<<";\n";
