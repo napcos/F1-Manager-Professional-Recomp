@@ -152,6 +152,25 @@ std::optional<Decoded> subset(const std::uint8_t* p,std::size_t n) {
     if(op==0x3e && n>=6 && p[1]>=0xb8 && p[1]<=0xbf) return Decoded{6,"mov"};
     if(op==0xab) return Decoded{1,"stosd"};
     if(op==0xf3 && n>=2 && p[1]==0xab) return Decoded{2,"stosd"};
+    if(op==0x9b) return Decoded{1,"fwait"};
+    if(op==0x9e) return Decoded{1,"sahf"};
+    if(n>=2) {
+        if(op==0xd9) {
+            if(p[1]==0xe8) return Decoded{2,"fld1"};
+            if(p[1]==0xee) return Decoded{2,"fldz"};
+            if(p[1]==0xe0) return Decoded{2,"fchs"};
+            if((p[1]&0xf8)==0xc0) return Decoded{2,"fld"};
+            if(p[1]<0xc0 && (p[1]&0x38)==0x28)
+                return Decoded{memory_operand(p,n).length,"fldcw"};
+        }
+        if(op==0xde && p[1]==0xf9) return Decoded{2,"fdivp"};
+        if(op==0xde && p[1]==0xd9) return Decoded{2,"fcompp"};
+        if(op==0xdf && p[1]==0xe0) return Decoded{2,"fnstsw"};
+        if(op==0x66 && (p[1]&0xf0)==0x50)
+            return Decoded{2,p[1]<0x58?"push":"pop"};
+        if(op==0x66 && n>=3 && p[1]==0x87 && p[2]<0xc0)
+            return Decoded{1+memory_operand(p+1,n-1).length,"xchg"};
+    }
     if(op==0xdb && n>=2 && p[1]==0xe3) return Decoded{2,"fninit"};
     if(op==0xd9 && n>=2 && p[1]<0xc0 && (p[1]&0x38)==0x38)
         return Decoded{memory_operand(p,n).length,"fnstcw"};
@@ -239,16 +258,47 @@ void emit_operation(std::ostream& out,const std::uint8_t* p,std::size_t length) 
         out<<"    c.set_selector(Segment::ds, static_cast<std::uint16_t>(pop32(c, mem)));\n";
         return;
     }
-    if(op==0xdb) {
-        out<<"    c.fpu.reset();\n";
+    if(op==0x9b) return; // Synchronous FPU, no deferred exceptions.
+    if(op==0x9e) {
+        out<<"    c.eflags=(c.eflags&~0xd5u)|(c.high8(Register::eax)&0xd5u);\n";
         return;
     }
-    if(op==0xd9) {
-        const auto operand=memory_operand(p,length);
-        out<<"    mem.write16(";
-        if(operand.stack) out<<operand.address;
-        else out<<"c.ds_address("<<operand.address<<", 2u)";
-        out<<", c.fpu.control_word());\n";
+    if(op==0x66 && (p[1]&0xf0)==0x50) {
+        const auto r=reg(p[1]);
+        if(p[1]<0x58)
+            out<<"    mem.write16(c.get(Register::esp)-2u,c.low16("<<r<<"));\n"
+                 "    c.set(Register::esp,c.get(Register::esp)-2u);\n";
+        else
+            out<<"    { const auto word=mem.read16(c.get(Register::esp));\n"
+                 "      c.set(Register::esp,c.get(Register::esp)+2u);\n"
+                 "      c.set_low16("<<r<<",word); }\n";
+        return;
+    }
+    if(op==0xdb) {out<<"    c.fpu.reset();\n"; return;}
+    if(op==0xdf) {out<<"    c.set_low16(Register::eax,c.fpu.status_word());\n"; return;}
+    if(op==0xde) {
+        out<<(p[1]==0xf9?"    c.fpu.divide_pop();\n":"    c.fpu.compare_pop_twice();\n");
+        return;
+    }
+    if(op==0xd9 && p[1]>=0xc0) {
+        if(p[1]==0xe8) out<<"    c.fpu.push({1ull<<63,0x3fff});\n";
+        else if(p[1]==0xee) out<<"    c.fpu.push({});\n";
+        else if(p[1]==0xe0)
+            out<<"    { auto v=c.fpu.st(0); v.sign_exponent^=0x8000; c.fpu.set_st(0,v); }\n";
+        else out<<"    c.fpu.push(c.fpu.st("<<unsigned(p[1]&7)<<"));\n";
+        return;
+    }
+    if(op==0xd9 || (op==0x66 && p[1]==0x87)) {
+        const unsigned skip=op==0x66?1:0;
+        const auto operand=memory_operand(p+skip,length-skip);
+        const auto addr=operand.stack?operand.address:"c.ds_address("+operand.address+", 2u)";
+        if(skip) {
+            const auto r=reg(p[2]>>3);
+            out<<"    { const auto addr="<<addr<<"; const auto word=mem.read16(addr);\n"
+                 "      mem.write16(addr,c.low16("<<r<<")); c.set_low16("<<r<<",word); }\n";
+        } else if((p[1]&0x38)==0x28)
+            out<<"    c.fpu.set_control_word(mem.read16("<<addr<<"));\n";
+        else out<<"    mem.write16("<<addr<<", c.fpu.control_word());\n";
         return;
     }
     if(op==0x0d || op==0x25) {

@@ -259,3 +259,9 @@ In the private Linux probe a harness explicitly entered the routine at object of
 The emitter supports FNINIT, FNSTCW m16 and AND EAX,imm32. Each CpuState owns its x87 state. A synthetic test checks both control words, adjacent bytes and reset tags.
 
 On Linux x64 a standalone probe translated the first 47 bytes at object offset 0x12d6b1 from a private executable. With synthetic flat memory and the detection byte cleared, the probe observed AX = 3 after reading the reset control word and reached the call to object offset 0x12d676. Three nonzero inputs branched to 0x12d6f9 without resetting the FPU. Both exits preserved the saved EDX on the stack. The probe stopped at these boundaries and did not execute the nested detection routine or use a fully relocated game image.
+
+### Nested FPU detection and return
+
+A later private Linux x64 harness manually linked six translated fragments, including the detection routine at object offset 0x148a06. It explicitly pushed and verified guest return addresses. All 16 combinations of two control words, four initial detection bytes and two suppression flags returned with ESP, EBX and EDX restored. With detection enabled and no prior result, the routine distinguished opposite infinities and recorded type 3 in both bytes. This uses synthetic flat memory and standalone fragment entry points. The initializer dispatcher has not yet been connected to this return path.
+
+The emitter now handles the tested x87 stack operations, control word load, status transfer, SAHF, word register pushes and pops, and word memory exchange. FWAIT assumes synchronous execution. FDIVP ST(1),ST(0) uses the finite arithmetic model and additionally handles masked normal division by signed zero. FCOMPP supports canonical normals, zeros and infinities. Unsupported comparisons and unmasked division by zero throw before stack writeback. Deferred exceptions and multiprocessor atomicity are not modeled.

@@ -129,3 +129,37 @@ void apply(State& s,Operation op,unsigned index) {
     s.set_st(0,result);
 }
 }
+
+namespace recomp::x87 {
+void State::divide_pop() {
+    const auto x=st(1),y=st(0);
+    Extended80 result;
+    if(classify(x)==Tag::valid && classify(y)==Tag::zero) {
+        if(!(control_&4)) throw std::domain_error("Unmasked x87 division by zero");
+        const auto sign=(x.sign_exponent^y.sign_exponent)&0x8000;
+        result={top_bit,static_cast<std::uint16_t>(sign|0x7fff)};
+        status_|=4;
+    } else result=calculate(Operation::divide,x,y,control_);
+    set_st(1,result);
+    pop();
+}
+
+void State::compare_pop_twice() {
+    const auto x=st(0),y=st(1);
+    // Canonical normals, signed zeros and infinities have ordered magnitudes.
+    const auto magnitude=[](Extended80 v) {
+        const auto e=v.sign_exponent&0x7fff;
+        if(classify(v)==Tag::special && !(e==0x7fff && v.significand==top_bit))
+            throw std::domain_error("Unsupported x87 comparison");
+        return std::make_pair(e,v.significand);
+    };
+    const auto a=magnitude(x),b=magnitude(y);
+    const bool sx=negative(x),sy=negative(y);
+    const bool equal=a==b && (sx==sy || classify(x)==Tag::zero);
+    const bool less=sx!=sy?sx:(sx?a>b:a<b);
+    status_=static_cast<std::uint16_t>((status_&~0x4700u)|
+        (equal?0x4000u:less?0x0100u:0u));
+    pop();
+    pop();
+}
+}

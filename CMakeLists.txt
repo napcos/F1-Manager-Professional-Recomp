@@ -179,7 +179,9 @@ if(BUILD_TESTING AND NOT CMAKE_CROSSCOMPILING)
         "ff 54 8b fc" --fragment)
     translated_fixture(translated-fpu-control tests/test_fpu_control.cpp
         "d9 3b db e3 d9 3c 24 25 ff 00 00 00 c3")
-    foreach(bad IN ITEMS "db" "d93c" "d9ffc3" "25ff00" "ff14" "ff548b" "ff15000000" "ff13c3" "8ec8c3" "8ed0c3" "8cf0c3" "668e04"
+    translated_fixture(translated-fpu-compare tests/test_fpu_compare.cpp
+        "66 52 9b db e3 d9 e8 d9 e0 d9 ee de f9 d9 c0 d9 e0 de d9 df e0 9e d9 2c 24 66 87 1c 24 66 59 c3")
+    foreach(bad IN ITEMS "668704" "d92c" "def8c3" "dfe1c3" "db" "d93c" "d9ffc3" "25ff00" "ff14" "ff548b" "ff15000000" "ff13c3" "8ec8c3" "8ed0c3" "8cf0c3" "668e04"
         "cd" "66a30102" "a00000" "663d00" "3c" "3d000000"
         "0faf" "660faf04" "6b03" "69c00200" "c00b"
         "66" "66b801" "6681c001" "f6" "66f774" "c1e0" "d3f0c3" "66d1"
