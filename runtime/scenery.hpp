@@ -15,7 +15,13 @@
 //
 // The game gives parts of some backgrounds the colour of the player's team, by
 // changing colours 193 to 250 of its palette. The pictures say where those
-// parts are and how light they are, and the palette says in which colour.
+// parts are and how light they are, and the palette says in which colour. A
+// picture may also have such parts where the game has none, such as the car in
+// the pits: they get the colour that the game used last.
+//
+// On the car with the sponsors the game paints the livery and the places for
+// stickers in the team's colours too. There the large picture stays and only
+// becomes as much lighter or darker as the game made its own.
 //
 // Where the game plays a film in front of a background, the file has a large
 // picture for each of its frames, found in the same way.
@@ -76,11 +82,13 @@ public:
         std::shared_ptr<Art> behind, front, film; // front and film can be null
         Box film_box;                             // in pixels of the game
         const std::uint8_t *visible, *in_front;   // 255 where the layer of "look" shows, and, without the wings, where "front" does
+        const std::uint8_t* shift;                // how much darker the team's colours of "behind" are, from no_shift, or null
         bool icons;                               // whether there are any
         unsigned lit;                             // a bit for each of them
         int brightness;                           // 256 for that of the pictures
         const std::array<std::array<int, 3>, 256>* team; // its colours
     };
+    static constexpr int no_shift = 128;
     void leave_unscaled() { unscaled_ = true; }
     Layers layers() const; // when found(); valid until the next look
     // What the icons look like: rows of three values, see scale_icons. They
@@ -135,9 +143,11 @@ private:
     std::shared_ptr<Scaled> frame_art_;
     int brightness_ = 0;                         // 256 for that of the picture
     std::array<std::array<int, 3>, 256> team_{}; // from light to dark
+    std::array<std::array<int, 3>, 256> last_team_{}; // the same as the game last gave it, at full brightness
     Counted counted_, over_counted_;             // of current_ and over_
     std::vector<std::uint8_t> drawn_;            // whether the game drew something here, for each of its pixels
     std::vector<std::uint8_t> in_front_;         // 255 where over_ shows
+    std::vector<std::uint8_t> shift_;            // see Layers
     std::vector<std::uint8_t> visible_;          // the same for the layer
     std::array<bool, icon_count> on_{};          // icons the game has lit
     struct {
