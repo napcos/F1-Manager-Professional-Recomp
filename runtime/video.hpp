@@ -12,5 +12,5 @@ bool bios_call(Registers& r);                          // INT 10h; false when no
 bool real_bios_call(std::uint32_t& eax, std::uint32_t& ebx, std::uint32_t& ecx, std::uint32_t& edx,
                     std::uint32_t buffer);
 bool read_port(std::uint32_t port, std::uint32_t& value);
-bool write_port(std::uint32_t port, std::uint32_t value);
+bool write_port(std::uint32_t port, std::uint32_t size, std::uint32_t value);
 }

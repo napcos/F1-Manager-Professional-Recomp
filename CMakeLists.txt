@@ -45,11 +45,12 @@ target_sources(guest_link INTERFACE $<TARGET_OBJECTS:guest_entry>)
 target_link_libraries(guest_link INTERFACE Threads::Threads)
 if(MSVC)
     target_link_options(guest_link INTERFACE
-        /BASE:0x10000000 /DYNAMICBASE:NO /FIXED /HIGHENTROPYVA:NO /INCREMENTAL:NO)
+        /BASE:0x10000000 /DYNAMICBASE:NO /FIXED /HIGHENTROPYVA:NO /INCREMENTAL:NO
+        /SECTION:cseg01,ERW /SECTION:cseg02,ERW)
 else()
     target_compile_options(guest_entry PRIVATE $<$<COMPILE_LANGUAGE:CXX>:-fno-pie;-Wall;-Wextra>)
     target_compile_options(guest_link INTERFACE $<$<COMPILE_LANGUAGE:CXX>:-fno-pie>)
-    target_link_options(guest_link INTERFACE -no-pie)
+    target_link_options(guest_link INTERFACE -no-pie -Wl,--no-warn-rwx-segments)
 endif()
 
 # Stands in for DOS and the PC hardware. Always built, so CI compiles it.

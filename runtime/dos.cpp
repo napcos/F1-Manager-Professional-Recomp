@@ -307,7 +307,7 @@ extern "C" std::uint32_t X86_InPortProcedure(std::uint32_t port, std::uint32_t s
 }
 
 extern "C" void X86_OutPortProcedure(std::uint32_t port, std::uint32_t size, std::uint32_t value) {
-    if (video::write_port(port, value) || interrupts::write_port(port, value)) return;
+    if (video::write_port(port, size, value) || interrupts::write_port(port, value)) return;
     std::fprintf(stderr, "Unsupported write of %X to port %03X (%u bytes)\n", value, port, size);
     std::exit(3);
 }

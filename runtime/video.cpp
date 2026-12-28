@@ -23,6 +23,10 @@ constexpr Mode modes[] = {
 std::vector<std::uint8_t> memory(memory_size);
 const Mode* mode = nullptr; // null in text mode
 std::uint32_t bank = 0, pitch = 0, first_byte = 0;
+std::uint32_t lines = 0; // visible ones; mode 13h can be switched to 400
+bool planar = false;     // mode 13h unchained: each address holds 4 pixels
+std::uint8_t sequencer[8], graphics[16], crtc[32], loaded[bank_size];
+unsigned sequencer_index = 0, graphics_index = 0, crtc_index = 0;
 std::uint8_t palette[768] = {};
 unsigned palette_read = 0, palette_write = 0;
 bool blank = false;
@@ -38,13 +42,43 @@ const Mode* find_mode(std::uint32_t number) {
 
 std::uint32_t bytes_per_pixel(const Mode& m) { return (m.bits + 7u) / 8; }
 
-void save_window() { std::memcpy(&memory[bank * bank_size], guest_pointer(window), bank_size); }
+unsigned lowest_plane() {
+    unsigned plane = 0;
+    while (plane < 3 && !(sequencer[2] >> plane & 1)) ++plane;
+    return plane;
+}
+
+// In planar modes the window shows one plane. When several are written at
+// once, bytes that changed go to all of them.
+void save_window() {
+    const auto* from = guest_pointer(window);
+    if (!planar) {
+        std::memcpy(&memory[bank * bank_size], from, bank_size);
+        return;
+    }
+    for (std::uint32_t at = 0; at < bank_size; ++at) {
+        if (from[at] == loaded[at]) continue;
+        for (unsigned plane = 0; plane < 4; ++plane)
+            if (sequencer[2] >> plane & 1) memory[at * 4 + plane] = from[at];
+        loaded[at] = from[at];
+    }
+}
+
+void load_window() {
+    if (planar) {
+        const auto plane = lowest_plane();
+        for (std::uint32_t at = 0; at < bank_size; ++at) loaded[at] = memory[at * 4 + plane];
+        std::memcpy(guest_pointer(window), loaded, bank_size);
+    } else {
+        std::memcpy(guest_pointer(window), &memory[bank * bank_size], bank_size);
+    }
+}
 
 void select_bank(std::uint32_t wanted) {
     if (wanted == bank) return;
     save_window();
     bank = wanted;
-    std::memcpy(guest_pointer(window), &memory[bank * bank_size], bank_size);
+    load_window();
 }
 
 void set_mode(const Mode* wanted, bool clear) {
@@ -55,7 +89,15 @@ void set_mode(const Mode* wanted, bool clear) {
     first_byte = 0;
     if (clear) std::fill(memory.begin(), memory.end(), std::uint8_t{0});
     bank = 0;
-    std::memcpy(guest_pointer(window), memory.data(), bank_size);
+    lines = mode ? mode->height : 0;
+    planar = false;
+    sequencer[2] = 15;
+    sequencer[4] = 14; // chained
+    graphics[5] = 0x40;
+    graphics[6] = 5;
+    crtc[9] = 0x41; // every line twice
+    crtc[12] = crtc[13] = 0;
+    load_window();
 }
 
 void put16(std::uint8_t* p, std::uint32_t v) {
@@ -115,11 +157,11 @@ void mode_info(const Mode& m, std::uint8_t* info) {
 std::vector<std::uint8_t> picture() {
     save_window();
     const std::uint32_t row = (mode->width * 3u + 3) & ~3u;
-    std::vector<std::uint8_t> out(row * mode->height);
+    std::vector<std::uint8_t> out(row * lines);
     if (blank) return out;
     const auto size = bytes_per_pixel(*mode);
-    for (std::uint32_t y = 0; y < mode->height; ++y) {
-        auto* to = &out[(mode->height - 1 - y) * row];
+    for (std::uint32_t y = 0; y < lines; ++y) {
+        auto* to = &out[(lines - 1 - y) * row];
         for (std::uint32_t x = 0; x < mode->width; ++x, to += 3) {
             const auto at = (first_byte + y * pitch + x * size) % memory_size;
             if (size == 1) {
@@ -144,7 +186,7 @@ void write_screenshot() {
     put32(header + 10, sizeof header);
     put32(header + 14, 40);
     put32(header + 18, mode->width);
-    put32(header + 22, mode->height);
+    put32(header + 22, lines);
     put16(header + 26, 1);
     put16(header + 28, 24);
     if (auto* f = std::fopen(screenshot_path.c_str(), "wb")) {
@@ -241,6 +283,12 @@ bool video::bios_call(Registers& r) { return real_bios_call(r.eax, r.ebx, r.ecx,
 
 bool video::read_port(std::uint32_t port, std::uint32_t& value) {
     switch (port) {
+    case 0x3c4: value = sequencer_index; return true;
+    case 0x3c5: value = sequencer[sequencer_index]; return true;
+    case 0x3ce: value = graphics_index; return true;
+    case 0x3cf: value = graphics[graphics_index]; return true;
+    case 0x3d4: value = crtc_index; return true;
+    case 0x3d5: value = crtc[crtc_index]; return true;
     case 0x3c9:
         value = palette[palette_read];
         palette_read = (palette_read + 1) % sizeof palette;
@@ -254,8 +302,30 @@ bool video::read_port(std::uint32_t port, std::uint32_t& value) {
     return false;
 }
 
-bool video::write_port(std::uint32_t port, std::uint32_t value) {
+bool video::write_port(std::uint32_t port, std::uint32_t size, std::uint32_t value) {
+    if (size == 2) return write_port(port, 1, value & 0xff) && write_port(port + 1, 1, value >> 8 & 0xff);
+    const auto byte = static_cast<std::uint8_t>(value);
     switch (port) {
+    case 0x3c4: sequencer_index = value & 7; return true;
+    case 0x3ce: graphics_index = value & 15; return true;
+    case 0x3d4: crtc_index = value & 31; return true;
+    case 0x3c5:
+        if (sequencer[sequencer_index] == byte) return true;
+        save_window();
+        sequencer[sequencer_index] = byte;
+        planar = mode && mode->number == 0x13 && !(sequencer[4] & 8);
+        load_window();
+        return true;
+    case 0x3cf:
+        graphics[graphics_index] = byte;
+        if (graphics_index == 5 && value & 3) std::fprintf(stderr, "VGA write mode %u is not emulated\n", value & 3);
+        return true;
+    case 0x3d5:
+        crtc[crtc_index] = byte;
+        if (!mode || mode->number != 0x13) return true;
+        lines = crtc[9] & 0x1f ? 200 : 400;
+        first_byte = (crtc[12] << 8 | crtc[13]) * 4u;
+        return true;
     case 0x3c6: return true;
     case 0x3c7: palette_read = (value & 0xff) * 3; return true;
     case 0x3c8: palette_write = (value & 0xff) * 3; return true;

@@ -18,7 +18,11 @@ foreach(segment IN LISTS segments)
         message(FATAL_ERROR "near-jumps failed on ${segment}")
     endif()
 endforeach()
-file(COPY "${DIR}/sr/program.asm" DESTINATION "${DIR}")
+# The original keeps some variables among its code, so the code is writable.
+# The Windows linker gets the same through /SECTION.
+file(READ "${DIR}/sr/program.asm" program)
+string(REPLACE "alloc exec nowrite" "alloc exec write" program "${program}")
+file(WRITE "${DIR}/program.asm" "${program}")
 
 execute_process(COMMAND "${NASM}" -f${FORMAT} -O1 -w+orphan-labels -w-number-overflow
         "-I${INCLUDE}/" "-I${MACROS}/" program.asm -o "${OBJECT}"
