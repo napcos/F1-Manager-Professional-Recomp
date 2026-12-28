@@ -48,11 +48,12 @@ Address32 open_config(CpuState& c,GuestMemory& m,std::size_t) {
     return answer(c,handle);
 }
 // DOS handles never become host paths. The optional CLI input is loaded once.
-Bytes config;
+Bytes config,version;
 unsigned config_checks=0;
+template<Address32 Path>
 Address32 open_input(CpuState& c,GuestMemory& m,std::size_t) {
     const auto sp=c.get(Register::esp);
-    require(m.read32(sp+4)==0x180289 && m.read32(sp+8)==0x200 &&
+    require(m.read32(sp+4)==Path && m.read32(sp+8)==0x200 &&
             !m.read32(sp+12) && !m.read32(sp+16),"Unexpected input open");
     m.write32(0x430000+20,0x201);
     return answer(c,5);
@@ -66,13 +67,15 @@ Address32 unbuffered(CpuState& c,GuestMemory& m,std::size_t) {
 }
 struct Input {
     const Bytes& data;
-    unsigned cursor=0,seeks=0,closes=0;
+    unsigned cursor=0,seeks=0,closes=0,reads=0;
     bool service(CpuState& s,GuestMemory& m,const GuestInterrupt& e) {
         if(e.vector!=0x21 || s.get(Register::ebx)!=5 || closes) return false;
         switch(s.high8(Register::eax)) {
         case 0x3f: {
             const auto length=s.get(Register::ecx);
-            require(length && length<=data.size()-cursor,"Unexpected read length");
+            const auto expected=data.size()==28?28u:reads?10u:4u;
+            require(length==expected && length<=data.size()-cursor,"Unexpected read length");
+            ++reads;
             m.write(s.get(Register::edx),Bytes(data.begin()+cursor,data.begin()+cursor+length));
             cursor+=length;
             s.set(Register::eax,length);
@@ -328,7 +331,7 @@ void run(const std::vector<Image>& images,unsigned ticks,unsigned entries,
     if(stop) return;
     c.es_window={16,0,0xffffffff};
     table.at(0x1266f)=read_config;
-    table.at(0x13c8da)=open_input;
+    table.at(0x13c8da)=open_input<0x180289>;
     table.at(0x129920)=allocate;
     table.emplace(0x13c812,unbuffered);
     if(absent) {
@@ -347,31 +350,42 @@ void run(const std::vector<Image>& images,unsigned ticks,unsigned entries,
         }
         throw std::runtime_error("Missing null stream checkpoint");
     }
-    struct ConfigComplete {};
-    table.emplace(0x12019,[](CpuState&,GuestMemory&,std::size_t)->Address32 {throw ConfigComplete{};});
-    table.emplace(0x126c0,unexpected);
-    Input input{config};
+    struct VersionComplete {};
+    Input cfg{config},info{version};
+    bool reading_version=false;
+    table.emplace(0x126c0,[](CpuState&,GuestMemory&,std::size_t)->Address32 {throw VersionComplete{};});
     try {
-        dispatch(table,0x1266f,c,m,300,500,[&](CpuState& s,const GuestInterrupt& e) {
-            return input.service(s,m,e);
+        dispatch(table,0x1266f,c,m,600,500,[&](CpuState& s,const GuestInterrupt& e) {
+            if(reading_version) return info.service(s,m,e);
+            const auto handled=cfg.service(s,m,e);
+            if(cfg.closes) {
+                table.at(0x13c8da)=open_input<0x18018f>;
+                reading_version=true;
+            }
+            return handled;
         });
-        throw std::runtime_error("Missing configuration checkpoint");
-    } catch(const ConfigComplete&) {}
-    require(input.closes==1 && m.read32(0x2c2be8)==head,"Configuration stream leak");
-    require(m.read(0x1b49f4,28)==config && m.read(0x1b49d8,28)==config,
-            "Configuration bytes or copy mismatch");
-    require(m.read32(0x292b2c)==0x292b4c && m.read32(saved_sp-4)==0x126c0,"Configuration return");
+        throw std::runtime_error("Missing version checkpoint");
+    } catch(const VersionComplete&) {}
+    require(m.read(0x1b49f4,28)==config && m.read(0x1b49d8,28)==config &&
+            m.read32(0x292b2c)==0x292b4c,"Configuration copy mismatch");
+    require(cfg.closes==1 && info.closes==1 && info.reads==2 && m.read32(0x2c2be8)==head,
+            "Input stream leak or missing version data");
+    require(m.read(0x1aba48,4)==Bytes(version.begin(),version.begin()+4) &&
+            m.read(0x1aba68,10)==Bytes(version.begin()+4,version.end()) &&
+            !m.read8(0x1aba4d) && !m.read8(0x1aba73),"Version or date mismatch");
+    require(c.get(Register::esp)==saved_sp && c.get(Register::ebp)==frame,"Version stack mismatch");
     ++config_checks;
-
-
 }
 }
 
 int main(int argc,char** argv) try {
-    if(argc<2 || argc>3) return 2;
-    if(argc==3) config=recomp::read_file(argv[2]);
+    if(argc<2 || argc>4) return 2;
+    if(argc>=3) config=recomp::read_file(argv[2]);
     else for(unsigned i=0;i<28;++i) config.push_back(static_cast<std::uint8_t>(i*13+1));
     require(config.size()==28,"Expected 28-byte F1.CFG");
+    if(argc==4) version=recomp::read_file(argv[3]);
+    else version={'9','.','8','7','3','1','.','1','2','.','2','0','0','1'};
+    require(version.size()==14,"Expected 14-byte VERSION.INF");
     const auto images=initializer_images(argv[1]);
     const Arguments cases[]={{"",{}},{"A",{"A"}},{"abcd ef",{"abcd","ef"}},
         {"  one \"two words\"  three",{"one","two words","three"}},
@@ -395,7 +409,7 @@ int main(int argc,char** argv) try {
                                     ++passed;
                                 }
     require(config_checks==2496,"Unexpected configuration coverage");
-    std::cout<<passed<<" cases passed option and memory checks, "<<config_checks<<" configuration copies\n";
+    std::cout<<passed<<" cases passed option and memory checks, "<<config_checks<<" configuration and version reads through 0x126c0\n";
 } catch(const std::exception& e) {
     std::cerr<<e.what()<<'\n';
     return 1;

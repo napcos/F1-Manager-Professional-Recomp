@@ -4,7 +4,7 @@ Independent static recompilation research project targeting native Linux and Win
 
 ## Progress
 
-**Status** — The initial eleven startup fragments from a privately supplied LE executable ran as compiled C++17 on Linux x64 with simulated DOS, DOS/4G and DPMI responses. An explicitly bound DS save slot allowed the ninth fragment to reach offset 482 with read-only code. A separate restore probe recovered DS. A separate native probe now runs all nine entries, verifies the caller state and reaches the application at 0x1251c through temporary cleanup, configuration stream loops and startup option parsing. CI uses synthetic inputs only. No playable game build exists.
+**Status** — The initial eleven startup fragments from a privately supplied LE executable ran as compiled C++17 on Linux x64 with simulated DOS, DOS/4G and DPMI responses. An explicitly bound DS save slot allowed the ninth fragment to reach offset 482 with read-only code. A separate restore probe recovered DS. A separate native probe now runs all nine entries, verifies the caller state and reaches the application at 0x1251c through startup options, configuration and version reads. CI uses synthetic inputs only. No playable game build exists.
 
 | Milestone | Progress |
 |---|---:|
@@ -318,7 +318,7 @@ The DOS interrupt handler accepts six specific temporary-file pointers in sequen
 
 ### Configuration stream loops
 
-The probe checks guest state at 0x12592 after twenty binary read-open attempts for the same configuration path and twenty calls to the stream close wrapper. The translated code parses the mode, allocates and recycles stream records, checks the active list and issues DOS position and close requests. The harness simulates low-level open, the device query, the heap and DOS responses. No configuration data is read from the host.
+The probe checks guest state at 0x12592 after twenty binary read-open attempts for the same configuration path and twenty calls to the stream close wrapper. The translated code parses the mode, allocates and recycles stream records, checks the active list and issues DOS position and close requests. The harness simulates low-level open, the device query, the heap and DOS responses. These preliminary loops do not read configuration bytes.
 
 Limits of 0, 15 and 20 successful opens exercise failure, partial success and full success. The probe checks the result array, two position requests per valid handle, handle close order, descriptor state, restoration of the active list head and the guest stack. The next instruction starts checking the command-line argument count.
 
@@ -334,4 +334,14 @@ The guest still queries memory with NORAMCHECK. The probe supplies a simulated r
 
 The optional probe accepts a second argument pointing to a local 28-byte F1.CFG. Without it, the probe uses a deterministic synthetic input. The original guest open and read wrappers run with simulated low-level open, unbuffered stream setup and DOS file services. Guest path strings cannot open host files.
 
-Of the 3,840 cases, 2,496 pass the memory guard. These read 28 bytes, close the stream, execute seven standalone MOVSD instructions and compare both guest copies with the supplied bytes. The checkpoint is the call to 0x12019. An extra simulated open failure reaches the read wrapper with a null stream. The probe stops before dereferencing it. This does not establish that the original game can recover from a missing file.
+Of the 3,840 cases, 2,496 pass the memory guard. These read 28 bytes, close the stream, execute seven standalone MOVSD instructions and compare both guest copies with the supplied bytes. The guest then calls 0x12019 to load the version information. An extra simulated open failure reaches the read wrapper with a null stream. The probe stops before dereferencing it. This does not establish that the original game can recover from a missing file.
+
+### Version and date
+
+To test the two data files from your installation, run the private probe with explicit paths after building it for the same executable.
+
+```sh
+build/probe/initializer-probe /path/to/F1.EXE /path/to/save/F1.CFG /path/to/save/VERSION.INF
+```
+
+The optional third input must be exactly 14 bytes. Without it, a synthetic version and date are used. The translated code requests four bytes and then ten bytes from the same simulated DOS handle. The probe checks both fields, the two zero writes, stream closure and stack restoration at 0x126c0. This is the checkpoint before the startup banner. File data comes from explicit local inputs or synthetic fixtures. Guest-selected paths are never used for host filesystem access.
