@@ -184,7 +184,7 @@ int main() {
     for (int y = 200; y < 300; ++y)
         for (int x = 250; x < 390; ++x) {
             const bool body = x >= 290 && x < 350 && y >= 220 && y < 280, hole = x >= 310 && x < 330 && y >= 240 && y < 260;
-            person[static_cast<std::size_t>(y * width + x)] = body && !hole ? 22 : 17;
+            person[static_cast<std::size_t>(y * width + x)] = body && !hole ? 22 : 19;
         }
     look(person);
     const auto around = shown(220, 200);

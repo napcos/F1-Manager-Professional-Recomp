@@ -297,17 +297,24 @@ namespace {
 void find_patches(const std::vector<std::uint8_t>& picture, const std::array<std::uint8_t, 768>& palette, const std::uint8_t* pixels,
                   int most, std::vector<std::uint8_t>& same) {
     constexpr int w = Scenery::game_width, h = Scenery::game_height;
+    constexpr int bottom = 440;            // the bar below has only writing on it
+    constexpr int most_lighter = 15;       // mostly these pieces are darker, from shadows
+    constexpr int most_other = 12;         // how much of the difference is not from being darker or lighter
     // Of the pixels around, because both are mixed from dots, but not the same ones.
-    // Mostly these pieces are darker, from shadows: what is lighter is soon something else.
-    const int most_lighter = std::min(most, 15);
     const auto alike = [&](int x, int y) {
-        int off[3] = {}, count = 0;
+        int now[3] = {}, usual[3] = {}, count = 0;
         for (int v = std::max(y - 1, 0); v <= std::min(y + 1, h - 1); ++v)
             for (int u = std::max(x - 1, 0); u <= std::min(x + 1, w - 1); ++u, ++count) {
                 const auto at = static_cast<std::size_t>(v * w + u);
-                for (std::size_t c = 0; c < 3; ++c) off[c] += palette[pixels[at] * std::size_t{3} + c] - palette[picture[at] * std::size_t{3} + c];
+                for (std::size_t c = 0; c < 3; ++c) now[c] += palette[pixels[at] * std::size_t{3} + c], usual[c] += palette[picture[at] * std::size_t{3} + c];
             }
-        return std::all_of(std::begin(off), std::end(off), [&](int o) { return o <= most_lighter * count && o >= -most * count; });
+        const int light = now[0] + now[1] + now[2], usual_light = std::max(usual[0] + usual[1] + usual[2], 1);
+        for (int c = 0; c < 3; ++c) {
+            const int more = now[c] - usual[c];
+            if (more > std::min(most, most_lighter) * count || more < -most * count) return false;
+            if (std::abs(now[c] - static_cast<int>(std::int64_t{usual[c]} * light / usual_light)) > most_other * count) return false;
+        }
+        return true;
     };
     std::vector<std::uint8_t> seen(same.size());
     std::vector<int> next;
@@ -316,7 +323,7 @@ void find_patches(const std::vector<std::uint8_t>& picture, const std::array<std
         const auto at = static_cast<std::size_t>(y * w + x);
         if (seen[at]) return;
         seen[at] = 1;
-        if (same[at] || alike(x, y)) next.push_back(y * w + x);
+        if (same[at] || (y < bottom && alike(x, y))) next.push_back(y * w + x);
     };
     for (int x = 0; x < w; ++x) visit(x, 0), visit(x, h - 1);
     for (int y = 0; y < h; ++y) visit(0, y), visit(w - 1, y);
