@@ -5,6 +5,8 @@ if(NOT CMAKE_SIZEOF_VOID_P EQUAL 8)
     message(FATAL_ERROR "A 64-bit x86 compiler is required.")
 endif()
 set(CMAKE_CXX_EXTENSIONS OFF)
+# So that the programs need no Visual C++ redistributable.
+set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
 if(MINGW)
     add_link_options(-static) # so that the programs need no MinGW DLLs
 endif()
