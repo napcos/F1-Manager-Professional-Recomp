@@ -14,6 +14,7 @@
 #include <cstring>
 #include <ctime>
 #include <string>
+#include <thread>
 #include <vector>
 
 namespace {
@@ -308,6 +309,19 @@ void dpmi_call(Registers& r) {
     }
 }
 
+// Not real interrupts: the replacement for the C library's delay() in
+// hints/f1 uses them. The original timed a loop of DOS calls.
+void delay_call(std::uint32_t number, Registers& r) {
+    using Clock = std::chrono::steady_clock;
+    static Clock::time_point end;
+    if (number == 0x100) {
+        end = Clock::now() + std::chrono::milliseconds(r.eax);
+        return;
+    }
+    r.eax = Clock::now() < end;
+    if (r.eax) std::this_thread::sleep_for(std::chrono::milliseconds(1));
+}
+
 void multiplex_call(Registers& r) {
     switch (word(r.eax)) {
     case 0x1500:
@@ -331,8 +345,9 @@ void dos::start(Files& source, bool trace) {
 // noexcept: an exception cannot unwind through converted code.
 extern "C" void X86_InterruptProcedure(std::uint32_t number, std::uint32_t frame) noexcept {
     auto& r = *guest_pointer<Registers>(frame);
-    if (tracing && high(r.eax) != 0x2c && word(r.eax) != 0x4f05) std::fprintf(stderr, "int %02X eax=%08X ebx=%08X ecx=%08X edx=%08X\n", number, r.eax, r.ebx, r.ecx, r.edx);
+    if (tracing && number != 0x101 && high(r.eax) != 0x2c && word(r.eax) != 0x4f05) std::fprintf(stderr, "int %02X eax=%08X ebx=%08X ecx=%08X edx=%08X\n", number, r.eax, r.ebx, r.ecx, r.edx);
     if (number == 0x21) return dos_call(r);
+    if (number == 0x100 || number == 0x101) return delay_call(number, r);
     if (number == 0x31) return dpmi_call(r);
     if (number == 0x33 && input::mouse_call(r)) return;
     if (number == 0x10 && video::bios_call(r)) return;

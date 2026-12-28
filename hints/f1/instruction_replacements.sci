@@ -32,6 +32,12 @@ loc_13A8FD,2,db 0xeb, 2 ; skip the next two bytes
 loc_13A927,2,a32 jecxz loc_13A934
 loc_13A932,2,db 0xeb, 2 ; skip the next two bytes
 loc_13AC1D,2,fprem
+loc_13CE2F,1,mov dword [loc_2C2BEC], 1000|RET ; delay() counted DOS calls per second; one per millisecond now
+loc_13CE83,2,mov r9d, 0x100|CALL x86_int ; delay(): start waiting eax milliseconds
+loc_13CE89,2,nop
+loc_13CE8B,2,mov r9d, 0x101|CALL x86_int ; delay(): still waiting?
+loc_13CE8D,2,test eax, eax
+loc_13CE8F,1,nop
 loc_13D21B,3,mov eax, 0xffffffff
 loc_13D432,3,mov eax, 0xffffffff
 loc_13E4E2,10,mov [guest_int_number], esi ; int386x picks a stub by number
