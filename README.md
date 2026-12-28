@@ -26,8 +26,10 @@ Press **F10** at any time. The game stands still while the menu is open.
 
 - **Salva partita / Carica partita**: six places, in any screen of the game. These are separate from the game's own saves, which still work.
 - **Schermo**: window or full screen, size of the window, and the shape of the picture: widescreen (see below), the original 4:3, or stretched to fill the window. The game itself still draws 640x480.
-- **Filtro**, in the same place: how that picture is enlarged. *HD* removes the dots of the 256-colour palette and keeps edges sharp; it runs on other processor cores than the game. *Morbido* only blends pixels, *Nessuno* shows them as squares.
+- **Filtro**, in the same place: how that picture is enlarged. *HD* removes the dots of the 256-colour palette and keeps edges sharp. *Morbido* only blends pixels, *Nessuno* shows them as squares.
 - **Esci dal gioco**: with or without saving first.
+
+The page **Schermo** also says what draws the window: Vulkan with the name of the graphics card, or the processor.
 
 Saves and settings are in `f1-data/menu` next to the program. A save holds the memory of the running program, so it only fits the same conversion of the game: a build with different hints in `hints/f1`, and on Windows any other build, may refuse it. Linux and Windows saves cannot be exchanged.
 
@@ -36,6 +38,14 @@ Saves and settings are in `f1-data/menu` next to the program. A save holds the m
 With a file `f1-hd.dat` next to the program, the backgrounds appear in high definition and fill a wide screen. The game still draws its own picture: where that shows a known background, the large one is used instead, and what the game draws on it stays visible. Areas in the colour of the player's team keep changing with the team, films such as the milling machine in the factory have large frames, and the notification icons move to the corner of the wide screen. Screens that are not in the file look as before.
 
 The file holds graphics made from those of the game, so it is not in this repository and must not be published. `tools/hd/pack.py` makes it from a folder of pictures and describes that folder.
+
+## Drawing
+
+The window is drawn by the graphics card through Vulkan, on a thread of its own, so the game does not wait for it. The program finds the Vulkan library of the system when it starts and prints which card it uses. On Linux that needs the Vulkan driver of the card (on Arch Linux `vulkan-radeon`, `vulkan-intel` or `nvidia-utils`), and nothing more to build it.
+
+Without Vulkan, or when it stops working, the processor makes the same picture, which is much slower with the HD filter in a large window. `--no-vulkan` chooses that on purpose.
+
+`runtime/gpu.cpp` draws, with the shaders in `runtime/shaders`. They are compiled into `spirv.inc`, which is in the repository: run `runtime/shaders/compile.sh` after changing one. They do the same as `runtime/upscale.cpp` and `Scenery::blend`, which are for computers without Vulkan: keep both alike.
 
 ## How it works
 
@@ -154,7 +164,7 @@ The result is `build-windows/f1.exe`. Copy that one file to the Windows PC; it n
 
 ### Options and tools
 
-`--trace` prints every DOS call. `--screenshot file.bmp` keeps saving the picture. `--record file.wav` saves the sound instead of playing it. With `--screenshot`, the game also runs where there is no desktop.
+`--no-vulkan` draws without the graphics card, and `--slow-vulkan` accepts a Vulkan driver that is itself a program, such as Mesa's llvmpipe, for tests. `--trace` prints every DOS call. `--screenshot file.bmp` keeps saving the picture. `--record file.wav` saves the sound instead of playing it. With `--screenshot`, the game also runs where there is no desktop.
 
 With `-DF1_TOOLS_ONLY=ON`, only the tools, the runtime and the tests are built, without an ISO. The tests convert, assemble, link and run a tiny DOS program made for the purpose, so they need no game file.
 
@@ -162,4 +172,4 @@ With `-DF1_TOOLS_ONLY=ON`, only the tools, the runtime and the tests are built, 
 
 ## Third-party code
 
-See `third_party/sr/README.md` for the origin and licenses of SR and udis86. The menu uses stb_truetype and the high-definition backgrounds use stb_image, both from [stb](https://github.com/nothings/stb) (public domain or MIT). The menu's font is [Barlow Condensed](https://github.com/jpt/barlow) (SIL Open Font License, in `third_party/barlow/OFL.txt`).
+See `third_party/sr/README.md` for the origin and licenses of SR and udis86, and `third_party/vulkan/README.md` for the Vulkan headers. The menu uses stb_truetype and the high-definition backgrounds use stb_image, both from [stb](https://github.com/nothings/stb) (public domain or MIT). The menu's font is [Barlow Condensed](https://github.com/jpt/barlow) (SIL Open Font License, in `third_party/barlow/OFL.txt`).

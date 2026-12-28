@@ -166,6 +166,19 @@ int main() {
         for (int x = 20; x < width - 20; ++x) now[static_cast<std::size_t>(y * width + x)] = pictures[0][static_cast<std::size_t>(y * width + x)];
     look(now);
     if (scenery.found()) return 10;
+
+    // Unscaled, for the graphics card.
+    Scenery other(file);
+    other.leave_unscaled();
+    look(pictures[0]);
+    const auto expected = layer;
+    other.look(pictures[0].data(), palette.data(), {}, place, share, layer);
+    if (!other.found() || layer != expected) return 11;
+    const auto layers = other.layers();
+    if (!layers.behind || layers.front || layers.film || layers.icons || layers.behind->width != 107 || layers.behind->height != 60) return 12;
+    const auto& colours = layers.behind->colours;
+    if (colours.size() != 107 * 60 * 4 || colours[0] != 0x20 || colours[1] != 0x40 || colours[2] != 0x60) return 13;
+    if (std::any_of(layers.visible, layers.visible + (width + 2 * place.wing_units()) * height, [](auto v) { return v != 0; })) return 14;
     std::filesystem::remove(file);
     std::puts("scenery: ok");
     return 0;

@@ -64,10 +64,10 @@ endif()
 
 # Stands in for DOS and the PC hardware. Always built, so CI compiles it.
 add_library(runtime OBJECT runtime/main.cpp runtime/canvas.cpp runtime/divide.cpp runtime/dos.cpp runtime/drivers.cpp
-    runtime/files.cpp runtime/input.cpp runtime/memory.cpp runtime/menu.cpp runtime/scenery.cpp runtime/snapshot.cpp runtime/sound.cpp
+    runtime/files.cpp runtime/gpu.cpp runtime/input.cpp runtime/memory.cpp runtime/menu.cpp runtime/scenery.cpp runtime/snapshot.cpp runtime/sound.cpp
     runtime/upscale.cpp runtime/video.cpp runtime/window.cpp runtime/font.asm
     ${sr_asm}/asm_int.asm ${sr_asm}/asm_inout.asm)
-target_include_directories(runtime PRIVATE include runtime ${sr_asm} third_party/stb third_party/barlow)
+target_include_directories(runtime PRIVATE include runtime ${sr_asm} third_party/stb third_party/barlow third_party/vulkan)
 set_source_files_properties(runtime/font.asm PROPERTIES
     OBJECT_DEPENDS "${PROJECT_SOURCE_DIR}/third_party/barlow/BarlowCondensed-SemiBold.ttf")
 if(NOT WIN32)

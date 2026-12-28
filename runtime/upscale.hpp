@@ -6,6 +6,7 @@
 #include <memory>
 #include <vector>
 
+// For computers without Vulkan; gpu.hpp does the same with the graphics card.
 // Enlarges the game's picture on threads of its own, so that the game does not
 // wait for it. It first smooths out the dots with which the game mixes colours
 // from its palette of 256, then enlarges along edges instead of across them,

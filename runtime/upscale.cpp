@@ -324,11 +324,12 @@ struct Upscaler::Work {
         }
         if (next.wing && !(scenery && scenery->found())) {
             Picture wide = next;
-            wide.width += 2 * place.wing_units();
+            const int side = (next.wing * next.width + next.wanted_width / 2) / next.wanted_width;
+            wide.width += 2 * side;
             wide.pixels.assign(wide.row() * static_cast<std::size_t>(height), 0);
             for (int y = 0; y < height; ++y)
                 std::copy_n(&next.pixels[static_cast<std::size_t>(y) * next.row()], next.width * 3,
-                            &wide.pixels[static_cast<std::size_t>(y) * wide.row() + static_cast<std::size_t>(place.wing_units()) * 3]);
+                            &wide.pixels[static_cast<std::size_t>(y) * wide.row() + static_cast<std::size_t>(side) * 3]);
             next = std::move(wide);
         }
         next.wanted_width += 2 * next.wing;
