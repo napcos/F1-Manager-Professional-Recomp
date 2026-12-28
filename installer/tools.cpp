@@ -39,8 +39,7 @@ std::string messages(const fs::path& log) {
 #ifdef _WIN32
 // Returns the exit code. The arguments are plain words.
 int wait_for(const std::vector<std::string>& arguments, const fs::path& folder, const fs::path& log, const std::atomic<bool>& cancel) {
-    std::wstring program(32768, L'\0');
-    program.resize(GetModuleFileNameW(nullptr, program.data(), static_cast<DWORD>(program.size())));
+    const auto program = tools::own_program().wstring();
     std::wstring line = L"\"" + program + L"\"";
     for (const auto& argument : arguments) line += L" " + std::wstring(argument.begin(), argument.end());
 
@@ -66,7 +65,7 @@ int wait_for(const std::vector<std::string>& arguments, const fs::path& folder, 
 #else
 int wait_for(const std::vector<std::string>& arguments, const fs::path& folder, const fs::path& log, const std::atomic<bool>& cancel) {
     // Everything is prepared before fork, after which little is allowed.
-    const auto program = fs::read_symlink("/proc/self/exe").string();
+    const auto program = tools::own_program().string();
     std::vector<char*> words{const_cast<char*>(program.c_str())};
     for (const auto& argument : arguments) words.push_back(const_cast<char*>(argument.c_str()));
     words.push_back(nullptr);
@@ -88,6 +87,16 @@ int wait_for(const std::vector<std::string>& arguments, const fs::path& folder, 
     }
     return WIFEXITED(status) ? WEXITSTATUS(status) : -1;
 }
+#endif
+}
+
+fs::path tools::own_program() {
+#ifdef _WIN32
+    std::wstring path(32768, L'\0');
+    path.resize(GetModuleFileNameW(nullptr, path.data(), static_cast<DWORD>(path.size())));
+    return path;
+#else
+    return fs::read_symlink("/proc/self/exe");
 #endif
 }
 

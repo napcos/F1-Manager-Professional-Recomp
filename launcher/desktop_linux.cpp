@@ -243,6 +243,15 @@ void desktop::show_folder(const fs::path& folder) {
     if (!program.empty()) start({program, folder}, folder, "/dev/null");
 }
 
+int desktop::run_program(const fs::path& program, const std::vector<std::string>& arguments, const fs::path& log) {
+    std::vector<std::string> words{program};
+    words.insert(words.end(), arguments.begin(), arguments.end());
+    const int out = ::open(log.c_str(), O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0600);
+    if (out >= 0) dup2(out, 1), dup2(out, 2);
+    if (chdir(program.parent_path().c_str()) == 0) execv(program.c_str(), pointers(words).data());
+    throw std::runtime_error("Cannot start " + program.string());
+}
+
 bool desktop::start_program(const fs::path& program, const fs::path& log) {
     const pid_t child = start({program}, program.parent_path(), log);
     if (child < 0) return false;

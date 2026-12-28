@@ -12,6 +12,8 @@ namespace tools {
 // Returns false otherwise, or the tool's result in "code".
 bool run_as_tool(int argc, char** argv, int& code);
 
+std::filesystem::path own_program();
+
 struct Cancelled : std::runtime_error {
     Cancelled() : std::runtime_error("Cancelled") {}
 };

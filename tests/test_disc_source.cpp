@@ -2,6 +2,7 @@
 // finds out its language.
 #include "disc_source.hpp"
 #include "edition.hpp"
+#include "recomp/attachment.hpp"
 
 #include <cstdio>
 #include <cstdlib>
@@ -108,6 +109,18 @@ int main() {
         DiscSource disc(folder / "game.iso");
         check_data(disc, iso);
         check(disc.audio().empty(), "an ISO has no music");
+    }
+    // An installed game: something, the image, and the end of an attachment.
+    {
+        std::ofstream program(folder / "f1", std::ios::binary);
+        program << "runtime" << iso;
+        recomp::Attachment::write_tail(program, recomp::Attachment::disc, iso.size());
+    }
+    {
+        DiscSource disc(folder / "f1");
+        check_data(disc, iso);
+        disc.close();
+        fs::remove(folder / "f1"); // fails on Windows while it is open
     }
     write(folder / "alone.bin", raw);
     {

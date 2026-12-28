@@ -9,7 +9,8 @@
 #include <vector>
 
 // The user's copy of the game's CD: an ISO file, which has only the data, or a
-// BIN file with its CUE sheet, which also has the music.
+// BIN file with its CUE sheet, which also has the music. An installed game works
+// too, because it has the ISO image inside.
 class DiscSource {
 public:
     // Any of the files: of a BIN and its CUE it finds the other. Throws a
@@ -31,6 +32,10 @@ public:
         std::uint64_t offset, size; // of 16-bit stereo samples at 44100 Hz
     };
     const std::vector<Audio>& audio() const { return audio_; }
+
+    // Lets go of the file with the data, which Windows does not replace while it
+    // is open. Nothing can be read afterwards.
+    void close();
 
 private:
     std::unique_ptr<std::streambuf> sectors_;

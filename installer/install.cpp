@@ -5,6 +5,7 @@
 #include "payload.hpp"
 #include "recomp/attachment.hpp"
 #include "recomp/language.hpp"
+#include "recomp/le.hpp"
 #include "tools.hpp"
 
 #include <algorithm>
@@ -88,6 +89,28 @@ private:
     bool finished_ = false;
 };
 
+// What a file is, without reading all of it. Empty when there is none.
+std::string description(const fs::path& file) {
+    std::error_code error;
+    const auto path = fs::weakly_canonical(file, error);
+    if (error || !fs::is_regular_file(path, error)) return {};
+    const auto size = fs::file_size(path, error);
+    const auto time = fs::last_write_time(path, error).time_since_epoch().count();
+    return std::to_string(size) + " " + std::to_string(time) + " " + path.u8string();
+}
+
+struct Record {
+    std::string installer, disc, backgrounds;
+};
+Record read_record(const fs::path& folder) {
+    std::ifstream in(folder / install::record_name, std::ios::binary);
+    Record record;
+    std::getline(in, record.installer);
+    std::getline(in, record.disc);
+    std::getline(in, record.backgrounds);
+    return record;
+}
+
 void write_music(DiscSource& disc, const fs::path& folder, const std::function<void(install::Progress)>& report, const std::atomic<bool>& cancel) {
     fs::create_directories(folder);
     std::uint64_t all = 0, before = 0;
@@ -108,6 +131,15 @@ void write_music(DiscSource& disc, const fs::path& folder, const std::function<v
         before += track.size;
     }
 }
+}
+
+bool install::is_current(const fs::path& folder, const fs::path& disc, const fs::path& backgrounds) {
+    std::error_code error;
+    if (!fs::is_regular_file(folder / program_name, error)) return false;
+    const auto record = read_record(folder);
+    const auto same = [&](const fs::path& file, const std::string& used) { return file.empty() || (!used.empty() && description(file) == used); };
+    return same(disc, record.disc) && same(backgrounds, record.backgrounds) && (backgrounds.empty() || fs::is_regular_file(folder / backgrounds_name, error)) &&
+           record.installer == recomp::sha256(recomp::read_file(tools::own_program()));
 }
 
 void install::check_backgrounds(const fs::path& file) {
@@ -137,6 +169,7 @@ void install::write_program(DiscSource& disc, const std::uint8_t* runtime, std::
     disc.image().seekg(0);
     file.copy(disc.image(), size, [&](std::uint64_t done) { report({Step::write, static_cast<float>(done) / static_cast<float>(size)}); }, cancel);
     Attachment::write_tail(file.out, Attachment::disc, size);
+    disc.close(); // it may be the file that is replaced now
     file.finish(true);
 }
 
@@ -159,6 +192,15 @@ fs::path install::run(const Request& request, const std::function<void(Progress)
                                  std::to_string(space.available >> 20));
 
     const auto program = request.folder / program_name;
+    // Made again from the installed game, the disc is still the one of before.
+    auto record = read_record(request.folder);
+    if (!fs::equivalent(request.disc, program, error)) record.disc = description(request.disc);
+    if (!request.backgrounds.empty()) record.backgrounds = description(request.backgrounds);
+    record.installer = recomp::sha256(recomp::read_file(tools::own_program()));
+    fs::remove(request.folder / record_name, error);
+    // Left behind when an installation was killed.
+    for (const char* name : {program_name, backgrounds_name}) fs::remove(request.folder / (std::string(name) + ".new"), error);
+
     write_program(disc, request.runtime, request.runtime_size, program, report, cancel);
     if (!disc.audio().empty()) write_music(disc, request.folder / "music", report, cancel);
     if (copy_backgrounds) {
@@ -168,5 +210,8 @@ fs::path install::run(const Request& request, const std::function<void(Progress)
         file.copy(in, size, [&](std::uint64_t done) { report({Step::backgrounds, static_cast<float>(done) / static_cast<float>(size)}); }, cancel);
         file.finish();
     }
+    NewFile file(request.folder / record_name);
+    file.out << record.installer << "\n" << record.disc << "\n" << record.backgrounds << "\n";
+    file.finish();
     return program;
 }

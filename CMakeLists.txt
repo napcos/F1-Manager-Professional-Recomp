@@ -42,7 +42,7 @@ target_link_libraries(guest_link INTERFACE Threads::Threads)
 if(WIN32)
     target_link_libraries(guest_link INTERFACE gdi32 user32 winmm)
 else()
-    find_package(SDL2 REQUIRED) # window, input and sound
+    include(cmake/Sdl.cmake) # window, input and sound
 endif()
 if(MSVC)
     # The stack is larger than the space below the program, so Windows cannot
@@ -80,7 +80,7 @@ target_include_directories(runtime PRIVATE include runtime third_party/stb third
 set_source_files_properties(runtime/font.asm PROPERTIES
     OBJECT_DEPENDS "${PROJECT_SOURCE_DIR}/third_party/barlow/BarlowCondensed-SemiBold.ttf")
 if(NOT WIN32)
-    target_link_libraries(runtime PRIVATE SDL2::SDL2)
+    target_link_libraries(runtime PRIVATE ${sdl})
 else()
     target_sources(runtime PRIVATE runtime/stretch.cpp)
 endif()

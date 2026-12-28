@@ -1,5 +1,6 @@
 #include "disc_source.hpp"
 
+#include "recomp/attachment.hpp"
 #include "recomp/language.hpp"
 
 #include <algorithm>
@@ -166,11 +167,24 @@ fs::path find_sheet(const fs::path& bin) {
 DiscSource::DiscSource(const fs::path& file) {
     std::error_code error;
     if (!fs::is_regular_file(file, error)) throw problem(tr("Il file del disco non esiste", "The disc file does not exist"));
+    if (std::ifstream in(file, std::ios::binary); in) {
+        const auto inside = recomp::Attachment::find(in, recomp::Attachment::disc);
+        if (inside.length) {
+            open_data(file, inside.offset, inside.length);
+            return;
+        }
+    }
     fs::path sheet = has_extension(file, ".CUE") ? file : has_extension(file, ".BIN") ? find_sheet(fs::absolute(file)) : fs::path();
     if (sheet.empty()) open_data(file, 0, fs::file_size(file));
     else open_sheet(sheet);
 }
 DiscSource::~DiscSource() = default;
+
+void DiscSource::close() {
+    disc_.reset();
+    image_.reset();
+    sectors_.reset();
+}
 
 std::vector<std::uint8_t> DiscSource::read(const std::string& name) {
     const auto* file = disc_->find(name);

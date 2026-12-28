@@ -1,11 +1,12 @@
 // The launcher: asks for the user's disc, converts and installs the game, and
 // starts it. All of our code is in this one program, none of the game's is.
 #include "canvas.hpp"
+#include "command_line.hpp"
 #include "desktop.hpp"
 #include "drawing.hpp"
 #include "edition.hpp"
 #include "editor_page.hpp"
-#include "install.hpp"
+#include "installation.hpp"
 #include "payload.hpp"
 #include "recomp/language.hpp"
 #include "tools.hpp"
@@ -26,8 +27,6 @@
 #include <thread>
 #include <vector>
 
-extern "C" const EmbeddedFile launcher_files[]; // the runtime and the licenses
-
 namespace fs = std::filesystem;
 using recomp::tr;
 namespace {
@@ -36,11 +35,10 @@ constexpr float width = 960, height = 660;
 constexpr char game_name[] = "F1 Manager Professional";
 const desktop::FileType disc_type{{"Immagine del CD", "CD image"}, {"iso", "cue", "bin"}}, backgrounds_type{{"Grafica HD", "HD graphics"}, {"dat"}};
 
-const EmbeddedFile& embedded(const char* name) {
-    const auto* file = launcher_files;
-    while (file->name && std::strcmp(file->name, name) != 0) ++file;
-    if (!file->name) throw std::runtime_error("The launcher was built without " + std::string(name));
-    return *file;
+// Started by another launcher, everything stays in the folder that it gives.
+fs::path settings_folder() {
+    const auto data = installation::data_folder();
+    return data.empty() ? desktop::settings_folder() : data / "launcher";
 }
 
 bool is_file(const fs::path& path) {
@@ -146,7 +144,7 @@ private:
 // Settings: one path on each line, after its name
 void Launcher::read_settings() {
     recomp::language = recomp::system_language();
-    std::ifstream in(desktop::settings_folder() / "launcher.txt", std::ios::binary);
+    std::ifstream in(settings_folder() / "launcher.txt", std::ios::binary);
     for (std::string line; std::getline(in, line);) {
         const auto at = line.find('=');
         if (at == std::string::npos) continue;
@@ -157,6 +155,7 @@ void Launcher::read_settings() {
         if (name == "disco" && is_file(path)) set_disc(path);
         if (name == "grafica" && is_file(path)) set_backgrounds(path);
     }
+    if (const auto folder = installation::game_folder(); !folder.empty()) folder_.path = folder;
     if (folder_.path.empty()) set_folder(desktop::usual_install_folder() / game_name);
     else set_folder(folder_.path);
     if (!is_file(backgrounds_.path)) set_backgrounds(desktop::own_folder() / "f1-hd.dat");
@@ -165,8 +164,8 @@ void Launcher::read_settings() {
 
 void Launcher::write_settings() {
     std::error_code ignored;
-    fs::create_directories(desktop::settings_folder(), ignored);
-    std::ofstream out(desktop::settings_folder() / "launcher.txt", std::ios::binary);
+    fs::create_directories(settings_folder(), ignored);
+    std::ofstream out(settings_folder() / "launcher.txt", std::ios::binary);
     out << "lingua=" << recomp::language_code() << "\ngioco=" << folder_.path.u8string() << "\ndisco=" << disc_.path.u8string() << "\ngrafica=" << backgrounds_.path.u8string() << "\n";
 }
 
@@ -207,7 +206,7 @@ void Launcher::set_folder(const fs::path& folder) {
     auto path = folder;
     const bool has_game = is_file(path / install::program_name);
     // The game gets a folder of its own.
-    if (!has_game && is_folder(path) && !fs::is_empty(path, error) && path.filename() != game_name) path /= game_name;
+    if (!has_game && is_folder(path) && !fs::is_empty(path, error) && path.filename() != game_name && path != installation::game_folder()) path /= game_name;
     folder_ = {path, is_file(path / install::program_name) ? tr("Il gioco c'è già: verrà aggiornato, i salvataggi restano", "The game is already here: it will be updated, saved games stay") : tr("Verrà creata se non esiste", "Will be created if it does not exist"), true};
 }
 
@@ -259,17 +258,13 @@ void Launcher::start_installation() {
     step_start_ = Clock::now();
     shown_progress_ = -1;
     show(Page::working);
-    const auto& runtime = embedded("runtime");
-    const install::Request request{disc_.path, backgrounds_.path, folder_.path, runtime.data, runtime.size};
-    worker_ = std::thread([this, request] {
+    worker_ = std::thread([this, disc = disc_.path, backgrounds = backgrounds_.path, folder = folder_.path] {
         try {
-            install::run(request, [this](install::Progress progress) {
+            installation::run(disc, backgrounds, folder, [this](install::Progress progress) {
                 const std::lock_guard lock(mutex_);
                 if (progress.step != progress_.step) step_start_ = Clock::now();
                 progress_ = progress;
             }, cancel_);
-            const auto& licenses = embedded("licenses");
-            std::ofstream(request.folder / "LICENZE.txt", std::ios::binary).write(reinterpret_cast<const char*>(licenses.data), static_cast<std::streamsize>(licenses.size));
         } catch (const std::exception& e) {
             error_ = e.what();
         }
@@ -286,7 +281,6 @@ void Launcher::finish_installation() {
         return show(Page::setup);
     }
     if (!error_.empty()) return show(Page::failed);
-    if (std::error_code error; !fs::exists(recomp::language_file(folder_.path / "f1-data"), error)) recomp::write_language(folder_.path / "f1-data");
     installed_ = folder_.path / install::program_name;
     set_folder(folder_.path);
     show(Page::done);
@@ -706,7 +700,7 @@ void Launcher::run() {
 
 int main(int argc, char** argv) {
     int code;
-    if (tools::run_as_tool(argc, argv, code)) return code;
+    if (tools::run_as_tool(argc, argv, code) || command_line::run(argc, argv, code)) return code;
     try {
         Launcher launcher;
         launcher.run();
