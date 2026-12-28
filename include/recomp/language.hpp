@@ -5,10 +5,8 @@
 #include <string>
 
 #ifdef _WIN32
-#ifndef NOMINMAX
-#define NOMINMAX
-#endif
-#include <windows.h>
+// Not from windows.h, whose macros (such as "small") would reach every file.
+extern "C" __declspec(dllimport) unsigned short __stdcall GetUserDefaultUILanguage();
 #endif
 
 namespace recomp {
@@ -33,7 +31,7 @@ inline std::string with_marks(int value) {
 // Italian on an Italian system, otherwise English.
 inline Language system_language() {
 #ifdef _WIN32
-    return PRIMARYLANGID(GetUserDefaultUILanguage()) == LANG_ITALIAN ? Language::italian : Language::english;
+    return (GetUserDefaultUILanguage() & 0x3ff) == 0x10 ? Language::italian : Language::english;
 #else
     for (const char* name : {"LC_ALL", "LC_MESSAGES", "LANG"})
         if (const char* value = std::getenv(name); value && *value) return std::string(value).compare(0, 2, "it") == 0 ? Language::italian : Language::english;
