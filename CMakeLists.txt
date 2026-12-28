@@ -83,6 +83,9 @@ if(BUILD_TESTING)
     add_executable(cpu-tests tests/test_cpu.cpp)
     target_link_libraries(cpu-tests PRIVATE recomp_cpu)
     add_test(NAME cpu-tests COMMAND cpu-tests)
+    add_executable(dispatch-tests tests/test_dispatch.cpp)
+    target_link_libraries(dispatch-tests PRIVATE recomp_cpu)
+    add_test(NAME dispatch-tests COMMAND dispatch-tests)
 endif()
 
 # Compare the generic byte shift/rotate helpers with the host CPU on Linux.
