@@ -177,6 +177,8 @@ std::vector<std::uint8_t> DiscSource::read(const std::string& name) {
     return bytes;
 }
 
+bool DiscSource::has(const std::string& name) const { return disc_->find(name) != nullptr; }
+
 void DiscSource::open_data(const fs::path& file, std::uint64_t offset, std::uint64_t size) {
     // Sectors copied whole start with a mark, and the mode is in byte 15.
     std::uint8_t start[24]{};

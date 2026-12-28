@@ -1,6 +1,7 @@
 #include "install.hpp"
 
 #include "convert.hpp"
+#include "edition.hpp"
 #include "payload.hpp"
 #include "recomp/attachment.hpp"
 #include "tools.hpp"
@@ -14,32 +15,7 @@
 
 namespace fs = std::filesystem;
 namespace {
-// The game was sold as a separate disc for each language. They differ in F1.EXE,
-// so each has hints of its own, and share 3D.RSC.
-struct Edition {
-    const char* program_hash;
-    const char* hints; // folder in "hints"
-};
-constexpr Edition editions[] = {{"7fa367e78a3ed20ddbb4aecf52e1b88bfa7422e178b7274ea076e1039507be25", "f1"},           // Italian
-                                {"30e5ae68e4a0592f709a4a9b918d2d2315a05ad663494ceedb3c43aa66891ccb", "f1-english"}}; // English
-constexpr char resources_hash[] = "1cfb0bebf34e4a8ace34515cca78b081a6aee714afb4b3e2f729b065dd7e8d95";
 constexpr char backgrounds_name[] = "f1-hd.dat";
-
-struct Game {
-    recomp::Bytes program, resources;
-    const Edition* edition;
-};
-
-Game read_game(DiscSource& disc) {
-    Game game{disc.read("F1.EXE"), disc.read("3D.RSC"), nullptr};
-    if (game.program.empty() || game.resources.empty()) throw std::runtime_error("Questo disco non è F1 Manager Professional");
-    const auto hash = recomp::sha256(game.program);
-    for (const auto& edition : editions)
-        if (hash == edition.program_hash) game.edition = &edition;
-    if (!game.edition || recomp::sha256(game.resources) != resources_hash)
-        throw std::runtime_error("Questa versione di F1 Manager Professional non è supportata");
-    return game;
-}
 
 [[noreturn]] void disk_full() { throw std::runtime_error("Non riesco a scrivere: il disco è pieno o la cartella non è scrivibile"); }
 
@@ -132,8 +108,6 @@ void write_music(DiscSource& disc, const fs::path& folder, const std::function<v
 }
 }
 
-void install::check_disc(DiscSource& disc) { read_game(disc); }
-
 void install::check_backgrounds(const fs::path& file) {
     std::ifstream in(file, std::ios::binary);
     char start[5];
@@ -144,12 +118,12 @@ void install::write_program(DiscSource& disc, const std::uint8_t* runtime, std::
                             const std::function<void(Progress)>& report, const std::atomic<bool>& cancel) {
     using recomp::Attachment;
     report({Step::check, -1});
-    const auto source = read_game(disc);
+    const auto source = recognize(disc);
     report({Step::convert, -1});
     std::vector<std::uint8_t> game;
     {
         const WorkFolder work;
-        game = convert_game(source.program, source.resources, payload::hints(source.edition->hints), payload::hints("drivers"), payload::includes(), work.path, cancel).write();
+        game = convert_game(source.program, source.resources, payload::hints(hints_of(source.edition)), payload::hints("drivers"), payload::includes(), work.path, cancel).write();
     }
     report({Step::write, 0});
     NewFile file(to);

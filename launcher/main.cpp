@@ -2,6 +2,7 @@
 // starts it. All of our code is in this one program, none of the game's is.
 #include "canvas.hpp"
 #include "desktop.hpp"
+#include "edition.hpp"
 #include "install.hpp"
 #include "payload.hpp"
 #include "tools.hpp"
@@ -199,10 +200,10 @@ void Launcher::set_disc(const fs::path& file) {
     disc_ = {file, "", false};
     try {
         DiscSource disc(file);
-        install::check_disc(disc);
+        const std::string language = recognize(disc).edition == Edition::italian ? "italiano" : "inglese";
         const auto tracks = disc.audio().size();
         has_music_ = tracks != 0;
-        disc_.note = tracks ? "Disco riconosciuto, con " + std::to_string(tracks) + (tracks == 1 ? " traccia" : " tracce") + " di musica" : "Disco riconosciuto, senza musica";
+        disc_.note = tracks ? "Disco " + language + ", con " + std::to_string(tracks) + (tracks == 1 ? " traccia" : " tracce") + " di musica" : "Disco " + language + ", senza musica";
         disc_.good = true;
     } catch (const std::exception& e) {
         disc_.note = e.what();

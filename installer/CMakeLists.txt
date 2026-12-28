@@ -30,7 +30,7 @@ else()
 endif()
 
 find_package(Threads REQUIRED)
-add_library(installer STATIC convert.cpp disc_source.cpp install.cpp link.cpp link_drivers.cpp near_jumps.cpp payload.cpp tools.cpp
+add_library(installer STATIC convert.cpp disc_source.cpp edition.cpp install.cpp link.cpp link_drivers.cpp near_jumps.cpp payload.cpp tools.cpp
     ${root}/src/le.cpp ${root}/src/fixups.cpp ${root}/src/sha256.cpp)
 target_include_directories(installer PUBLIC . ${root}/include)
 target_compile_features(installer PUBLIC cxx_std_17)

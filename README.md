@@ -6,7 +6,7 @@ You need an image of your own copy of the game's CD, in Italian or in English. T
 
 ## Status
 
-The language of the game is that of the disc: its texts, its data and even its program are different. The launcher recognizes both discs by itself. The menu that this project adds is in Italian.
+The language of the game is that of the disc: its texts, its data and even its program are different. The launcher recognizes by itself whether a disc is Italian or English and refuses other languages, which are not supported. The menu that this project adds is in Italian.
 
 The converted game starts, plays its films with sound and plays a whole race weekend: practice, qualifying, warm-up and race, with the 3D view. **Expect problems**: there is no music, and only the first race of a season has been tried.
 
