@@ -64,7 +64,7 @@ endif()
 
 # Stands in for DOS and the PC hardware. Always built, so CI compiles it.
 add_library(runtime OBJECT runtime/main.cpp runtime/canvas.cpp runtime/divide.cpp runtime/dos.cpp runtime/drivers.cpp
-    runtime/files.cpp runtime/input.cpp runtime/memory.cpp runtime/menu.cpp runtime/snapshot.cpp runtime/sound.cpp
+    runtime/files.cpp runtime/input.cpp runtime/memory.cpp runtime/menu.cpp runtime/scenery.cpp runtime/snapshot.cpp runtime/sound.cpp
     runtime/upscale.cpp runtime/video.cpp runtime/window.cpp runtime/font.asm
     ${sr_asm}/asm_int.asm ${sr_asm}/asm_inout.asm)
 target_include_directories(runtime PRIVATE include runtime ${sr_asm} third_party/stb third_party/barlow)
@@ -136,11 +136,16 @@ if(BUILD_TESTING)
     target_link_libraries(memory-tests PRIVATE guest_link)
     add_test(NAME memory-tests COMMAND memory-tests)
 
-    add_executable(upscale-tests tests/test_upscale.cpp runtime/upscale.cpp)
-    target_include_directories(upscale-tests PRIVATE runtime)
+    add_executable(upscale-tests tests/test_upscale.cpp runtime/upscale.cpp runtime/scenery.cpp)
+    target_include_directories(upscale-tests PRIVATE runtime third_party/stb)
     target_compile_features(upscale-tests PRIVATE cxx_std_17)
     target_link_libraries(upscale-tests PRIVATE Threads::Threads)
     add_test(NAME upscale-tests COMMAND upscale-tests)
+
+    add_executable(scenery-tests tests/test_scenery.cpp runtime/scenery.cpp)
+    target_include_directories(scenery-tests PRIVATE runtime third_party/stb)
+    target_compile_features(scenery-tests PRIVATE cxx_std_17)
+    add_test(NAME scenery-tests COMMAND scenery-tests)
 
     add_executable(divide-tests tests/test_divide.cpp runtime/divide.cpp)
     target_include_directories(divide-tests PRIVATE runtime)

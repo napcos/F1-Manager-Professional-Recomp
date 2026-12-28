@@ -8,6 +8,7 @@
 #include "snapshot.hpp"
 #include "sound.hpp"
 #include "video.hpp"
+#include "window.hpp"
 
 #include <cstdio>
 #include <cstring>
@@ -82,6 +83,7 @@ int main(int argc, char** argv) {
         Files files(program, data);
         snapshot::start(files);
         memory::map_low();
+        window::use_scenery(program.parent_path() / "f1-hd.dat");
         video::start(screenshot, trace);
         menu::start(data / "menu");
         dos::start(files, trace);

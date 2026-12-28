@@ -207,7 +207,17 @@ void refresh() {
     const bool save = !screenshot_path.empty() && now - last_screenshot >= std::chrono::milliseconds(500);
     if (!has_window && !save) return;
     const auto pixels = picture();
-    if (has_window) window::show(pixels.data(), mode->width, static_cast<int>(lines));
+    if (has_window) {
+        // For replacing backgrounds, which the game shows in this mode only.
+        std::vector<std::uint8_t> numbers;
+        if (mode->number == 0x101 && !blank) {
+            for (std::uint32_t y = 0; y < lines; ++y) {
+                const auto row = memory.begin() + (first_byte + y * pitch) % (memory_size - mode->width);
+                numbers.insert(numbers.end(), row, row + mode->width);
+            }
+        }
+        window::show(pixels.data(), mode->width, static_cast<int>(lines), numbers.empty() ? nullptr : numbers.data(), palette);
+    }
     if (!save) return;
     last_screenshot = now;
     write_screenshot(pixels);

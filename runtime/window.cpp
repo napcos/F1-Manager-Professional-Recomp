@@ -1,28 +1,76 @@
 #include "window.hpp"
 
+#include "input.hpp"
 #include "upscale.hpp"
 
 #include <algorithm>
+#include <cstdio>
+#include <exception>
 #include <memory>
 
 namespace {
-std::unique_ptr<Upscaler> upscaler; // made when first needed
+std::unique_ptr<Scenery> scenery;
+std::unique_ptr<Upscaler> upscaler; // made when first needed; ends before the scenery
+window::Look look;
+Scenery::Pointer pointer;    // of the mouse
+bool buttons_count = true;   // whether presses go to the game
 
 // Above this height the system enlarges the rest of the way.
 constexpr int highest_enlarged = 1440;
 
-void enlarge(const std::uint8_t* pixels, int width, int height, int to_width, int to_height) {
+// How much of the scenery fits next to the game's picture, which is this wide
+// and has this much room on the left.
+int wing(int width, int room) {
+    if (!scenery || look.shape != window::Shape::wide || look.filter != window::Filter::hd) return 0;
+    return std::clamp(width * Scenery::wing / Scenery::game_width, 0, std::max(room, 0));
+}
+
+// The mouse at a place in the window, and the game's picture there.
+void place_mouse(int x, int y, int left, int top, int width, int height) {
+    if (width < 1 || height < 1) return;
+    x -= left, y -= top;
+    if (!wing(width, left)) {
+        pointer = {};
+        buttons_count = true;
+        return input::move_mouse(x, y, width, height);
+    }
+    const auto units = [](int at, int size, int count) { return at < 0 ? -1 - (-1 - at) * count / size : at * count / size; };
+    const auto spot = scenery->spot(units(x, width, Scenery::game_width), units(y, height, Scenery::game_height));
+    pointer = spot.pointer;
+    buttons_count = spot.buttons;
+    input::move_mouse(pointer.x, pointer.y, Scenery::game_width, Scenery::game_height);
+}
+
+void press(bool right, bool down) {
+    if (buttons_count || !down) input::press_button(right, down);
+}
+
+void enlarge(const std::uint8_t* pixels, int width, int height, int to_width, int to_height, int room, const std::uint8_t* numbers,
+             const std::uint8_t* palette) {
+    int side = wing(to_width, room);
     if (!upscaler) upscaler = std::make_unique<Upscaler>();
     if (to_height > highest_enlarged) {
         to_width = to_width * highest_enlarged / to_height;
+        side = side * highest_enlarged / to_height;
         to_height = highest_enlarged;
     }
-    upscaler->submit(pixels, width, height, to_width, to_height);
+    const Upscaler::Indexed indexed{numbers, palette, pointer};
+    upscaler->submit(pixels, width, height, to_width, to_height, side, side ? scenery.get() : nullptr, numbers ? &indexed : nullptr);
 }
 }
 
+void window::use_scenery(const std::filesystem::path& file) {
+    std::error_code error;
+    if (!std::filesystem::exists(file, error)) return;
+    try {
+        scenery = std::make_unique<Scenery>(file);
+    } catch (const std::exception& e) {
+        std::fprintf(stderr, "Cannot use %s: %s\n", file.string().c_str(), e.what());
+    }
+}
+bool window::has_scenery() { return scenery != nullptr; }
+
 #ifdef _WIN32
-#include "input.hpp"
 #include "menu.hpp"
 
 #define WIN32_LEAN_AND_MEAN
@@ -41,19 +89,18 @@ HWND handle = nullptr;
 std::vector<std::uint8_t> picture;
 int picture_width = 0, picture_height = 0;
 std::vector<std::uint32_t> enlarged; // used instead when there is one
-int enlarged_width = 0, enlarged_height = 0;
+int enlarged_width = 0, enlarged_height = 0, enlarged_wing = 0;
 std::vector<std::uint8_t> bright_picture; // while the panel is open, the originals
 std::vector<std::uint32_t> bright_enlarged;
 std::vector<std::uint32_t> panel;
 int panel_width = 0, panel_height = 0;
-window::Look look;
 WINDOWPLACEMENT placement{};
 
 // The picture normally keeps the 4:3 shape of the monitors of the time.
 RECT target() {
     RECT client;
     GetClientRect(handle, &client);
-    if (look.stretch) return client;
+    if (look.shape == window::Shape::stretched) return client;
     const int width = std::min<int>(client.right, client.bottom * 4 / 3), height = width * 3 / 4;
     const int left = (client.right - width) / 2, top = (client.bottom - height) / 2;
     return {left, top, left + width, top + height};
@@ -62,7 +109,11 @@ RECT target() {
 void paint(HDC dc) {
     RECT client;
     GetClientRect(handle, &client);
-    const RECT to = target();
+    RECT to = target();
+    if (!enlarged.empty() && enlarged_wing) {
+        const int side = (to.right - to.left) * enlarged_wing / (enlarged_width - 2 * enlarged_wing);
+        to.left -= side, to.right += side;
+    }
     const auto black = static_cast<HBRUSH>(GetStockObject(BLACK_BRUSH));
     if (picture.empty()) {
         FillRect(dc, &client, black);
@@ -126,8 +177,7 @@ LRESULT CALLBACK procedure(HWND w, UINT message, WPARAM wide, LPARAM value) {
     case WM_MOUSEMOVE: {
         if (menu::take_mouse(GET_X_LPARAM(value), GET_Y_LPARAM(value))) return 0;
         const RECT to = target();
-        if (to.right > to.left && to.bottom > to.top)
-            input::move_mouse(GET_X_LPARAM(value) - to.left, GET_Y_LPARAM(value) - to.top, to.right - to.left, to.bottom - to.top);
+        place_mouse(GET_X_LPARAM(value), GET_Y_LPARAM(value), to.left, to.top, to.right - to.left, to.bottom - to.top);
         return 0;
     }
     case WM_LBUTTONDOWN: case WM_LBUTTONUP: case WM_RBUTTONDOWN: case WM_RBUTTONUP: {
@@ -135,7 +185,7 @@ LRESULT CALLBACK procedure(HWND w, UINT message, WPARAM wide, LPARAM value) {
         if (down) SetCapture(w);
         else ReleaseCapture();
         const bool right = message == WM_RBUTTONDOWN || message == WM_RBUTTONUP;
-        if (!menu::take_button(right, down, GET_X_LPARAM(value), GET_Y_LPARAM(value))) input::press_button(right, down);
+        if (!menu::take_button(right, down, GET_X_LPARAM(value), GET_Y_LPARAM(value))) press(right, down);
         return 0;
     }
     case WM_KEYDOWN: case WM_KEYUP: case WM_SYSKEYDOWN: case WM_SYSKEYUP: {
@@ -158,7 +208,7 @@ bool window::open() {
     type.hCursor = LoadCursor(nullptr, IDC_ARROW);
     type.lpszClassName = L"F1ManagerProfessional";
     RegisterClassW(&type);
-    RECT size{0, 0, 960, 720};
+    RECT size{0, 0, look.size.width, look.size.height};
     AdjustWindowRect(&size, WS_OVERLAPPEDWINDOW, FALSE);
     handle = CreateWindowW(type.lpszClassName, L"F1 Manager Professional (F10: menu)", WS_OVERLAPPEDWINDOW | WS_VISIBLE, CW_USEDEFAULT,
                            CW_USEDEFAULT, size.right - size.left, size.bottom - size.top, nullptr, nullptr, type.hInstance, nullptr);
@@ -237,19 +287,19 @@ void window::show_panel(const std::uint32_t* pixels, int width, int height) {
     InvalidateRect(handle, nullptr, FALSE);
 }
 
-void window::show(const std::uint8_t* pixels, int width, int height) {
+void window::show(const std::uint8_t* pixels, int width, int height, const std::uint8_t* numbers, const std::uint8_t* palette) {
     if (!handle) return;
     picture.assign(pixels, pixels + ((width * 3 + 3) & ~3) * height);
     picture_width = width;
     picture_height = height;
     if (look.filter == Filter::hd) {
         const RECT to = target();
-        enlarge(pixels, width, height, to.right - to.left, to.bottom - to.top);
+        enlarge(pixels, width, height, to.right - to.left, to.bottom - to.top, to.left, numbers, palette);
         const bool any = upscaler->collect([](const Upscaler::Result& r) {
             const auto row = static_cast<std::size_t>(r.width);
             const bool all = enlarged_width != r.width || enlarged_height != r.height || enlarged.empty();
             enlarged.resize(row * static_cast<std::size_t>(r.height));
-            enlarged_width = r.width, enlarged_height = r.height;
+            enlarged_width = r.width, enlarged_height = r.height, enlarged_wing = r.wing;
             const auto first = all ? 0 : row * static_cast<std::size_t>(r.first_row);
             const auto last = row * static_cast<std::size_t>(all ? r.height : r.last_row);
             std::copy(r.pixels + first, r.pixels + last, enlarged.begin() + static_cast<std::ptrdiff_t>(first));
@@ -266,7 +316,6 @@ void window::handle_events() {
     while (PeekMessageW(&message, nullptr, 0, 0, PM_REMOVE)) DispatchMessageW(&message);
 }
 #else
-#include "input.hpp"
 #include "menu.hpp"
 
 #include <SDL.h>
@@ -283,8 +332,8 @@ SDL_Renderer* renderer = nullptr;
 SDL_Texture* texture = nullptr;
 SDL_Texture* panel = nullptr;
 int texture_width = 0, texture_height = 0;
+int texture_wing = 0;
 Uint32 texture_format = 0;
-window::Look look;
 
 // SDL and the graphics driver may use the floating-point unit, whose stack and
 // settings belong to the converted code that this interrupts.
@@ -304,7 +353,7 @@ private:
 
 // The picture normally keeps the 4:3 shape of the monitors of the time.
 SDL_Rect target(int window_width, int window_height) {
-    if (look.stretch) return {0, 0, window_width, window_height};
+    if (look.shape == window::Shape::stretched) return {0, 0, window_width, window_height};
     const int width = std::min(window_width, window_height * 4 / 3), height = width * 3 / 4;
     return {(window_width - width) / 2, (window_height - height) / 2, width, height};
 }
@@ -315,7 +364,11 @@ void paint() {
     SDL_SetRenderDrawColor(renderer, 0, 0, 0, 255);
     SDL_RenderClear(renderer);
     if (texture) {
-        const auto to = target(width, height);
+        auto to = target(width, height);
+        if (texture_wing) {
+            const int side = to.w * texture_wing / (texture_width - 2 * texture_wing);
+            to.x -= side, to.w += 2 * side;
+        }
         const Uint8 light = panel ? 85 : 255;
         SDL_SetTextureColorMod(texture, light, light, light);
         SDL_SetTextureScaleMode(texture, look.filter == window::Filter::none ? SDL_ScaleModeNearest : SDL_ScaleModeLinear);
@@ -415,7 +468,7 @@ void move_mouse(int x, int y) {
     int width = 0, height = 0;
     SDL_GetWindowSize(handle, &width, &height);
     const auto to = target(width, height);
-    if (to.w > 0 && to.h > 0) input::move_mouse(x - to.x, y - to.y, to.w, to.h);
+    place_mouse(x, y, to.x, to.y, to.w, to.h);
 }
 }
 
@@ -429,7 +482,7 @@ bool window::open() {
             std::fprintf(stderr, "Cannot open a window: no desktop found\n");
             return false;
         }
-        handle = SDL_CreateWindow("F1 Manager Professional (F10: menu)", SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED, 960, 720,
+        handle = SDL_CreateWindow("F1 Manager Professional (F10: menu)", SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED, look.size.width, look.size.height,
                                   SDL_WINDOW_RESIZABLE | SDL_WINDOW_ALLOW_HIGHDPI);
         // Without vertical sync: waiting for the monitor would hold up the game's timer.
         if (handle) renderer = SDL_CreateRenderer(handle, -1, 0);
@@ -491,17 +544,18 @@ void window::show_panel(const std::uint32_t* pixels, int width, int height) {
     paint();
 }
 
-void window::show(const std::uint8_t* pixels, int width, int height) {
+void window::show(const std::uint8_t* pixels, int width, int height, const std::uint8_t* numbers, const std::uint8_t* palette) {
     if (!renderer) return;
     const KeepFloatingPoint keep;
     if (look.filter == Filter::hd) {
         int wide = 0, high = 0;
         SDL_GetRendererOutputSize(renderer, &wide, &high);
         const auto to = target(wide, high);
-        enlarge(pixels, width, height, to.w, to.h);
+        enlarge(pixels, width, height, to.w, to.h, to.x, numbers, palette);
         const bool any = upscaler->collect([](const Upscaler::Result& r) {
             const bool all = !texture || texture_width != r.width || texture_height != r.height || texture_format != SDL_PIXELFORMAT_RGB888;
             need_texture(r.width, r.height, SDL_PIXELFORMAT_RGB888);
+            texture_wing = r.wing;
             const SDL_Rect rows{0, all ? 0 : r.first_row, r.width, all ? r.height : r.last_row - r.first_row};
             SDL_UpdateTexture(texture, &rows, r.pixels + static_cast<std::ptrdiff_t>(rows.y) * r.width, r.width * 4);
         });
@@ -509,6 +563,7 @@ void window::show(const std::uint8_t* pixels, int width, int height) {
         return;
     }
     need_texture(width, height, SDL_PIXELFORMAT_BGR24);
+    texture_wing = 0;
     SDL_UpdateTexture(texture, nullptr, pixels, (width * 3 + 3) & ~3);
     paint();
 }
@@ -534,7 +589,7 @@ void window::handle_events() {
                 const auto at = in_pixels(event.button.x, event.button.y);
                 if (menu::take_button(right, down, at.x, at.y)) break;
                 move_mouse(event.button.x, event.button.y);
-                input::press_button(right, down);
+                press(right, down);
             }
             break;
         case SDL_KEYDOWN: case SDL_KEYUP:

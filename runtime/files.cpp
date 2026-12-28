@@ -141,7 +141,8 @@ void Files::state(State& state) {
         if (file->user.is_open()) file->user.flush();
     std::error_code error;
     for (const auto& entry : fs::directory_iterator(folder, error)) {
-        if (!entry.is_regular_file() || !is_working_file(entry.path())) continue;
+        const bool open = std::any_of(open_.begin(), open_.end(), [&](const auto& f) { return f.second->name == "SAVE/" + entry.path().filename().string(); });
+        if (!entry.is_regular_file() || !(open || is_working_file(entry.path()))) continue;
         std::ifstream in(entry.path(), std::ios::binary);
         working[entry.path().filename().string()] = {std::istreambuf_iterator<char>(in), {}};
     }
@@ -181,7 +182,10 @@ void Files::state(State& state) {
     for (auto& file : saved) {
         state.values(file.handle, file.write, file.position);
         state.text(file.name);
-        if (!exists("/" + file.name) && !(file.name.compare(0, 5, "SAVE/") == 0 && wanted.count(file.name.substr(5))))
+        const bool own = file.name.compare(0, 5, "SAVE/") == 0;
+        // The game removes and makes some of these while it starts.
+        if (own && !exists("/" + file.name) && !wanted.count(file.name.substr(5))) wanted[file.name.substr(5)];
+        if (!exists("/" + file.name) && !(own && wanted.count(file.name.substr(5))))
             throw std::runtime_error("There is no " + file.name + " any more");
     }
 

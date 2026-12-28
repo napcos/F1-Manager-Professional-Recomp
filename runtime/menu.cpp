@@ -86,7 +86,7 @@ void read_settings() {
         if (name == "schermo_intero") look.fullscreen = value;
         else if (name == "larghezza") look.size.width = std::clamp(value, 320, 16384);
         else if (name == "altezza") look.size.height = std::clamp(value, 240, 16384);
-        else if (name == "riempi") look.stretch = value;
+        else if (name == "forma") look.shape = static_cast<window::Shape>(std::clamp(value, 0, 2));
         else if (name == "filtro") look.filter = static_cast<window::Filter>(std::clamp(value, 0, 2));
     }
 }
@@ -96,7 +96,7 @@ bool write_settings() {
     fs::create_directories(folder, error);
     std::ofstream out(folder / "schermo.txt");
     out << "schermo_intero " << look.fullscreen << "\nlarghezza " << look.size.width << "\naltezza " << look.size.height
-        << "\nriempi " << look.stretch << "\nfiltro " << static_cast<int>(look.filter) << "\n";
+        << "\nforma " << static_cast<int>(look.shape) << "\nfiltro " << static_cast<int>(look.filter) << "\n";
     out.close();
     return !out.fail();
 }
@@ -198,7 +198,12 @@ void show_page(Page next, int select) {
         option("Modalità", chosen.fullscreen ? "Schermo intero" : "Finestra", [](int) { chosen.fullscreen = !chosen.fullscreen; });
         if (chosen.fullscreen) row("Risoluzione", "Quella del monitor", nullptr);
         else option("Risoluzione", size_name(chosen.size), turn_size);
-        option("Immagine", chosen.stretch ? "Riempie lo schermo" : "Originale 4:3", [](int) { chosen.stretch = !chosen.stretch; });
+        {
+            // Without the scenery there is nothing to show on the sides.
+            const char* names[] = {window::has_scenery() ? "Widescreen" : "Originale", "Originale 4:3", "Riempie lo schermo"};
+            option("Immagine", names[static_cast<int>(chosen.shape)],
+                   [](int step) { chosen.shape = static_cast<window::Shape>((static_cast<int>(chosen.shape) + step + 3) % 3); });
+        }
         {
             const char* names[] = {"HD", "Morbido", "Nessuno"};
             option("Filtro", names[static_cast<int>(chosen.filter)],

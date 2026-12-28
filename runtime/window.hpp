@@ -1,5 +1,6 @@
 #pragma once
 #include <cstdint>
+#include <filesystem>
 
 // The window on the desktop, made with the Windows API or, elsewhere, SDL 2.
 // Sizes are in pixels of the monitor.
@@ -12,18 +13,29 @@ enum class Filter {
     smooth, // blended pixels
     none,   // square pixels
 };
+enum class Shape {
+    wide,      // the game's 4:3 picture, and scenery to the left and right of it
+    original,  // 4:3
+    stretched, // fills the window
+};
 struct Look {
     bool fullscreen = false;
-    Size size{960, 720}; // when not full screen
-    bool stretch = false; // fill the window instead of keeping the picture's 4:3 shape
+    Size size{1280, 720}; // when not full screen
+    Shape shape = Shape::wide;
     Filter filter = Filter::hd;
 };
 
+// High-definition backgrounds, see scenery.hpp. Without the file, or when it
+// cannot be used, the game looks as it always did.
+void use_scenery(const std::filesystem::path& file);
+bool has_scenery();
 bool open(); // false when that is not possible
 void change(const Look& look);
 Size size();    // of the area to draw on
 Size monitor(); // zero when unknown
-void show(const std::uint8_t* pixels, int width, int height); // bottom-up rows, 24-bit, 4-byte aligned
+// Bottom-up rows, 24-bit, 4-byte aligned. In modes with 256 colours also the
+// numbers of the colours, top row first, and the palette, or null.
+void show(const std::uint8_t* pixels, int width, int height, const std::uint8_t* numbers, const std::uint8_t* palette);
 // Shows a picture in the middle, over the darkened game, and the system's
 // mouse pointer. Top-down rows of 0xffRRGGBB. Null takes it away.
 void show_panel(const std::uint32_t* pixels, int width, int height);

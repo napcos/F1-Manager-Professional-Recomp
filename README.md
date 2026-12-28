@@ -25,11 +25,17 @@ The converted game starts, plays its films with sound and plays a whole race wee
 Press **F10** at any time. The game stands still while the menu is open.
 
 - **Salva partita / Carica partita**: six places, in any screen of the game. These are separate from the game's own saves, which still work.
-- **Schermo**: window or full screen, size of the window, and whether the picture keeps its original 4:3 shape or is stretched to fill a wide screen. The game itself still draws 640x480.
+- **Schermo**: window or full screen, size of the window, and the shape of the picture: widescreen (see below), the original 4:3, or stretched to fill the window. The game itself still draws 640x480.
 - **Filtro**, in the same place: how that picture is enlarged. *HD* removes the dots of the 256-colour palette and keeps edges sharp; it runs on other processor cores than the game. *Morbido* only blends pixels, *Nessuno* shows them as squares.
 - **Esci dal gioco**: with or without saving first.
 
 Saves and settings are in `f1-data/menu` next to the program. A save holds the memory of the running program, so it only fits the same conversion of the game: a build with different hints in `hints/f1`, and on Windows any other build, may refuse it. Linux and Windows saves cannot be exchanged.
+
+## High-definition backgrounds
+
+With a file `f1-hd.dat` next to the program, the backgrounds appear in high definition and fill a wide screen. The game still draws its own picture: where that shows a known background, the large one is used instead, and what the game draws on it stays visible. Areas in the colour of the player's team keep changing with the team, films such as the milling machine in the factory have large frames, and the notification icons move to the corner of the wide screen. Screens that are not in the file look as before.
+
+The file holds graphics made from those of the game, so it is not in this repository and must not be published. `tools/hd/pack.py` makes it from a folder of pictures and describes that folder.
 
 ## How it works
 
@@ -156,4 +162,4 @@ With `-DF1_TOOLS_ONLY=ON`, only the tools, the runtime and the tests are built, 
 
 ## Third-party code
 
-See `third_party/sr/README.md` for the origin and licenses of SR and udis86. The menu uses [stb_truetype](https://github.com/nothings/stb) (public domain or MIT) and the font [Barlow Condensed](https://github.com/jpt/barlow) (SIL Open Font License, in `third_party/barlow/OFL.txt`).
+See `third_party/sr/README.md` for the origin and licenses of SR and udis86. The menu uses stb_truetype and the high-definition backgrounds use stb_image, both from [stb](https://github.com/nothings/stb) (public domain or MIT). The menu's font is [Barlow Condensed](https://github.com/jpt/barlow) (SIL Open Font License, in `third_party/barlow/OFL.txt`).

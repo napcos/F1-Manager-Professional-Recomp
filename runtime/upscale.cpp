@@ -194,10 +194,17 @@ void sharpen_row(const Pixel* up, const Pixel* here, const Pixel* down, int widt
 struct Upscaler::Work {
     struct Picture {
         std::vector<std::uint8_t> pixels;
-        int width = 0, height = 0, wanted_width = 0, wanted_height = 0;
+        int width = 0, height = 0, wanted_width = 0, wanted_height = 0, wing = 0;
+        Scenery* scenery = nullptr;
+        std::vector<std::uint8_t> numbers, palette; // see Indexed
+        Scenery::Pointer pointer;
+        bool same_pointer(const Picture& o) const {
+            const auto &a = pointer, &b = o.pointer;
+            return a.right == b.right && a.down == b.down && a.x == b.x && a.y == b.y;
+        }
         std::size_t row() const { return static_cast<std::size_t>((width * 3 + 3) & ~3); }
         bool same_shape(const Picture& o) const {
-            return width == o.width && height == o.height && wanted_width == o.wanted_width && wanted_height == o.wanted_height;
+            return width == o.width && height == o.height && wanted_width == o.wanted_width && wanted_height == o.wanted_height && wing == o.wing;
         }
     };
 
@@ -210,7 +217,7 @@ struct Upscaler::Work {
     // The finished picture
     std::mutex result_mutex;
     std::vector<std::uint32_t> result;
-    int result_width = 0, result_height = 0, new_first = 0, new_last = 0;
+    int result_width = 0, result_height = 0, result_wing = 0, new_first = 0, new_last = 0;
 
     // Between the threads
     std::mutex pool_mutex;
@@ -302,6 +309,32 @@ struct Upscaler::Work {
 
     void enlarge(Picture next) {
         const int height = next.height;
+        // From here on the picture includes the wings. Its rows go upwards.
+        Scenery::Rows changed{0, 0};
+        auto* scenery = next.numbers.empty() ? nullptr : next.scenery;
+        const Scenery::Place place{next.wanted_width, next.wanted_height, next.wing};
+        if (scenery) {
+            std::vector<std::uint8_t> layer;
+            const auto rows = scenery->look(next.numbers.data(), next.palette.data(), next.pointer, place, [this](int count, const auto& work) { share(count, work); }, layer);
+            changed = {height - rows.last, height - rows.first};
+            if (scenery->found()) {
+                next.pixels = std::move(layer);
+                next.width += 2 * place.wing_units();
+            }
+        }
+        if (next.wing && !(scenery && scenery->found())) {
+            Picture wide = next;
+            wide.width += 2 * place.wing_units();
+            wide.pixels.assign(wide.row() * static_cast<std::size_t>(height), 0);
+            for (int y = 0; y < height; ++y)
+                std::copy_n(&next.pixels[static_cast<std::size_t>(y) * next.row()], next.width * 3,
+                            &wide.pixels[static_cast<std::size_t>(y) * wide.row() + static_cast<std::size_t>(place.wing_units()) * 3]);
+            next = std::move(wide);
+        }
+        next.wanted_width += 2 * next.wing;
+        const bool replaced = scenery && scenery->found();
+        if (replaced != was_replaced) changed = {0, height};
+        was_replaced = replaced;
         int first_row = 0, last_row = height; // that differ from the last picture
         if (next.same_shape(current)) {
             const auto same = [&](int y) {
@@ -309,8 +342,10 @@ struct Upscaler::Work {
                 return std::equal(next.pixels.begin() + at, next.pixels.begin() + at + static_cast<std::ptrdiff_t>(next.row()), current.pixels.begin() + at);
             };
             while (first_row < height && same(first_row)) ++first_row;
-            if (first_row == height) return;
-            while (same(last_row - 1)) --last_row;
+            if (first_row == height && changed.first >= changed.last) return;
+            while (last_row > first_row && same(last_row - 1)) --last_row;
+            if (first_row == height) first_row = changed.first, last_row = changed.last;
+            else if (changed.first < changed.last) first_row = std::min(first_row, changed.first), last_row = std::max(last_row, changed.last);
         } else {
             source.resize(next.width, height);
             smooth.resize(next.width, height);
@@ -361,14 +396,17 @@ struct Upscaler::Work {
             const auto line = [&](int y) { return &large[static_cast<std::size_t>(y - begin + 1) * static_cast<std::size_t>(width)]; };
             for (int y = begin - 1; y <= end; ++y)
                 enlarge_row(smooth, edges, columns, lines[static_cast<std::size_t>(std::clamp(y, 0, wanted - 1))], line(y));
-            for (int y = begin; y < end; ++y)
-                sharpen_row(line(y - 1), line(y), line(y + 1), width, &finished[static_cast<std::size_t>(y) * static_cast<std::size_t>(width)]);
+            for (int y = begin; y < end; ++y) {
+                auto* out = &finished[static_cast<std::size_t>(y) * static_cast<std::size_t>(width)];
+                sharpen_row(line(y - 1), line(y), line(y + 1), width, out);
+                if (replaced) scenery->blend(out, wanted - 1 - y);
+            }
         });
 
         const std::lock_guard lock(result_mutex);
-        if (result_width != width || result_height != wanted) {
+        if (result_width != width || result_height != wanted || result_wing != current.wing) {
             result.assign(size, 0);
-            result_width = width, result_height = wanted;
+            result_width = width, result_height = wanted, result_wing = current.wing;
             from = 0, to = wanted;
             new_first = new_last = 0;
         }
@@ -378,18 +416,28 @@ struct Upscaler::Work {
         new_last = std::max(new_last, to);
     }
     std::vector<std::uint32_t> finished;
+    bool was_replaced = false;
 };
 
 Upscaler::Upscaler() : work_(std::make_unique<Work>()) {}
 Upscaler::~Upscaler() = default;
 
-void Upscaler::submit(const std::uint8_t* pixels, int width, int height, int wanted_width, int wanted_height) {
+void Upscaler::submit(const std::uint8_t* pixels, int width, int height, int wanted_width, int wanted_height, int wing,
+                      Scenery* scenery, const Indexed* indexed) {
     if (width < 1 || height < 1 || wanted_width < 1 || wanted_height < 1) return;
     Work::Picture next;
-    next.width = width, next.height = height, next.wanted_width = wanted_width, next.wanted_height = wanted_height;
+    next.width = width, next.height = height, next.wanted_width = wanted_width, next.wanted_height = wanted_height, next.wing = wing;
     const auto size = next.row() * static_cast<std::size_t>(height);
     auto& last = work_->submitted;
-    if (last.same_shape(next) && std::equal(last.pixels.begin(), last.pixels.end(), pixels)) return;
+    if (scenery && indexed && width == Scenery::game_width && height == Scenery::game_height) {
+        next.scenery = scenery;
+        next.pointer = indexed->pointer;
+    }
+    if (last.same_shape(next) && last.scenery == next.scenery && last.same_pointer(next) && std::equal(last.pixels.begin(), last.pixels.end(), pixels)) return;
+    if (next.scenery) {
+        next.numbers.assign(indexed->pixels, indexed->pixels + width * height);
+        next.palette.assign(indexed->palette, indexed->palette + 768);
+    }
     next.pixels.assign(pixels, pixels + size);
     last = next;
     {
@@ -403,7 +451,7 @@ void Upscaler::submit(const std::uint8_t* pixels, int width, int height, int wan
 bool Upscaler::collect(const std::function<void(const Result&)>& use) {
     const std::unique_lock lock(work_->result_mutex, std::try_to_lock);
     if (!lock || work_->new_first == work_->new_last) return false;
-    use({work_->result.data(), work_->result_width, work_->result_height, work_->new_first, work_->new_last});
+    use({work_->result.data(), work_->result_width, work_->result_height, work_->new_first, work_->new_last, work_->result_wing});
     work_->new_first = work_->new_last = 0;
     return true;
 }
