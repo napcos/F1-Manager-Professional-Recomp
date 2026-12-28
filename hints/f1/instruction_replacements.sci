@@ -1,4 +1,9 @@
 loc_1365E,2,repne a32 scasd
+loc_150B3,4,mov bx, 0 ; selector
+loc_15185,1,RET ; interrupt handlers are called as plain functions
+loc_15189,4,mov bx, 0 ; selector
+loc_151C3,4,mov bx, 0 ; selector
+loc_151D6,1,RET ; interrupt handlers are called as plain functions
 loc_2A242,3,repne a32 scasw
 loc_40B56,3,repne a32 scasw
 loc_498C1,3,repne a32 scasw
@@ -12,6 +17,16 @@ loc_13471C,2,fpatan
 loc_1376BF,2,ftst
 loc_13770D,2,fprem
 loc_13771C,2,ftst
+loc_1398A6,1,movzx r8d, dx|shl r8d, 4|add eax, r8d|movzx r8d, cx|shl r8d, 4|add ebx, r8d|PUSH32 esi ; far copy: DOS memory selectors are its segments, flat ones are 0
+loc_13A624,1,movzx r9d, byte [r11d+4]|jmp x86_int ; Miles: run the interrupt whose number is on the stack
+loc_13A6D6,3,movzx eax, ax|shl eax, 4|add eax, [ebp+12] ; Miles: read through a DOS memory selector
+loc_13A6E8,3,movzx eax, ax|shl eax, 4|add eax, [ebp+12] ; Miles: read through a DOS memory selector
+loc_13A6FB,3,movzx eax, ax|shl eax, 4|add eax, [ebp+12] ; Miles: read through a DOS memory selector
+loc_13A70D,3,movzx edx, ax|shl edx, 4|add edx, [ebp+12] ; Miles: write through a DOS memory selector
+loc_13A722,3,movzx edx, ax|shl edx, 4|add edx, [ebp+12] ; Miles: write through a DOS memory selector
+loc_13A739,3,movzx edx, ax|shl edx, 4|add edx, [ebp+12] ; Miles: write through a DOS memory selector
+loc_13A75A,2,movzx eax, ax|shl eax, 4|add esi, eax|mov eax, ecx ; Miles: copy from DOS memory
+loc_13A785,2,movzx eax, ax|shl eax, 4|add edi, eax|mov eax, ecx ; Miles: copy to DOS memory
 loc_13A8F2,2,a32 jecxz loc_13A8FF
 loc_13A8FD,2,db 0xeb, 2 ; skip the next two bytes
 loc_13A927,2,a32 jecxz loc_13A934
@@ -19,6 +34,12 @@ loc_13A932,2,db 0xeb, 2 ; skip the next two bytes
 loc_13AC1D,2,fprem
 loc_13D21B,3,mov eax, 0xffffffff
 loc_13D432,3,mov eax, 0xffffffff
+loc_13E4E2,10,mov [guest_int_number], esi ; int386x picks a stub by number
+loc_13E506,1,lea r11d, [r11d+4]|mov r9d, [guest_int_number]|jmp x86_int
+loc_13E554,15,and eax, 0xff|mov [guest_int_number], eax ; int386 picks a stub by number
+loc_13E587,1,lea r11d, [r11d+4]|mov r9d, [guest_int_number]|jmp x86_int
+loc_13EB00,1,RET ; interrupt handlers are called as plain functions
+loc_13EB08,1,RET ; interrupt handlers are called as plain functions
 loc_14AEE6,2,POPFW
 loc_14B61B,1,PUSH32 eax|a32 lodsb|CALL x86_out_dx_al|POP32 eax
 loc_14B61C,1,PUSH32 eax|a32 lodsb|CALL x86_out_dx_al|POP32 eax
@@ -40,3 +61,7 @@ loc_151107,3,nop ; ring 0 only
 loc_15FFE8,2,cpuid
 loc_15FFF4,2,cpuid
 loc_161C77,2,fpatan
+loc_16510C,2,ftst
+loc_165434,2,mov r8b, 10|div r8b|xchg al, ah
+loc_165439,2,mov r8b, 10|div r8b|xchg al, ah
+loc_165465,181,mov edi, powers_of_ten|RET|powers_of_ten:|dd 0x0, 0x0|dd 0x0, 0x1|dd 0x0, 0xa|dd 0x0, 0x64|dd 0x0, 0x3e8|dd 0x0, 0x2710|dd 0x0, 0x186a0|dd 0x0, 0xf4240|dd 0x0, 0x989680|dd 0x0, 0x5f5e100|dd 0x0, 0x3b9aca00|dd 0x2, 0x540be400|dd 0x17, 0x4876e800|dd 0xe8, 0xd4a51000|dd 0x918, 0x4e72a000|dd 0x5af3, 0x107a4000|dd 0x38d7e, 0xa4c68000|dd 0x2386f2, 0x6fc10000|dd 0x1634578, 0x5d8a0000|dd 0xde0b6b3, 0xa7640000|dd 0x8ac72304, 0x89e80000|dd 0xffffffff, 0xffffffff ; CALL used to find the table after it

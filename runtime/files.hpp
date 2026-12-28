@@ -1,0 +1,43 @@
+#pragma once
+#include "recomp/disc.hpp"
+
+#include <cstdint>
+#include <filesystem>
+#include <fstream>
+#include <map>
+#include <memory>
+#include <string>
+
+// DOS file handles. The game reads from the ISO; anything it writes goes to a
+// separate folder, whose files then take priority over the disc.
+class Files {
+public:
+    Files(const std::filesystem::path& iso, std::filesystem::path user);
+
+    // Results are DOS error codes, 0 for success.
+    int open(const std::string& path, bool write, int& handle);
+    int create(const std::string& path, int& handle);
+    int close(int handle);
+    int read(int handle, void* out, std::uint32_t size, std::uint32_t& done);
+    int write(int handle, const void* data, std::uint32_t size, std::uint32_t& done);
+    int seek(int handle, std::int32_t offset, int origin, std::uint32_t& position);
+    int remove(const std::string& path);
+    bool exists(const std::string& path) const;
+    std::uint32_t disc_sectors() const { return disc_.sectors(); }
+
+private:
+    struct Open {
+        const recomp::Disc::File* disc = nullptr;
+        std::fstream user;
+        std::uint32_t position = 0;
+        std::uint32_t size = 0;
+    };
+    std::ifstream image_;
+    recomp::Disc disc_;
+    std::filesystem::path user_;
+    std::map<int, std::unique_ptr<Open>> open_;
+
+    static std::string relative(const std::string& path);
+    int add(std::unique_ptr<Open> file, int& handle);
+    Open* get(int handle);
+};

@@ -136,6 +136,7 @@ loc_371AD
 loc_37D9C
 loc_3CC8E
 loc_3CDD0
+loc_3DCAB
 loc_3DD1B
 loc_3DD27
 loc_3DD37
@@ -272,6 +273,7 @@ loc_C3A5C
 loc_C3A90
 loc_C3AA4
 loc_C3ACC
+loc_C3B00
 loc_C4D52
 loc_C5910
 loc_C7C82
@@ -296,6 +298,8 @@ loc_D59C2
 loc_D5C62
 loc_D5E2C
 loc_D6033
+loc_D66FE
+loc_D6712
 loc_D6726
 loc_D7C74
 loc_DA6A4
@@ -325,6 +329,7 @@ loc_103512
 loc_10352C
 loc_105881
 loc_105893
+loc_106DC4
 loc_1076B9
 loc_107D31
 loc_108B31
@@ -342,6 +347,7 @@ loc_114AA0
 loc_114AC8
 loc_115BA2
 loc_1188F1
+loc_118A63
 loc_119A41
 loc_11C237
 loc_11FB54
@@ -877,6 +883,9 @@ loc_13BD00
 loc_13BEF0
 loc_13BF18
 loc_13BF24
+loc_13BF30
+loc_13BF34
+loc_13BF38
 loc_13BF3C
 loc_13E588
 loc_13ED60
@@ -972,6 +981,7 @@ loc_14698C
 loc_146998
 loc_1469A4
 loc_146BD8
+loc_146BDC
 loc_147070
 loc_147094
 loc_1470BC

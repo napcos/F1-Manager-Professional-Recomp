@@ -1,11 +1,15 @@
 #!/usr/bin/env python3
-"""Find data that SR would mistake for code in a DOS LE executable.
+"""Tell code from data among the relocation targets of a DOS LE executable.
 
-Usage: find_code_data.py F1.EXE > hints/f1/fixup_do_not_interpret_as_code.sci
+Usage: find_code_data.py F1.EXE hints/f1
 
 Follows the code from the entry point and from every plausible function
-pointer. Relocation targets in the code object that never turn out to be the
-start of an instruction are printed as data. Needs the "capstone" package.
+pointer, then writes two hint files for SR into the given directory:
+
+  fixup_interpret_as_code.sci         targets that start an instruction
+  fixup_do_not_interpret_as_code.sci  all other targets in the code object
+
+Needs the "capstone" package.
 """
 import collections
 import re
@@ -57,6 +61,11 @@ class Image:
                             self.internal[source] = target
 
 
+# Compilers do not emit these; meeting one means the bytes are data.
+IMPLAUSIBLE = {"hlt", "aam", "aad", "arpl", "bound", "into", "salc", "daa", "das", "aaa", "aas", "insb", "insd",
+               "lcall", "ljmp", "int1", "icebp", "xlatb"}
+
+
 class Tracer:
     START, INSIDE = 1, 2
 
@@ -65,10 +74,13 @@ class Tracer:
         self.decoder = Cs(CS_ARCH_X86, CS_MODE_32)
         self.decoder.detail = True
         self.owner = bytearray(len(image.code))
-        self.done, self.data, self.tables, self.pointers, self.queue = set(), set(), set(), [], []
+        self.done, self.data, self.tables, self.pointers, self.queue, self.weak = set(), set(), set(), [], [], set()
 
-    def trace(self, seed):
-        """Decode from seed; keep the result only if it is consistent."""
+    def trace(self, seed, weak):
+        """Decode from seed; keep the result only if it is consistent.
+
+        Weak seeds are immediates that may point to data, so they get a
+        stricter check than call and jump targets."""
         code, sources, internal = self.image.code, self.image.sources, self.image.internal
         found, stack, tables, pointers, calls = {}, [seed], [], [], []
         while stack:
@@ -78,6 +90,8 @@ class Tracer:
                     return
                 ins = next(self.decoder.disasm(code[at:at + 16], at), None)
                 if ins is None or any(at - back in sources for back in (1, 2, 3)):
+                    return
+                if weak and (ins.mnemonic in IMPLAUSIBLE or code[at:at + 2] == b"\0\0"):
                     return
                 fixups = [s for s in range(at, at + ins.size) if s in sources]
                 if any(s + 4 > at + ins.size for s in fixups):
@@ -126,7 +140,7 @@ class Tracer:
             seed = self.queue.pop()
             if seed not in self.done:
                 self.done.add(seed)
-                self.trace(seed)
+                self.trace(seed, seed in self.weak)
 
     def is_text(self, at):
         end = self.image.code.find(b"\0", at, at + 400)
@@ -142,19 +156,22 @@ class Tracer:
             self.pointers = []
             if not seeds:
                 break
+            self.weak.update(seeds)
             for seed in seeds:
                 self.queue.append(seed)
                 self.drain()
-        return sorted(t for t in self.image.targets if self.owner[t] != self.START)
+        starts = {t for t in self.image.targets if self.owner[t] == self.START}
+        return starts, set(self.image.targets) - starts
 
 
 def main():
-    if len(sys.argv) != 2:
+    if len(sys.argv) != 3:
         raise SystemExit(__doc__)
     with open(sys.argv[1], "rb") as file:
         image = Image(file.read())
-    for target in Tracer(image).run():
-        print("loc_%X" % (image.base + target))
+    for name, targets in zip(("fixup_interpret_as_code", "fixup_do_not_interpret_as_code"), Tracer(image).run()):
+        with open("%s/%s.sci" % (sys.argv[2], name), "w", newline="\n") as out:
+            out.writelines("loc_%X\n" % (image.base + target) for target in sorted(targets))
 
 
 if __name__ == "__main__":

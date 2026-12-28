@@ -1,1 +1,2 @@
 loc_129C82,guest_crt_start
+loc_180000,guest_data

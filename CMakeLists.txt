@@ -44,8 +44,19 @@ if(MSVC)
     target_link_options(guest_link INTERFACE
         /BASE:0x10000000 /DYNAMICBASE:NO /FIXED /HIGHENTROPYVA:NO /INCREMENTAL:NO)
 else()
-    target_compile_options(guest_link INTERFACE -fno-pie)
+    target_compile_options(guest_link INTERFACE $<$<COMPILE_LANGUAGE:CXX>:-fno-pie>)
     target_link_options(guest_link INTERFACE -no-pie)
+endif()
+
+# Stands in for DOS and the PC hardware. Always built, so CI compiles it.
+add_library(runtime OBJECT runtime/main.cpp runtime/dos.cpp runtime/files.cpp runtime/memory.cpp
+    ${sr_asm}/asm_int.asm ${sr_asm}/asm_inout.asm)
+target_include_directories(runtime PRIVATE include runtime ${sr_asm})
+target_compile_features(runtime PRIVATE cxx_std_17)
+if(MSVC)
+    target_compile_definitions(runtime PRIVATE _CRT_SECURE_NO_WARNINGS)
+else()
+    target_compile_options(runtime PRIVATE $<$<COMPILE_LANGUAGE:CXX>:-fno-pie;-Wall;-Wextra>)
 endif()
 
 # The game itself. F1.EXE comes from the user's own copy; it and everything
@@ -57,7 +68,8 @@ if(F1_EXE)
         message(FATAL_ERROR "This F1.EXE is not the supported version (SHA-256 ${f1_hash}).")
     endif()
     convert_executable(f1 "${F1_EXE}" "${PROJECT_SOURCE_DIR}/hints/f1")
-    add_custom_target(f1-converted ALL DEPENDS "${f1_OBJECT}")
+    add_executable(f1 "${f1_OBJECT}" $<TARGET_OBJECTS:runtime>)
+    target_link_libraries(f1 PRIVATE guest_link)
 endif()
 
 if(BUILD_TESTING)

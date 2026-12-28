@@ -5,6 +5,7 @@
 
 global guest_call
 global SR_CheckTimer
+global guest_int_number
 
 %ifidn __OUTPUT_FORMAT__, elf64
 section .note.GNU-stack noalloc noexec nowrite progbits
@@ -60,7 +61,15 @@ align 16
 SR_CheckTimer:
         ret
 
+%ifidn __OUTPUT_FORMAT__, elf64
+section .bss nobits alloc noexec write align=4
+%else
+section .bss bss align=4
+%endif
+guest_int_number: resd 1
+
 %ifidn __OUTPUT_FORMAT__, win64
+section .text
 section_end:
 
 section .pdata rdata align=4
