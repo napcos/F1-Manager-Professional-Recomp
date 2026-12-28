@@ -1,5 +1,7 @@
 #include "snapshot.hpp"
 
+#include "recomp/language.hpp"
+
 #include "dos.hpp"
 #include "drivers.hpp"
 #include "files.hpp"
@@ -25,6 +27,7 @@ void load_fpu(const void* state);
 }
 
 namespace fs = std::filesystem;
+using recomp::tr;
 namespace {
 constexpr char magic[8] = {'F', '1', 'M', 'S', 'A', 'V', 'E', '1'};
 constexpr std::size_t thumbnail_size = snapshot::thumbnail_width * snapshot::thumbnail_height * 3;
@@ -191,13 +194,13 @@ std::string snapshot::save(const fs::path& path) {
         if (!out) {
             std::error_code ignored;
             fs::remove(unfinished, ignored);
-            return "Impossibile scrivere il salvataggio: disco pieno?";
+            return tr("Impossibile scrivere il salvataggio: disco pieno?", "Cannot write the saved game: disk full?");
         }
         fs::rename(unfinished, path);
         return {};
     } catch (const std::exception& e) {
         std::fprintf(stderr, "Cannot save: %s\n", e.what());
-        return "Salvataggio non riuscito";
+        return tr("Salvataggio non riuscito", "Saving failed");
     }
 }
 
@@ -206,18 +209,18 @@ std::string snapshot::load(const fs::path& path) {
         std::ifstream in(path, std::ios::binary);
         Header header;
         std::vector<std::uint8_t> thumbnail;
-        if (!read_header(in, header, thumbnail)) return "Il salvataggio non si può leggere";
-        if (header.layout != layout) return "Salvataggio fatto con una versione diversa del programma";
+        if (!read_header(in, header, thumbnail)) return tr("Il salvataggio non si può leggere", "The saved game cannot be read");
+        if (header.layout != layout) return tr("Salvataggio fatto con una versione diversa del programma", "Saved with a different version of the program");
         std::error_code error;
-        if (fs::file_size(path, error) != sizeof header + thumbnail.size() + header.packed) return "Il salvataggio è danneggiato";
+        if (fs::file_size(path, error) != sizeof header + thumbnail.size() + header.packed) return tr("Il salvataggio è danneggiato", "The saved game is damaged");
         std::vector<std::uint8_t> packed(header.packed);
         in.read(reinterpret_cast<char*>(packed.data()), static_cast<std::streamsize>(packed.size()));
-        if (!in || hash(packed.data(), packed.size()) != header.checksum) return "Il salvataggio è danneggiato";
+        if (!in || hash(packed.data(), packed.size()) != header.checksum) return tr("Il salvataggio è danneggiato", "The saved game is damaged");
         State state(unpack(packed, header.unpacked));
         everything(state);
         return {};
     } catch (const std::exception& e) {
         std::fprintf(stderr, "Cannot load: %s\n", e.what());
-        return "Caricamento non riuscito";
+        return tr("Caricamento non riuscito", "Loading failed");
     }
 }

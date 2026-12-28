@@ -1,5 +1,6 @@
 #pragma once
 #include "picture.hpp"
+#include "recomp/language.hpp"
 
 #include <cstdint>
 #include <filesystem>
@@ -15,7 +16,7 @@ public:
     Backgrounds(const std::filesystem::path& file, const std::filesystem::path& folder); // the file may be missing
 
     int count() const { return static_cast<int>(entries_.size()); }
-    std::string name(int number) const { return entries_[static_cast<std::size_t>(number)].name; }
+    std::string name(int number) const;
     bool changed(int number) const;
     bool has_film(int number) const { return entries_[static_cast<std::size_t>(number)].film; }
 
@@ -38,7 +39,8 @@ private:
     struct Entry {
         std::uint32_t art_offset, art_size, team_offset, team_size;
         std::uint32_t checksum;
-        std::string name;
+        recomp::Text name; // null: not known
+        std::uint32_t number;
         std::size_t order;
         bool film;
     };

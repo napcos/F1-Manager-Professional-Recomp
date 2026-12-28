@@ -1,11 +1,15 @@
 #include "editor.hpp"
 
+#include "recomp/language.hpp"
+
 #include <algorithm>
 #include <array>
 #include <cmath>
 #include <iterator>
 #include <stdexcept>
 
+using recomp::Text;
+using recomp::tr;
 namespace editor {
 namespace {
 // Where things are in a record of each file. All numbers have 4 bytes; people,
@@ -32,14 +36,26 @@ namespace circuit {
 constexpr int country = 0x50, podium = 0x78, podium_size = 44, podium_team = 40, notes = 0xfc, note_size = 60;
 }
 
-const std::vector<std::string> countries{"Germania", "Austria",   "Francia",   "Inghilterra", "Giappone",   "Finlandia", "Brasile", "Italia",
-                                         "Olanda",   "Belgio",    "Svizzera",  "Portogallo",  "Canada",     "Scozia",    "Irlanda", "Australia",
-                                         "Argentina", "San Marino", "Monaco",  "Spagna",      "Ungheria",   "Danimarca", "Svezia"};
-const std::vector<std::string> characters{"Sfrenato", "Determinato", "Bilanciato", "Cortese", "Mite"};
-const std::vector<std::string> jobs{"Progettista capo", "Ingegnere dello sviluppo", "Capo aerodinamico", "Capo meccanico", "Direttore tecnico"};
-const std::vector<std::string> colours{"Giallo", "Blu scuro", "Blu chiaro", "Rosso scuro", "Rosso chiaro", "Verde scuro", "Verde chiaro", "Oro",
-                                       "Porpora scuro", "Porpora chiaro", "Ciano", "Marrone", "Arancio", "Nero", "Bianco", "Giallo e rosso"};
-const std::vector<std::string> departments{"Progettazione", "Fabbrica", "Galleria del vento", "Centro assemblaggio", "Rampa e gara"};
+const std::vector<Text> countries{{"Germania", "Germany"}, {"Austria", "Austria"}, {"Francia", "France"}, {"Inghilterra", "England"}, {"Giappone", "Japan"},
+    {"Finlandia", "Finland"}, {"Brasile", "Brazil"}, {"Italia", "Italy"}, {"Olanda", "Netherlands"}, {"Belgio", "Belgium"}, {"Svizzera", "Switzerland"},
+    {"Portogallo", "Portugal"}, {"Canada", "Canada"}, {"Scozia", "Scotland"}, {"Irlanda", "Ireland"}, {"Australia", "Australia"},
+    {"Argentina", "Argentina"}, {"San Marino", "San Marino"}, {"Monaco", "Monaco"}, {"Spagna", "Spain"}, {"Ungheria", "Hungary"}, {"Danimarca", "Denmark"},
+    {"Svezia", "Sweden"}};
+const std::vector<Text> characters{{"Sfrenato", "Wild"}, {"Determinato", "Determined"}, {"Bilanciato", "Balanced"}, {"Cortese", "Polite"},
+    {"Mite", "Gentle"}};
+const std::vector<Text> jobs{{"Progettista capo", "Chief designer"}, {"Ingegnere dello sviluppo", "Development engineer"},
+    {"Capo aerodinamico", "Head of aerodynamics"}, {"Capo meccanico", "Chief mechanic"}, {"Direttore tecnico", "Technical director"}};
+const std::vector<Text> colours{{"Giallo", "Yellow"}, {"Blu scuro", "Dark blue"}, {"Blu chiaro", "Light blue"}, {"Rosso scuro", "Dark red"},
+    {"Rosso chiaro", "Light red"}, {"Verde scuro", "Dark green"}, {"Verde chiaro", "Light green"}, {"Oro", "Gold"}, {"Porpora scuro", "Dark purple"},
+    {"Porpora chiaro", "Light purple"}, {"Ciano", "Cyan"}, {"Marrone", "Brown"}, {"Arancio", "Orange"}, {"Nero", "Black"}, {"Bianco", "White"},
+    {"Giallo e rosso", "Yellow and red"}};
+const std::vector<Text> departments{{"Progettazione", "Design"}, {"Fabbrica", "Factory"}, {"Galleria del vento", "Wind tunnel"},
+    {"Centro assemblaggio", "Assembly hall"}, {"Rampa e gara", "Departure and race"}};
+std::vector<std::string> texts(const std::vector<Text>& all) {
+    std::vector<std::string> out;
+    for (const auto& text : all) out.push_back(text.get());
+    return out;
+}
 constexpr int most_buildings = 3, most_staff = 30, most_money = 99'999'999;
 
 // Code page 850, from 80h on, as far as it has letters.
@@ -110,7 +126,7 @@ Editor::Editor(const std::filesystem::path& program)
                                 {"DATA97_I/STRINFO.DAT", 508, 17, {}, {}}}} {
     for (auto& table : tables_) {
         table.original = files_.original(table.file);
-        if (table.original.size() != place(table.size, table.count, 0)) throw std::runtime_error("I dati del gioco non sono quelli che conosco");
+        if (table.original.size() != place(table.size, table.count, 0)) throw std::runtime_error(tr("I dati del gioco non sono quelli che conosco", "The game's data is not the data I know"));
     }
     load();
     backgrounds_ = std::make_unique<Backgrounds>(files_.folder() / "f1-hd.dat", files_.backgrounds());
@@ -119,7 +135,7 @@ Editor::Editor(const std::filesystem::path& program)
 void Editor::load() {
     for (auto& table : tables_) {
         table.contents = files_.read(table.file);
-        if (table.contents.size() != table.original.size()) throw std::runtime_error(std::string("Il file ") + table.file + " modificato è danneggiato");
+        if (table.contents.size() != table.original.size()) throw std::runtime_error(std::string(tr("Il file ", "The file ")) + table.file + tr(" modificato è danneggiato", " that was changed is damaged"));
         table.changed = false;
     }
     graphics_.reset();
@@ -131,8 +147,9 @@ Graphics& Editor::graphics() {
 }
 
 const char* Editor::title(Section section) {
-    constexpr const char* titles[] = {"Piloti", "Ingegneri", "Squadre", "Motori", "Sponsor", "Circuiti", "Sfondi"};
-    return titles[section];
+    constexpr Text titles[] = {{"Piloti", "Drivers"},   {"Ingegneri", "Engineers"}, {"Squadre", "Teams"}, {"Motori", "Engines"},
+                               {"Sponsor", "Sponsors"}, {"Circuiti", "Circuits"},   {"Sfondi", "Backgrounds"}};
+    return titles[section].get();
 }
 int Editor::count(Section section) const { return section == backgrounds ? backgrounds_->count() : tables_[section].count; }
 std::string Editor::name(Section section, int number) const {
@@ -191,7 +208,7 @@ Field Editor::choice_field(const char* label, Section section, int number, int o
     return field;
 }
 Field Editor::name_field(Section section, int number) {
-    auto field = text_field("Nome", section, number, 0, 40, 24);
+    auto field = text_field(tr("Nome", "Name"), section, number, 0, 40, 24);
     field.set_text = [=](const std::string& value) {
         if (surname_of(value).empty()) return; // the game needs one
         set_text(section, number, 0, 40, value);
@@ -205,7 +222,7 @@ std::vector<std::pair<int, std::string>> Editor::people(Section section, int job
     for (int i = 0; i < count(section); ++i) {
         if (job && get(section, i, engineer::job) != job) continue;
         const int team = get(section, i, section == drivers ? driver::team : engineer::team);
-        all.emplace_back(i + 1, name(section, i) + " (" + (team > 0 && team <= count(teams) ? text(teams, team - 1, team::short_name, 4) : "libero") + ")");
+        all.emplace_back(i + 1, name(section, i) + " (" + (team > 0 && team <= count(teams) ? text(teams, team - 1, team::short_name, 4) : tr("libero", "free")) + ")");
     }
     return all;
 }
@@ -277,56 +294,56 @@ std::vector<Group> Editor::groups(Section section, int n) {
     const auto stat = [&](const char* label, int offset) { return number_field(label, section, n, offset, 0, 9999); };
     switch (section) {
     case drivers: {
-        Field employer{"Squadra", Field::Kind::text};
+        Field employer{tr("Squadra", "Team"), Field::Kind::text};
         employer.text = [=] {
             const int team = get(drivers, n, driver::team);
-            return team > 0 && team <= count(teams) ? name(teams, team - 1) : std::string("Libero");
+            return team > 0 && team <= count(teams) ? name(teams, team - 1) : std::string(tr("Libero", "None"));
         };
-        employer.note = "si sceglie in Squadre";
-        return {{"Dati e contratto",
-                 {name_field(section, n), choice_field("Nazionalità", section, n, driver::country, countries), number_field("Età", section, n, driver::age, 16, 70, "anni"),
-                  number_field("Altezza", section, n, driver::height, 140, 210, "cm"), number_field("Peso", section, n, driver::weight, 40, 120, "kg"), employer,
-                  number_field("Stipendio di base", section, n, driver::salary, 0, most_money, "$"), number_field("Sotto contratto", section, n, driver::contract, 0, 60, "mesi"),
-                  number_field("Bonus per punto", section, n, driver::point_bonus, 0, most_money, "$"),
-                  number_field("Bonus per titolo mondiale", section, n, driver::title_bonus, 0, most_money, "$")}},
-                {"Abilità",
-                 {choice_field("Carattere", section, n, driver::character, characters), bar_field("Motivazione", section, n, driver::motivation),
-                  bar_field("Esperienza", section, n, driver::experience), bar_field("Talento", section, n, driver::talent), bar_field("Forma", section, n, driver::form),
-                  bar_field("Intelligenza", section, n, driver::intelligence), bar_field("Concentrazione", section, n, driver::concentration),
-                  bar_field("Aggressività", section, n, driver::aggression)}},
-                {"Carriera",
-                 {stat("Titoli mondiali", driver::titles), stat("Punti", driver::points), stat("Gare corse", driver::races), stat("Vittorie", driver::wins),
-                  stat("Pole", driver::poles), stat("Giri veloci", driver::fastest), stat("Gare finite", driver::finished), stat("Incidenti", driver::crashes)}}};
+        employer.note = tr("si sceglie in Squadre", "chosen in Teams");
+        return {{tr("Dati e contratto", "Data and contract"),
+                 {name_field(section, n), choice_field(tr("Nazionalità", "Nationality"), section, n, driver::country, texts(countries)), number_field(tr("Età", "Age"), section, n, driver::age, 16, 70, tr("anni", "years")),
+                  number_field(tr("Altezza", "Height"), section, n, driver::height, 140, 210, "cm"), number_field(tr("Peso", "Weight"), section, n, driver::weight, 40, 120, "kg"), employer,
+                  number_field(tr("Stipendio di base", "Basic salary"), section, n, driver::salary, 0, most_money, "$"), number_field(tr("Sotto contratto", "Under contract"), section, n, driver::contract, 0, 60, tr("mesi", "months")),
+                  number_field(tr("Bonus per punto", "Bonus per point"), section, n, driver::point_bonus, 0, most_money, "$"),
+                  number_field(tr("Bonus per titolo mondiale", "Bonus per world title"), section, n, driver::title_bonus, 0, most_money, "$")}},
+                {tr("Abilità", "Abilities"),
+                 {choice_field(tr("Carattere", "Character"), section, n, driver::character, texts(characters)), bar_field(tr("Motivazione", "Motivation"), section, n, driver::motivation),
+                  bar_field(tr("Esperienza", "Experience"), section, n, driver::experience), bar_field(tr("Talento", "Talent"), section, n, driver::talent), bar_field(tr("Forma", "Form"), section, n, driver::form),
+                  bar_field(tr("Intelligenza", "Intelligence"), section, n, driver::intelligence), bar_field(tr("Concentrazione", "Concentration"), section, n, driver::concentration),
+                  bar_field(tr("Aggressività", "Aggression"), section, n, driver::aggression)}},
+                {tr("Carriera", "Career"),
+                 {stat(tr("Titoli mondiali", "World titles"), driver::titles), stat(tr("Punti", "Points"), driver::points), stat(tr("Gare corse", "Races started"), driver::races), stat(tr("Vittorie", "Wins"), driver::wins),
+                  stat(tr("Pole", "Pole positions"), driver::poles), stat(tr("Giri veloci", "Fastest laps"), driver::fastest), stat(tr("Gare finite", "Races finished"), driver::finished), stat(tr("Incidenti", "Crashes"), driver::crashes)}}};
     }
     case engineers: {
-        Field employer{"Squadra", Field::Kind::text};
+        Field employer{tr("Squadra", "Team"), Field::Kind::text};
         employer.text = [=] {
             const int team = get(engineers, n, engineer::team);
-            return team > 0 && team <= count(teams) ? name(teams, team - 1) : std::string("Libero");
+            return team > 0 && team <= count(teams) ? name(teams, team - 1) : std::string(tr("Libero", "None"));
         };
-        employer.note = "si sceglie in Squadre";
-        Field job{"Lavoro", Field::Kind::text};
+        employer.note = tr("si sceglie in Squadre", "chosen in Teams");
+        Field job{tr("Lavoro", "Job"), Field::Kind::text};
         job.text = [=] {
             const int number = get(engineers, n, engineer::job);
-            return number > 0 && number <= static_cast<int>(jobs.size()) ? jobs[static_cast<std::size_t>(number - 1)] : std::string("-");
+            return number > 0 && number <= static_cast<int>(jobs.size()) ? jobs[static_cast<std::size_t>(number - 1)].get() : "-";
         };
-        return {{"Dati e contratto",
-                 {name_field(section, n), choice_field("Nazionalità", section, n, engineer::country, countries), number_field("Età", section, n, engineer::age, 18, 80, "anni"),
-                  job, employer, number_field("Qualificazione", section, n, engineer::stars, 1, 5, "stelle"),
-                  number_field("Stipendio di base", section, n, engineer::salary, 0, most_money, "$"),
-                  number_field("Sotto contratto", section, n, engineer::contract, 0, 60, "mesi"),
-                  number_field("Bonus per punto", section, n, engineer::point_bonus, 0, most_money, "$"),
-                  number_field("Bonus per titolo mondiale", section, n, engineer::title_bonus, 0, most_money, "$")}},
-                {"Abilità",
-                 {choice_field("Carattere", section, n, engineer::character, characters), bar_field("Motivazione", section, n, engineer::motivation),
-                  number_field("Esperienza professionale", section, n, engineer::years, 0, 60, "anni"),
-                  number_field("Esperienza in F1", section, n, engineer::years_here, 0, 60, "anni")}}};
+        return {{tr("Dati e contratto", "Data and contract"),
+                 {name_field(section, n), choice_field(tr("Nazionalità", "Nationality"), section, n, engineer::country, texts(countries)), number_field(tr("Età", "Age"), section, n, engineer::age, 18, 80, tr("anni", "years")),
+                  job, employer, number_field(tr("Qualificazione", "Qualification"), section, n, engineer::stars, 1, 5, tr("stelle", "stars")),
+                  number_field(tr("Stipendio di base", "Basic salary"), section, n, engineer::salary, 0, most_money, "$"),
+                  number_field(tr("Sotto contratto", "Under contract"), section, n, engineer::contract, 0, 60, tr("mesi", "months")),
+                  number_field(tr("Bonus per punto", "Bonus per point"), section, n, engineer::point_bonus, 0, most_money, "$"),
+                  number_field(tr("Bonus per titolo mondiale", "Bonus per world title"), section, n, engineer::title_bonus, 0, most_money, "$")}},
+                {tr("Abilità", "Abilities"),
+                 {choice_field(tr("Carattere", "Character"), section, n, engineer::character, texts(characters)), bar_field(tr("Motivazione", "Motivation"), section, n, engineer::motivation),
+                  number_field(tr("Esperienza professionale", "Professional experience"), section, n, engineer::years, 0, 60, tr("anni", "years")),
+                  number_field(tr("Esperienza in F1", "Experience in F1"), section, n, engineer::years_here, 0, 60, tr("anni", "years"))}}};
     }
     case teams: {
         std::vector<std::string> circuit_names, engine_names;
         for (int i = 0; i < count(circuits); ++i) circuit_names.push_back(name(circuits, i));
         for (int i = 0; i < count(engines); ++i) engine_names.push_back(name(engines, i));
-        auto colour = choice_field("Colore", section, n, team::colour, colours);
+        auto colour = choice_field(tr("Colore", "Colour"), section, n, team::colour, texts(colours));
         colour.number = [=] {
             const auto offset = static_cast<std::uint32_t>(get(teams, n, team::colour));
             for (int i = 1; i <= Graphics::team_colours; ++i)
@@ -341,13 +358,13 @@ std::vector<Group> Editor::groups(Section section, int n) {
         colour.colour = [=](int value) { return graphics().team_colour(value); };
         std::vector<Field> staff;
         for (int seat = 0; seat < 2; ++seat) {
-            auto field = choice_field(seat ? "Secondo pilota" : "Primo pilota", section, n, team::first_driver + seat * 4, {});
+            auto field = choice_field(seat ? tr("Secondo pilota", "Second driver") : tr("Primo pilota", "First driver"), section, n, team::first_driver + seat * 4, {});
             field.options = people(drivers, 0);
             field.set_number = [=](int value) { sign_driver(n, seat, value); };
             staff.push_back(std::move(field));
         }
         for (int job = 1; job <= static_cast<int>(jobs.size()); ++job) {
-            auto field = choice_field(jobs[static_cast<std::size_t>(job - 1)].c_str(), section, n, 0, {});
+            auto field = choice_field(jobs[static_cast<std::size_t>(job - 1)].get(), section, n, 0, {});
             field.options = people(engineers, job);
             field.number = [=] { return engineer_of(n, job); };
             field.set_number = [=](int value) { sign_engineer(n, job, value); };
@@ -355,7 +372,7 @@ std::vector<Group> Editor::groups(Section section, int n) {
         }
         std::vector<Field> houses;
         for (int kind = 1; kind <= 5; ++kind) {
-            auto field = number_field(departments[static_cast<std::size_t>(kind - 1)].c_str(), section, n, 0, 0, most_buildings, ("su " + std::to_string(most_buildings)).c_str());
+            auto field = number_field(departments[static_cast<std::size_t>(kind - 1)].get(), section, n, 0, 0, most_buildings, (tr("su ", "of ") + std::to_string(most_buildings)).c_str());
             field.number = [=] { return buildings(n, kind); };
             field.set_number = [=](int value) { set_buildings(n, kind, std::clamp(value, 0, most_buildings)); };
             houses.push_back(std::move(field));
@@ -363,45 +380,46 @@ std::vector<Group> Editor::groups(Section section, int n) {
         std::vector<Field> mechanics;
         for (int stars = 5; stars >= 1; --stars)
             for (int kind = 0; kind < 5; ++kind) mechanics.push_back(number_field("", section, n, team::staff + kind * team::department + (stars - 1) * team::star, 0, most_staff));
-        return {{"Squadra",
-                 {text_field("Nome", section, n, team::name, 40, 10), text_field("Abbreviazione", section, n, team::short_name, 4, 3),
-                  text_field("Città", section, n, team::town, 20, 15), choice_field("Circuito di base", section, n, team::circuit, circuit_names), colour,
-                  choice_field("Motore", section, n, team::engine, engine_names)}},
-                {"Persone", std::move(staff)},
-                {"Edifici", std::move(houses)},
-                {"Meccanici", std::move(mechanics), Group::Shape::table, {"Progetti", "Fabbrica", "Galleria", "Assembl.", "Rampa"}, {"5 stelle", "4 stelle", "3 stelle", "2 stelle", "1 stella"}}};
+        return {{tr("Squadra", "Team"),
+                 {text_field(tr("Nome", "Name"), section, n, team::name, 40, 10), text_field(tr("Abbreviazione", "Abbreviation"), section, n, team::short_name, 4, 3),
+                  text_field(tr("Città", "Town"), section, n, team::town, 20, 15), choice_field(tr("Circuito di base", "Home circuit"), section, n, team::circuit, circuit_names), colour,
+                  choice_field(tr("Motore", "Engine"), section, n, team::engine, engine_names)}},
+                {tr("Persone", "People"), std::move(staff)},
+                {tr("Edifici", "Buildings"), std::move(houses)},
+                {tr("Meccanici", "Mechanics"), std::move(mechanics), Group::Shape::table, {tr("Progetti", "Design"), tr("Fabbrica", "Factory"), tr("Galleria", "Tunnel"), tr("Assembl.", "Assembly"), tr("Rampa", "Race")}, {tr("5 stelle", "5 stars"), tr("4 stelle", "4 stars"), tr("3 stelle", "3 stars"), tr("2 stelle", "2 stars"), tr("1 stella", "1 star")}}};
     }
     case engines: {
-        auto speed = number_field("Velocità massima", section, n, 0, 200, 400, "km/h");
+        auto speed = number_field(tr("Velocità massima", "Top speed"), section, n, 0, 200, 400, "km/h");
         speed.number = [=] { return top_speed(n); };
         speed.set_number = [=](int value) { set_top_speed(n, std::clamp(value, 200, 400)); };
-        return {{"Motore",
-                 {text_field("Nome", section, n, 0, 32, 20), text_field("Costruttore", section, n, engine::maker, 20, 12), speed,
-                  number_field("Potenza", section, n, engine::power, 100, 1500, "CV"), number_field("Affidabilità", section, n, engine::stars, 1, 5, "stelle"),
-                  number_field("Prezzo", section, n, engine::price, 0, most_money, "$")}},
-                {"Dati tecnici",
-                 {text_field("Cilindri", section, n, engine::cylinders, 4, 3), text_field("Valvole", section, n, engine::valves, 4, 2, true),
-                  text_field("Giri al minuto", section, n, engine::revolutions, 8, 5, true), text_field("Cilindrata (cc)", section, n, engine::displacement, 8, 4, true),
-                  text_field("Angolo dei cilindri (gradi)", section, n, engine::angle, 8, 3, true), number_field("Peso", section, n, engine::weight, 50'000, 300'000, "g"),
-                  number_field("Lunghezza", section, n, engine::length, 100, 2000, "mm"), number_field("Larghezza", section, n, engine::width, 100, 2000, "mm"),
-                  number_field("Altezza", section, n, engine::height, 100, 2000, "mm")}}};
+        return {{tr("Motore", "Engine"),
+                 {text_field(tr("Nome", "Name"), section, n, 0, 32, 20), text_field(tr("Costruttore", "Maker"), section, n, engine::maker, 20, 12), speed,
+                  number_field(tr("Potenza", "Power"), section, n, engine::power, 100, 1500, tr("CV", "hp")), number_field(tr("Affidabilità", "Reliability"), section, n, engine::stars, 1, 5, tr("stelle", "stars")),
+                  number_field(tr("Prezzo", "Price"), section, n, engine::price, 0, most_money, "$")}},
+                {tr("Dati tecnici", "Technical data"),
+                 {text_field(tr("Cilindri", "Cylinders"), section, n, engine::cylinders, 4, 3), text_field(tr("Valvole", "Valves"), section, n, engine::valves, 4, 2, true),
+                  text_field(tr("Giri al minuto", "Revs per minute"), section, n, engine::revolutions, 8, 5, true), text_field(tr("Cilindrata (cc)", "Displacement (cc)"), section, n, engine::displacement, 8, 4, true),
+                  text_field(tr("Angolo dei cilindri (gradi)", "Cylinder angle (degrees)"), section, n, engine::angle, 8, 3, true), number_field(tr("Peso", "Weight"), section, n, engine::weight, 50'000, 300'000, "g"),
+                  number_field(tr("Lunghezza", "Length"), section, n, engine::length, 100, 2000, "mm"), number_field(tr("Larghezza", "Width"), section, n, engine::width, 100, 2000, "mm"),
+                  number_field(tr("Altezza", "Height"), section, n, engine::height, 100, 2000, "mm")}}};
     }
-    case sponsors: return {{"Sponsor", {text_field("Nome", section, n, 0, 40, 18)}}};
+    case sponsors: return {{tr("Sponsor", "Sponsors"), {text_field(tr("Nome", "Name"), section, n, 0, 40, 18)}}};
     case circuits: {
+        constexpr Text places[] = {{"1° classificato", "First place"}, {"2° classificato", "Second place"}, {"3° classificato", "Third place"}};
         std::vector<Field> podium, notes;
         for (int i = 0; i < 3; ++i) {
             const int at = circuit::podium + i * circuit::podium_size;
-            podium.push_back(text_field((std::to_string(i + 1) + "° classificato").c_str(), section, n, at, circuit::podium_team, 14));
-            podium.push_back(text_field("Squadra", section, n, at + circuit::podium_team, 4, 3));
+            podium.push_back(text_field(places[i].get(), section, n, at, circuit::podium_team, 14));
+            podium.push_back(text_field(tr("Squadra", "Team"), section, n, at + circuit::podium_team, 4, 3));
         }
-        for (int i = 0; i < 4; ++i) notes.push_back(text_field(("Riga " + std::to_string(i + 1)).c_str(), section, n, circuit::notes + i * circuit::note_size, circuit::note_size, 59));
+        for (int i = 0; i < 4; ++i) notes.push_back(text_field((tr("Riga ", "Line ") + std::to_string(i + 1)).c_str(), section, n, circuit::notes + i * circuit::note_size, circuit::note_size, 59));
         // The game finds its races by the names, so these must stay.
-        Field fixed{"Nome", Field::Kind::text};
+        Field fixed{tr("Nome", "Name"), Field::Kind::text};
         fixed.text = [=] { return name(section, n); };
-        fixed.note = "non si cambia";
-        return {{"Circuito", {fixed, text_field("Paese", section, n, circuit::country, 40, 14)}},
-                {"Ultimo podio", std::move(podium)},
-                {"Descrizione", std::move(notes), Group::Shape::lines}};
+        fixed.note = tr("non si cambia", "cannot change");
+        return {{tr("Circuito", "Circuit"), {fixed, text_field(tr("Paese", "Country"), section, n, circuit::country, 40, 14)}},
+                {tr("Ultimo podio", "Last podium"), std::move(podium)},
+                {tr("Descrizione", "Description"), std::move(notes), Group::Shape::lines}};
     }
     case backgrounds: break;
     }
@@ -409,8 +427,8 @@ std::vector<Group> Editor::groups(Section section, int n) {
 }
 
 std::optional<Image> Editor::image(Section section, int n) {
-    const auto of = [&](const char* name, const char* hint, std::function<Picture()> show, std::function<void(const Picture&)> replace) {
-        return Image{name, hint, show,
+    const auto of = [&](const char* change, const char* hint, std::function<Picture()> show, std::function<void(const Picture&)> replace) {
+        return Image{change, hint, show,
                      [this, replace](const std::filesystem::path& file) {
                          replace(decode_picture(read_file(file)));
                          changed_ = true;
@@ -419,15 +437,15 @@ std::optional<Image> Editor::image(Section section, int n) {
     };
     switch (section) {
     case drivers:
-        return of("Foto", "Quadrata, almeno 75 x 75", [=] { return graphics().driver(n); }, [=](const Picture& p) { graphics().set_driver(n, p); });
+        return of(tr("Cambia foto…", "Change photo…"), tr("Quadrata, almeno 75 x 75", "Square, at least 75 x 75"), [=] { return graphics().driver(n); }, [=](const Picture& p) { graphics().set_driver(n, p); });
     case engineers:
-        return of("Foto", "Quadrata, almeno 75 x 75", [=] { return graphics().engineer(n); }, [=](const Picture& p) { graphics().set_engineer(n, p); });
+        return of(tr("Cambia foto…", "Change photo…"), tr("Quadrata, almeno 75 x 75", "Square, at least 75 x 75"), [=] { return graphics().engineer(n); }, [=](const Picture& p) { graphics().set_engineer(n, p); });
     case teams:
-        return of("Logo", "Almeno 86 x 62, anche con sfondo trasparente", [=] { return graphics().logo(n); }, [=](const Picture& p) { graphics().set_logo(n, p); });
+        return of(tr("Cambia logo…", "Change logo…"), tr("Almeno 86 x 62, anche con sfondo trasparente", "At least 86 x 62, may be transparent"), [=] { return graphics().logo(n); }, [=](const Picture& p) { graphics().set_logo(n, p); });
     case engines:
-        return of("Immagine", "Orizzontale, almeno 298 x 194", [=] { return graphics().engine(n); }, [=](const Picture& p) { graphics().set_engine(n, p); });
+        return of(tr("Cambia immagine…", "Change picture…"), tr("Orizzontale, almeno 298 x 194", "Landscape, at least 298 x 194"), [=] { return graphics().engine(n); }, [=](const Picture& p) { graphics().set_engine(n, p); });
     case sponsors:
-        return of("Logo", "Orizzontale, meglio PNG trasparente", [=] { return graphics().sponsor(sponsor_offsets(n)); },
+        return of(tr("Cambia logo…", "Change logo…"), tr("Orizzontale, meglio PNG trasparente", "Landscape, best a transparent PNG"), [=] { return graphics().sponsor(sponsor_offsets(n)); },
                   [=](const Picture& p) {
                       auto offsets = sponsor_offsets(n);
                       graphics().set_sponsor(offsets, p);
@@ -435,7 +453,7 @@ std::optional<Image> Editor::image(Section section, int n) {
                   });
     case circuits: return {};
     case backgrounds:
-        return Image{"Sfondo", "Meglio 2568 x 1440. I pulsanti devono restare al loro posto", [=] { return backgrounds_->picture(n); }, [=](const std::filesystem::path& file) { backgrounds_->replace(n, file); },
+        return Image{tr("Cambia sfondo…", "Change picture…"), tr("Meglio 2568 x 1440. I pulsanti devono restare al loro posto", "Best 2568 x 1440. Buttons must stay in place"), [=] { return backgrounds_->picture(n); }, [=](const std::filesystem::path& file) { backgrounds_->replace(n, file); },
                      [=](const std::filesystem::path& file) { backgrounds_->export_to(n, file); }, backgrounds_->extension(n)};
     }
     return {};

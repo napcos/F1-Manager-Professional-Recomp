@@ -34,23 +34,26 @@ After that it starts the game, also the next time you open it. The launcher itse
 
 Each run of the *Native x64* workflow on GitHub keeps a launcher for Linux and one for Windows under *Artifacts*. On Linux, make the file executable; it needs SDL 2 (`sdl2-compat` on Arch Linux, `libsdl2-2.0-0` on Ubuntu) and a system at least as new as the one that built it. File dialogs come from `kdialog` or `zenity`; without them the launcher shows its own.
 
+The launcher, its editor and the game's F10 menu speak Italian and English: Italian on an Italian system, otherwise English. The button at the top right of the launcher changes that, also for the installed game. The game itself keeps the language of its disc.
+
 ## Menu
 
 Press **F10** at any time. The game stands still while the menu is open.
 
-- **Salva partita / Carica partita**: six places, in any screen of the game. These are separate from the game's own saves, which still work.
-- **Schermo**: window or full screen, size of the window, and the shape of the picture: widescreen (see below), the original 4:3, or stretched to fill the window. The game itself still draws 640x480.
-- **Filtro**, in the same place: how that picture is enlarged. *HD* removes the dots of the 256-colour palette and keeps edges sharp. *Morbido* only blends pixels, *Nessuno* shows them as squares.
-- **Trucchi**: cheats, for the team of the player whose turn it is.
-  - *Soldi*: type the exact amount of money you want, up to 999,999,999. The difference is booked under *Banca* in the balance sheet, which only lists what came in and went out during the season.
-  - *Sviluppo istantaneo*, *Produzione istantanea*: new designs and ordered parts are ready at once. An open list of orders shows it only when it is opened again.
-  - *Esperienza componenti*: every design always has all its experience points, also while you spend them in *ridisegna*. Such a design gets five stars.
-  - *Morale dei piloti*, *Morale dello staff*: motivation of the drivers, and motivation and happiness of the five departments, always at 100.
-- **Esci dal gioco**: with or without saving first.
+- **Save game / Load game**: six places, in any screen of the game. These are separate from the game's own saves, which still work.
+- **Screen**: window or full screen, size of the window, and the shape of the picture: widescreen (see below), the original 4:3, or stretched to fill the window. The game itself still draws 640x480.
+- **Filter**, in the same place: how that picture is enlarged. *HD* removes the dots of the 256-colour palette and keeps edges sharp. *Soft* only blends pixels, *None* shows them as squares.
+- **Cheats**: cheats, for the team of the player whose turn it is.
+  - *Money*: type the exact amount of money you want, up to 999,999,999. The difference is booked under *Banca* in the balance sheet, which only lists what came in and went out during the season.
+  - *Instant development*, *Instant production*: new designs and ordered parts are ready at once. An open list of orders shows it only when it is opened again.
+  - *Component experience*: every design always has all its experience points, also while you spend them in *ridisegna*. Such a design gets five stars.
+  - *Driver morale*, *Staff morale*: motivation of the drivers, and motivation and happiness of the five departments, always at 100.
+- **Lingua / Language**: Italian or English, for this menu only.
+- **Quit the game**: with or without saving first.
 
 The cheats stay on until you turn them off, also after a restart. Development, experience and production go back to normal when the game's lists are nearly full (300 designs, 850 parts), because the game does not check for their end.
 
-The page **Schermo** also says what draws the window: Vulkan with the name of the graphics card, or the processor.
+The page **Screen** also says what draws the window: Vulkan with the name of the graphics card, or the processor.
 
 Saves and settings are in `f1-data/menu` next to the program. A save holds the memory of the running program, so it only fits the same conversion of the game: a build with different hints in `hints/f1`, and on Windows any other build, may refuse it. Linux and Windows saves cannot be exchanged.
 
@@ -60,17 +63,17 @@ Saves and settings are in `f1-data/menu` next to the program. A save holds the m
 
 | Page | What |
 |---|---|
-| **Piloti** | Photo, name, contract, abilities and career of all 59 drivers |
-| **Ingegneri** | The same for the 76 engineers |
-| **Squadre** | Logo, name, colour, engine, drivers, engineers, buildings and mechanics. Choosing somebody who works for another team makes the two change places |
-| **Motori** | Picture, name, top speed, power, reliability, price and technical data. The top speed changes the whole curve of the engine |
-| **Sponsor** | Name and logo, which also goes on the car, the helmet and the clothes |
-| **Circuiti** | Country, description and the podium of the year before. The game finds its races by the names of the circuits, so those cannot change |
-| **Sfondi** | The [high-definition backgrounds](#high-definition-backgrounds), each with a picture of your own |
+| **Drivers** | Photo, name, contract, abilities and career of all 59 drivers |
+| **Engineers** | The same for the 76 engineers |
+| **Teams** | Logo, name, colour, engine, drivers, engineers, buildings and mechanics. Choosing somebody who works for another team makes the two change places |
+| **Engines** | Picture, name, top speed, power, reliability, price and technical data. The top speed changes the whole curve of the engine |
+| **Sponsors** | Name and logo, which also goes on the car, the helmet and the clothes |
+| **Circuits** | Country, description and the podium of the year before. The game finds its races by the names of the circuits, so those cannot change |
+| **Backgrounds** | The [high-definition backgrounds](#high-definition-backgrounds), each with a picture of your own |
 
-Pictures can be PNG, JPEG or BMP files of any size, also dropped on the window; the editor fits them to the game's sizes and colours. *Esporta* writes the present one to a file, to start from. *Rimetti l'originale* takes one entry back to what is on the disc, *Ripristina tutto* all of them.
+Pictures can be PNG, JPEG or BMP files of any size, also dropped on the window; the editor fits them to the game's sizes and colours. *Export* writes the present one to a file, to start from. *Restore original* takes one entry back to what is on the disc, *Restore all* all of them.
 
-Data and logos are read when a new game starts, so saved games keep most of what they had. Backgrounds change in all games, but only in one installed with this launcher or a newer one: use *Reinstalla o aggiorna* once. Keep the buttons of a background where they are, because the game only draws some of them itself. A changed copy of an exported background with the same size keeps its areas in the team's colour.
+Data and logos are read when a new game starts, so saved games keep most of what they had. Backgrounds change in all games, but only in one installed with this launcher or a newer one: use *Reinstall or update* once. Keep the buttons of a background where they are, because the game only draws some of them itself. A changed copy of an exported background with the same size keeps its areas in the team's colour.
 
 The changes are in `f1-data` next to the program: the game's own files `DATA97_I/*.DAT`, `USER_I.RSC` and `F1_I.RSC`, and `sfondi` with the backgrounds, named after the checksum of the picture they replace (`include/recomp/backgrounds.hpp`). `editor` has the code for them, `launcher/editor_page.cpp` the page. Files with the game's graphics must not be published.
 

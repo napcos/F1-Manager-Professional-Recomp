@@ -1,15 +1,17 @@
 #include "editor_page.hpp"
 
 #include "drawing.hpp"
+#include "recomp/language.hpp"
 
 #include <algorithm>
 #include <cmath>
-#include <cstdlib>
 #include <exception>
 
 namespace fs = std::filesystem;
 using editor::Editor;
 using editor::Field;
+using recomp::tr;
+using recomp::with_marks;
 namespace {
 constexpr float width = 960, height = 660;
 constexpr float left = 316, right = 920;            // of the entry
@@ -18,14 +20,8 @@ constexpr int list_rows = 15;
 constexpr float option_height = 28;
 constexpr std::size_t most_options = 14;
 constexpr std::uint32_t box_colour = 0x2c215a, panel = 0x211748, panel_end = 0x181036, violet = 0x43289a, violet_end = 0x2f1a72;
-const desktop::FileType image_type{"Immagini", {"png", "jpg", "jpeg", "bmp"}};
+const desktop::FileType image_type{{"Immagini", "Pictures"}, {"png", "jpg", "jpeg", "bmp"}};
 
-// 1.200.000
-std::string with_dots(int value) {
-    auto text = std::to_string(std::abs(value));
-    for (auto at = static_cast<int>(text.size()) - 3; at > 0; at -= 3) text.insert(static_cast<std::size_t>(at), ".");
-    return (value < 0 ? "-" : "") + text;
-}
 bool is_start(char c) { return (static_cast<unsigned char>(c) & 0xc0) != 0x80; } // of a character
 std::size_t characters(const std::string& text) { return static_cast<std::size_t>(std::count_if(text.begin(), text.end(), is_start)); }
 std::size_t before(const std::string& text, std::size_t at) {
@@ -47,7 +43,8 @@ std::string shown_value(const Field& field) {
             if (number == value) return name;
         return "-";
     }
-    return with_dots(value) + (field.unit.empty() ? "" : " " + field.unit);
+    if (field.unit == "$" && recomp::language == recomp::Language::english) return "$" + with_marks(value);
+    return with_marks(value) + (field.unit.empty() ? "" : " " + field.unit);
 }
 }
 
@@ -93,16 +90,25 @@ void EditorPage::refresh(bool picture) {
     if (section_ == Editor::backgrounds) attempt([&] { can_keep_team_ = editor_.scenes().can_keep_team(number_); });
 }
 
+void EditorPage::language_changed() {
+    end_typing(true);
+    list_.reset();
+    question_.reset();
+    message_.clear();
+    failed_ = false;
+    refresh(true);
+}
+
 // Changes
 void EditorPage::replace_picture(const fs::path& file) {
     attempt([&] {
         image_->replace(file);
         refresh(true);
-        tell(section_ == Editor::backgrounds ? "Sfondo cambiato" : "Immagine cambiata: premi Salva per tenerla");
+        tell(section_ == Editor::backgrounds ? tr("Sfondo cambiato", "Background changed") : tr("Immagine cambiata: premi Salva per tenerla", "Picture changed: press Save to keep it"));
     });
 }
 void EditorPage::export_picture() {
-    host_.choose("Scegli la cartella per l'immagine", nullptr, [this](const fs::path& folder) {
+    host_.choose(tr("Scegli la cartella per l'immagine", "Choose the folder for the picture"), nullptr, [this](const fs::path& folder) {
         attempt([&] {
             auto name = editor_.name(section_, number_);
             for (auto& c : name)
@@ -110,7 +116,7 @@ void EditorPage::export_picture() {
             auto file = folder / fs::u8path(name + "." + image_->export_extension);
             for (int i = 2; fs::exists(file); ++i) file = folder / fs::u8path(name + " " + std::to_string(i) + "." + image_->export_extension);
             image_->export_to(file);
-            tell("Esportata: " + file.u8string());
+            tell(tr("Esportata: ", "Exported: ") + file.u8string());
         });
     });
 }
@@ -118,22 +124,22 @@ void EditorPage::save() {
     end_typing(true);
     attempt([&] {
         editor_.save();
-        tell("Salvato. Le modifiche valgono per le nuove partite");
+        tell(tr("Salvato. Le modifiche valgono per le nuove partite", "Saved. The changes apply to new games"));
     });
 }
 void EditorPage::leave(bool quit) {
     end_typing(true);
     if (!editor_.changed()) return host_.leave_editor(quit);
-    question_ = Question{"Ci sono modifiche non salvate. Vuoi salvarle?",
-                         {{"Salva", [this, quit] {
+    question_ = Question{tr("Ci sono modifiche non salvate. Vuoi salvarle?", "There are unsaved changes. Do you want to save them?"),
+                         {{tr("Salva", "Save"), [this, quit] {
                                save();
                                if (!failed_) host_.leave_editor(quit);
                            }},
-                          {"Non salvare", [this, quit] {
+                          {tr("Non salvare", "Do not save"), [this, quit] {
                                attempt([&] { editor_.discard(); });
                                host_.leave_editor(quit);
                            }},
-                          {"Annulla", [] {}}}};
+                          {tr("Annulla", "Cancel"), [] {}}}};
 }
 bool EditorPage::may_quit() {
     end_typing(true);
@@ -143,15 +149,15 @@ bool EditorPage::may_quit() {
 }
 void EditorPage::restore_all() {
     end_typing(false);
-    question_ = Question{"Rimettere tutto come sul disco? Perderai tutte le modifiche fatte qui o nell'editor del gioco, anche immagini e sfondi.",
-                         {{"Ripristina tutto", [this] {
+    question_ = Question{tr("Rimettere tutto come sul disco? Perderai tutte le modifiche fatte qui o nell'editor del gioco, anche immagini e sfondi.", "Put everything back as on the disc? You will lose all changes made here or in the game's own editor, pictures and backgrounds too."),
+                         {{tr("Ripristina tutto", "Restore all"), [this] {
                                attempt([&] {
                                    editor_.restore_all();
                                    refresh(true);
-                                   tell("Tutto è tornato come sul disco");
+                                   tell(tr("Tutto è tornato come sul disco", "Everything is as on the disc again"));
                                });
                            }},
-                          {"Annulla", [] {}}}};
+                          {tr("Annulla", "Cancel"), [] {}}}};
 }
 
 void EditorPage::begin_typing(const Field& field, std::size_t place, float text_left, float size, float x) {
@@ -208,7 +214,8 @@ void EditorPage::draw_tabs(Canvas& canvas) {
         const bool here = section == section_;
         canvas.fill(box, here ? 0xffb53c : hovers(box) ? 0x5a2bb8 : panel, here ? 0xf08a00 : hovers(box) ? violet : panel_end, 9);
         const auto* title = Editor::title(section);
-        canvas.text(title, box.x + (box.w - Canvas::text_width(title, 19)) / 2, box.y + 18, 19, here ? 0x1a1236 : lilac);
+        const float size = std::min(19.f, 19 * (box.w - 14) / Canvas::text_width(title, 19));
+        canvas.text(title, box.x + (box.w - Canvas::text_width(title, size)) / 2, box.y + 18, size, here ? 0x1a1236 : lilac);
         area(box, [this, section] { go(section); });
     }
 }
@@ -358,15 +365,15 @@ void EditorPage::draw_entry(Canvas& canvas, float scale) {
     if (image_) {
         canvas.text(shorten(image_->hint, 15, right - x), x, y + 48, 15, grey);
         const float wide = section_ == Editor::engines ? 180.f : 150.f;
-        button(canvas, {x, y + 66, wide, 32}, "Cambia " + std::string(section_ == Editor::engines ? "immagine…" : image_->name == "Logo" ? "logo…" : "foto…"), [this] {
+        button(canvas, {x, y + 66, wide, 32}, image_->change, [this] {
             end_typing(true);
-            host_.choose("Scegli la nuova immagine", &image_type, [this](const fs::path& file) { replace_picture(file); });
+            host_.choose(tr("Scegli la nuova immagine", "Choose the new picture"), &image_type, [this](const fs::path& file) { replace_picture(file); });
         });
-        button(canvas, {x + wide + 10, y + 66, 110, 32}, "Esporta…", [this] {
+        button(canvas, {x + wide + 10, y + 66, 110, 32}, tr("Esporta…", "Export…"), [this] {
             end_typing(true);
             export_picture();
         });
-        canvas.text("Oppure trascina qui un file.", x, y + 118, 15, grey);
+        canvas.text(tr("Oppure trascina qui un file.", "Or drop a file here."), x, y + 118, 15, grey);
         y += 146;
     } else {
         y += 46;
@@ -392,7 +399,7 @@ void EditorPage::draw_background(Canvas& canvas, float scale) {
     auto& scenes = editor_.scenes();
     if (scenes.count() == 0) {
         float y = 200;
-        for (const auto& line : wrap("Gli sfondi si possono cambiare solo con la grafica in alta definizione. Installa di nuovo il gioco scegliendo anche il file f1-hd.dat: le altre modifiche e i salvataggi restano.",
+        for (const auto& line : wrap(tr("Gli sfondi si possono cambiare solo con la grafica in alta definizione. Installa di nuovo il gioco scegliendo anche il file f1-hd.dat: le altre modifiche e i salvataggi restano.", "Backgrounds can only be changed with the high-definition graphics. Install the game again and choose the file f1-hd.dat too: other changes and saved games stay."),
                                      20, 840, 6))
             canvas.text(line, 60, y, 20, y > 200 ? lilac : white), y += 32;
         return;
@@ -402,11 +409,11 @@ void EditorPage::draw_background(Canvas& canvas, float scale) {
     float y = box.y + box.h + 24;
     canvas.text(shorten(editor_.name(section_, number_), 22, 300), left, y, 22, white);
     canvas.text(image_->hint, left, y + 26, 15, grey);
-    button(canvas, {right - 270, y - 14, 150, 32}, "Cambia sfondo…", [this] { host_.choose("Scegli il nuovo sfondo", &image_type, [this](const fs::path& file) { replace_picture(file); }); });
-    button(canvas, {right - 110, y - 14, 110, 32}, "Esporta…", [this] { export_picture(); });
+    button(canvas, {right - 285, y - 14, 165, 32}, image_->change, [this] { host_.choose(tr("Scegli il nuovo sfondo", "Choose the new background"), &image_type, [this](const fs::path& file) { replace_picture(file); }); });
+    button(canvas, {right - 110, y - 14, 110, 32}, tr("Esporta…", "Export…"), [this] { export_picture(); });
     y += 54;
     if (!current_) {
-        canvas.text("Il gioco installato è di una versione precedente: per vederli usa «Reinstalla o aggiorna».", left, y, 16, red);
+        canvas.text(tr("Il gioco installato è di una versione precedente: per vederli usa «Reinstalla o aggiorna».", "The installed game is an older version: to see them, use \"Reinstall or update\"."), left, y, 16, red);
         return;
     }
     const auto note = [&](const char* text) {
@@ -417,7 +424,7 @@ void EditorPage::draw_background(Canvas& canvas, float scale) {
         const Box all{left, y - 12, 330, 24}, tick{left, y - 9, 18, 18};
         canvas.fill(tick, on ? orange : lilac, on ? 0xf08a00 : lilac, 4);
         if (!on) canvas.fill({tick.x + 2, tick.y + 2, 14, 14}, box_colour, box_colour, 3);
-        canvas.text("Colora con la squadra le stesse zone dell'originale", left + 28, y, 16, hovers(all) ? white : lilac);
+        canvas.text(tr("Colora con la squadra le stesse zone dell'originale", "Team colour in the same areas as the original"), left + 28, y, 16, hovers(all) ? white : lilac);
         area(all, [this, on] {
             attempt([&] {
                 editor_.scenes().keep_team(number_, !on);
@@ -425,9 +432,9 @@ void EditorPage::draw_background(Canvas& canvas, float scale) {
             });
         });
     } else if (scenes.has_film(number_)) {
-        note("Qui il gioco mostra anche un'animazione, che resta quella originale.");
+        note(tr("Qui il gioco mostra anche un'animazione, che resta quella originale.", "The game also shows an animation here, which stays the original one."));
     } else if (scenes.has_team(number_)) {
-        note("Ha zone con il colore della squadra: per tenerle, esportalo e modificalo senza cambiare le misure.");
+        note(tr("Ha zone con il colore della squadra: per tenerle, esportalo e modificalo senza cambiare le misure.", "It has areas in the team's colour: to keep them, export it and edit it without changing its size."));
     }
 }
 
@@ -489,38 +496,38 @@ void EditorPage::draw(Canvas& canvas, float scale) {
     auto colour = failed_ ? red : green;
     if (status.empty()) {
         colour = editor_.changed() ? orange : lilac;
-        status = editor_.changed()                        ? "Editor: modifiche non salvate"
-                 : section_ == Editor::backgrounds ? "Editor: gli sfondi cambiano subito, anche nelle partite salvate"
-                                                          : "Editor: le modifiche valgono per le nuove partite";
+        status = editor_.changed()                        ? tr("Editor: modifiche non salvate", "Editor: unsaved changes")
+                 : section_ == Editor::backgrounds ? tr("Editor: gli sfondi cambiano subito, anche nelle partite salvate", "Editor: backgrounds change at once, also in saved games")
+                                                          : tr("Editor: le modifiche valgono per le nuove partite", "Editor: changes apply to new games");
     }
-    canvas.text(shorten(status, 18, 880), 40, 84, 18, colour);
+    canvas.text(shorten(status, 18, 760), 40, 84, 18, colour);
     draw_tabs(canvas);
     if (editor_.count(section_)) draw_entries(canvas);
     if (section_ == Editor::backgrounds) draw_background(canvas, scale);
     else draw_entry(canvas, scale);
 
-    button(canvas, {40, 614, 100, 34}, "Indietro", [this] { leave(false); });
-    button(canvas, {148, 614, 154, 34}, "Ripristina tutto…", [this] { restore_all(); }, false, 16);
+    button(canvas, {40, 614, 100, 34}, tr("Indietro", "Back"), [this] { leave(false); });
+    button(canvas, {148, 614, 154, 34}, tr("Ripristina tutto…", "Restore all…"), [this] { restore_all(); }, false, 16);
     const bool background = section_ == Editor::backgrounds;
     if (!background || (editor_.scenes().count() && editor_.scenes().changed(number_)))
-        button(canvas, {left, 614, 170, 34}, "Rimetti l'originale", [this] {
+        button(canvas, {left, 614, 170, 34}, tr("Rimetti l'originale", "Restore original"), [this] {
             end_typing(false);
             attempt([&] {
                 editor_.restore(section_, number_);
                 refresh(true);
-                tell(section_ == Editor::backgrounds ? "È tornato l'originale" : "È tornato l'originale: premi Salva per tenerlo");
+                tell(section_ == Editor::backgrounds ? tr("È tornato l'originale", "The original is back") : tr("È tornato l'originale: premi Salva per tenerlo", "The original is back: press Save to keep it"));
             });
         });
     const bool changed = editor_.changed() || typing_;
-    button(canvas, {right - 330, 614, 170, 34}, "Annulla modifiche", changed ? std::function<void()>([this] {
+    button(canvas, {right - 330, 614, 170, 34}, tr("Annulla modifiche", "Undo changes"), changed ? std::function<void()>([this] {
         end_typing(false);
         attempt([&] {
             editor_.discard();
             refresh(true);
-            tell("Tutto come all'ultimo salvataggio");
+            tell(tr("Tutto come all'ultimo salvataggio", "Everything as last saved"));
         });
     }) : nullptr);
-    button(canvas, {right - 150, 610, 150, 42}, "Salva", changed ? std::function<void()>([this] { save(); }) : nullptr, true, 22);
+    button(canvas, {right - 150, 610, 150, 42}, tr("Salva", "Save"), changed ? std::function<void()>([this] { save(); }) : nullptr, true, 22);
 
     // What is in front takes all clicks.
     if (list_ || question_) areas_.clear();

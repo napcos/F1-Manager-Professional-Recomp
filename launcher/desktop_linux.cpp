@@ -155,14 +155,14 @@ desktop::Answer choose(bool folder, const std::string& title, const desktop::Fil
         const auto program = find_program("kdialog");
         if (program.empty()) return desktop::Answer::unavailable;
         if (folder) return ask({program, "--title", title, "--getexistingdirectory", start}, chosen);
-        return ask({program, "--title", title, "--getopenfilename", start, std::string(type.description) + " (" + patterns + ")"}, chosen);
+        return ask({program, "--title", title, "--getopenfilename", start, std::string(type.description.get()) + " (" + patterns + ")"}, chosen);
     };
     const auto zenity = [&] {
         const auto program = find_program("zenity");
         if (program.empty()) return desktop::Answer::unavailable;
         std::vector<std::string> words{program, "--file-selection", "--title=" + title, "--filename=" + (start / "").string()};
         if (folder) words.push_back("--directory");
-        else words.push_back("--file-filter=" + std::string(type.description) + " | " + patterns);
+        else words.push_back("--file-filter=" + std::string(type.description.get()) + " | " + patterns);
         return ask(words, chosen);
     };
     const bool kde = environment("XDG_CURRENT_DESKTOP").find("KDE") != std::string::npos;

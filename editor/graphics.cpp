@@ -1,10 +1,13 @@
 #include "graphics.hpp"
 
+#include "recomp/language.hpp"
+
 #include <algorithm>
 #include <cmath>
 #include <iterator>
 #include <stdexcept>
 
+using recomp::tr;
 namespace editor {
 namespace {
 constexpr char user_name[] = "USER_I.RSC", main_name[] = "F1_I.RSC", sponsors_name[] = "DATA97_I/SPONSOR.DAT";
@@ -53,7 +56,7 @@ constexpr Sticker stickers[] = {
 };
 static_assert(std::size(stickers) == Graphics::sponsor_offsets - flat_sponsors);
 
-[[noreturn]] void unknown() { throw std::runtime_error("I file grafici del gioco non sono quelli che conosco"); }
+[[noreturn]] void unknown() { throw std::runtime_error(tr("I file grafici del gioco non sono quelli che conosco", "The game's graphics files are not those I know")); }
 
 std::uint32_t word(const Bytes& file, std::uint64_t at) {
     if (at + 4 > file.size()) unknown();

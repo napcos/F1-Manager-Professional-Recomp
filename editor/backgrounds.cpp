@@ -1,6 +1,7 @@
 #include "backgrounds.hpp"
 
 #include "recomp/backgrounds.hpp"
+#include "recomp/language.hpp"
 
 #include <algorithm>
 #include <cstdlib>
@@ -10,11 +11,12 @@
 
 namespace fs = std::filesystem;
 using recomp::OwnBackground;
+using recomp::tr;
 namespace editor {
 namespace {
 constexpr struct {
     std::uint32_t checksum;
-    const char* name;
+    recomp::Text name;
 } names[] = {
 #include "background_names.inc"
 };
@@ -32,20 +34,21 @@ Backgrounds::Backgrounds(const fs::path& file, const fs::path& folder) : file_(f
         return b[0] | std::uint32_t{b[1]} << 8 | std::uint32_t{b[2]} << 16 | std::uint32_t{b[3]} << 24;
     };
     char magic[8];
-    if (!in.read(magic, 8) || std::memcmp(magic, "F1MHD002", 8) != 0) throw std::runtime_error("f1-hd.dat è di un'altra versione");
+    if (!in.read(magic, 8) || std::memcmp(magic, "F1MHD002", 8) != 0) throw std::runtime_error(tr("f1-hd.dat è di un'altra versione", "f1-hd.dat is of another version"));
     const auto count = word();
     word(), word(); // the icons
-    if (count > 1000) throw std::runtime_error("f1-hd.dat è danneggiato");
+    if (count > 1000) throw std::runtime_error(tr("f1-hd.dat è danneggiato", "f1-hd.dat is damaged"));
     Bytes pixels(640 * 480);
     for (std::uint32_t i = 0; i < count; ++i) {
         Entry entry{};
         entry.art_offset = word(), entry.art_size = word(), entry.team_offset = word(), entry.team_size = word();
         in.seekg(7 * 4 + 256 + 768, std::ios::cur);
         in.read(reinterpret_cast<char*>(pixels.data()), static_cast<std::streamsize>(pixels.size()));
-        if (!in) throw std::runtime_error("f1-hd.dat è incompleto");
+        if (!in) throw std::runtime_error(tr("f1-hd.dat è incompleto", "f1-hd.dat is incomplete"));
         entry.checksum = OwnBackground::checksum(pixels.data(), pixels.size());
         const auto known = std::find_if(std::begin(names), std::end(names), [&](const auto& n) { return n.checksum == entry.checksum; });
-        entry.name = known == std::end(names) ? "Altro sfondo " + std::to_string(i + 1) : known->name;
+        entry.name = known == std::end(names) ? recomp::Text{nullptr, nullptr} : known->name;
+        entry.number = i + 1;
         entry.order = static_cast<std::size_t>(known - std::begin(names));
         entries_.push_back(entry);
     }
@@ -63,7 +66,7 @@ Bytes Backgrounds::read(std::uint32_t offset, std::uint32_t size) const {
     std::ifstream in(file_, std::ios::binary);
     Bytes out(std::min<std::uint32_t>(size, 64u << 20));
     in.seekg(offset);
-    if (!in.read(reinterpret_cast<char*>(out.data()), static_cast<std::streamsize>(out.size()))) throw std::runtime_error("f1-hd.dat è incompleto");
+    if (!in.read(reinterpret_cast<char*>(out.data()), static_cast<std::streamsize>(out.size()))) throw std::runtime_error(tr("f1-hd.dat è incompleto", "f1-hd.dat is incomplete"));
     return out;
 }
 
@@ -80,6 +83,11 @@ void Backgrounds::export_to(int number, const fs::path& file) const {
     const auto& entry = entries_[static_cast<std::size_t>(number)];
     const auto own = OwnBackground::find(folder_, entry.checksum);
     write_file(file, own.file.empty() ? read(entry.art_offset, entry.art_size) : read_file(own.file));
+}
+
+std::string Backgrounds::name(int number) const {
+    const auto& entry = entries_[static_cast<std::size_t>(number)];
+    return entry.name.italian ? entry.name.get() : tr("Altro sfondo ", "Other background ") + std::to_string(entry.number);
 }
 
 const char* Backgrounds::extension(int number) const {
@@ -138,7 +146,7 @@ void Backgrounds::restore(int number) {
     const auto& entry = entries_[static_cast<std::size_t>(number)];
     for (auto own = OwnBackground::find(folder_, entry.checksum); !own.file.empty(); own = OwnBackground::find(folder_, entry.checksum)) {
         std::error_code error;
-        if (!fs::remove(own.file, error) || error) throw std::runtime_error("Non riesco a togliere " + own.file.filename().u8string());
+        if (!fs::remove(own.file, error) || error) throw std::runtime_error(tr("Non riesco a togliere ", "Cannot remove ") + own.file.filename().u8string());
     }
 }
 
@@ -156,6 +164,6 @@ void Backgrounds::keep_team(int number, bool keep) {
     if (own.file.empty() || own.team == keep) return;
     std::error_code error;
     fs::rename(own.file, folder_ / OwnBackground::name(entry.checksum, keep, own.file.extension() == ".jpg"), error);
-    if (error) throw std::runtime_error("Non riesco a cambiare " + own.file.filename().u8string());
+    if (error) throw std::runtime_error(tr("Non riesco a cambiare ", "Cannot change ") + own.file.filename().u8string());
 }
 }

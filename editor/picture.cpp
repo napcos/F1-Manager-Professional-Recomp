@@ -1,5 +1,7 @@
 #include "picture.hpp"
 
+#include "recomp/language.hpp"
+
 #include "recomp/backgrounds.hpp"
 
 #include <algorithm>
@@ -24,15 +26,16 @@
 #pragma GCC diagnostic pop
 #endif
 
+using recomp::tr;
 namespace editor {
 Picture decode_picture(const Bytes& file) {
     int width = 0, height = 0, channels = 0;
     const auto size = static_cast<int>(std::min<std::size_t>(file.size(), 256u << 20));
     if (!stbi_info_from_memory(file.data(), size, &width, &height, &channels))
-        throw std::runtime_error("Non riesco a leggere questa immagine. Usa un file PNG, JPG o BMP");
-    if (static_cast<std::int64_t>(width) * height > 64'000'000) throw std::runtime_error("L'immagine è troppo grande: al massimo 64 megapixel");
+        throw std::runtime_error(tr("Non riesco a leggere questa immagine. Usa un file PNG, JPG o BMP", "Cannot read this picture. Use a PNG, JPG or BMP file"));
+    if (static_cast<std::int64_t>(width) * height > 64'000'000) throw std::runtime_error(tr("L'immagine è troppo grande: al massimo 64 megapixel", "The picture is too large: at most 64 megapixels"));
     const std::unique_ptr<stbi_uc, void (*)(void*)> decoded(stbi_load_from_memory(file.data(), size, &width, &height, &channels, 4), stbi_image_free);
-    if (!decoded) throw std::runtime_error("L'immagine è danneggiata");
+    if (!decoded) throw std::runtime_error(tr("L'immagine è danneggiata", "The picture is damaged"));
     Picture picture(width, height);
     std::copy_n(decoded.get(), picture.pixels.size(), picture.pixels.begin());
     return picture;

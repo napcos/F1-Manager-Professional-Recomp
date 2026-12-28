@@ -37,6 +37,7 @@ public:
     void dropped(const std::filesystem::path& file);
     // When there is something to save, asks and returns false.
     bool may_quit();
+    void language_changed();
 
 private:
     struct Area {

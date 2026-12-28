@@ -3,6 +3,7 @@
 #include "editor.hpp"
 
 #include "recomp/attachment.hpp"
+#include "recomp/language.hpp"
 
 #include <cstdio>
 #include <cstring>
@@ -128,6 +129,11 @@ void test_data(const fs::path& program) {
     check(field(track, "Riga 2").text().size() == 59 && field(track, "Riga 3").text().empty(), "a text that is too long");
     game.discard();
     check(field(track, "Riga 2").text().empty() && !game.changed(), "discarding");
+
+    recomp::language = recomp::Language::english;
+    pilot = game.groups(Editor::drivers, 0);
+    check(field(pilot, "Nationality").options[7].second == "Italy" && game.title(Editor::engines) == std::string("Engines"), "English");
+    recomp::language = recomp::Language::italian;
 
     game.restore_all();
     check(!fs::exists(data / "FAHRER.DAT") && game.name(Editor::drivers, 0) == "Pilota Uno0", "restoring all");

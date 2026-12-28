@@ -1,4 +1,6 @@
 #pragma once
+#include "recomp/language.hpp"
+
 #include <cstdint>
 #include <filesystem>
 #include <string>
@@ -35,7 +37,7 @@ void handle_events(int wait_ms);
 // The system's own dialogs.
 enum class Answer { chosen, cancelled, unavailable };
 struct FileType {
-    const char* description;
+    recomp::Text description;
     std::vector<std::string> extensions; // without a dot, in lower case
 };
 Answer choose_file(const std::string& title, const FileType& type, const std::filesystem::path& start, std::filesystem::path& chosen);

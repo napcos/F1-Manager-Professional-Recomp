@@ -13,7 +13,8 @@
 
 namespace editor {
 // What can be changed in an installed game, as lists of fields and pictures
-// that a window can show without knowing them. Texts are in Italian.
+// that a window can show without knowing them. Texts are in the
+// language of the program (see recomp/language.hpp).
 //
 // The game reads all this when a new game starts, so saved games keep what
 // they had. Nothing is written before save(), except for the backgrounds.
@@ -42,7 +43,7 @@ struct Group {
 };
 // The picture of an entry.
 struct Image {
-    std::string name, hint;
+    std::string change, hint; // what the button says, and which picture fits
     std::function<Picture()> show;
     std::function<void(const std::filesystem::path&)> replace;
     std::function<void(const std::filesystem::path&)> export_to;

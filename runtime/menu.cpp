@@ -3,6 +3,7 @@
 #include "canvas.hpp"
 #include "cheats.hpp"
 #include "input.hpp"
+#include "recomp/language.hpp"
 #include "snapshot.hpp"
 #include "window.hpp"
 
@@ -20,6 +21,8 @@
 #include <vector>
 
 namespace fs = std::filesystem;
+using recomp::tr;
+using recomp::with_marks;
 namespace {
 constexpr float panel_width = 960, panel_height = 720;
 constexpr std::uint32_t orange = 0xffa81e, white = 0xffffff, grey = 0x8f88a8, lilac = 0xcfc4ff;
@@ -42,6 +45,7 @@ std::vector<Item> items;
 int selected = 0;
 std::string title, message;
 bool message_is_error = false;
+bool language_kept = true;
 bool settings_kept = true; // those of the cheats, at the last change
 window::Look look, chosen; // in use, and being chosen
 int amount = 0;             // of money, being typed
@@ -106,12 +110,6 @@ bool write_settings() {
 }
 
 // Money
-std::string with_dots(int number) {
-    auto text = std::to_string(number);
-    for (int i = static_cast<int>(text.size()) - 3; i > 0; i -= 3) text.insert(static_cast<std::size_t>(i), ".");
-    return text;
-}
-
 void change_amount(std::int64_t wanted) {
     amount = static_cast<int>(std::clamp<std::int64_t>(wanted, 0, cheats::most_money));
     show_page(Page::money);
@@ -151,7 +149,7 @@ void ask(const std::string& question, const std::string& yes, std::function<void
     page = Page::question;
     title = question;
     say("");
-    items = {{{160, 240, 640, 76}, yes, "", std::move(action), nullptr}, {{160, 330, 640, 76}, "Annulla", "", [=] { show_page(back, select); }, nullptr}};
+    items = {{{160, 240, 640, 76}, yes, "", std::move(action), nullptr}, {{160, 330, 640, 76}, tr("Annulla", "Cancel"), "", [=] { show_page(back, select); }, nullptr}};
     selected = 1;
 }
 
@@ -159,7 +157,7 @@ void save(int place) {
     const auto problem = snapshot::save(save_path(place));
     if (problem.empty() && quit_after_save) std::exit(0);
     show_page(problem.empty() ? Page::main : Page::save, problem.empty() ? 0 : place);
-    if (problem.empty()) say("Partita salvata nella posizione " + std::to_string(place + 1));
+    if (problem.empty()) say(tr("Partita salvata nella posizione ", "Game saved in place ") + std::to_string(place + 1));
     else say(problem, true);
 }
 
@@ -173,7 +171,7 @@ void load(int place) {
 void use_amount() {
     cheats::set_money(amount);
     show_page(Page::cheats);
-    say("Ora hai " + with_dots(cheats::money()));
+    say(tr("Ora hai ", "You now have ") + with_marks(cheats::money()));
 }
 
 void go_back() {
@@ -185,7 +183,7 @@ void go_back() {
     case Page::money: return show_page(Page::cheats);
     case Page::save: return quit_after_save ? show_page(Page::quit) : show_page(Page::main, 1);
     case Page::load: return show_page(Page::main, 2);
-    case Page::quit: return show_page(Page::main, 5);
+    case Page::quit: return show_page(Page::main, 6);
     }
 }
 
@@ -197,13 +195,13 @@ void add_places(bool saving) {
         if (saving) {
             item.choose = [=] { save(i); };
             if (info.exists)
-                item.choose = [=] { ask("Sovrascrivere la partita " + number + "?", "Sovrascrivi", [=] { save(i); }, Page::save, i); };
+                item.choose = [=] { ask(tr("Sovrascrivere la partita ", "Overwrite game ") + number + "?", tr("Sovrascrivi", "Overwrite"), [=] { save(i); }, Page::save, i); };
         } else if (info.usable) {
-            item.choose = [=] { ask("Caricare la partita " + number + "? Il gioco in corso va perso.", "Carica", [=] { load(i); }, Page::load, i); };
+            item.choose = [=] { ask(tr("Caricare la partita ", "Load game ") + number + tr("? Il gioco in corso va perso.", "? The current game will be lost."), tr("Carica", "Load"), [=] { load(i); }, Page::load, i); };
         }
         items.push_back(item);
     }
-    items.push_back({{40, 584, 280, 60}, "Indietro", "", go_back, nullptr});
+    items.push_back({{40, 584, 280, 60}, tr("Indietro", "Back"), "", go_back, nullptr});
 }
 
 void show_page(Page next, int select) {
@@ -211,11 +209,11 @@ void show_page(Page next, int select) {
     items.clear();
     say("");
     const bool tight = next == Page::screen || next == Page::main || next == Page::cheats; // six rows or more
-    const float height = next == Page::cheats ? 64 : tight ? 68 : 76;
+    const float height = next == Page::cheats || next == Page::main ? 64 : tight ? 68 : 76;
     float y = tight ? 106 : 130;
     const auto row = [&](const std::string& label, const std::string& value, std::function<void()> choose, std::function<void(int)> turn = nullptr) {
         items.push_back({{100, y, 760, height}, label, value, std::move(choose), std::move(turn)});
-        y += height + (next == Page::cheats ? 12.f : tight ? 14.f : 16.f);
+        y += height + (next == Page::cheats || next == Page::main ? 12.f : tight ? 14.f : 16.f);
     };
     // A row with a value: the arrow keys go both ways, a click goes on to the next.
     const auto option = [&](const std::string& label, const std::string& value, std::function<void(int)> change) {
@@ -230,51 +228,58 @@ void show_page(Page next, int select) {
     case Page::main:
         title = "F1 Manager Professional";
         quit_after_save = false;
-        row("Torna al gioco", "", close_menu);
-        row("Salva partita", "", [] { show_page(Page::save); });
-        row("Carica partita", "", [] { show_page(Page::load); });
-        row("Schermo", "", [] {
+        row(tr("Torna al gioco", "Back to the game"), "", close_menu);
+        row(tr("Salva partita", "Save game"), "", [] { show_page(Page::save); });
+        row(tr("Carica partita", "Load game"), "", [] { show_page(Page::load); });
+        row(tr("Schermo", "Screen"), "", [] {
             chosen = look;
             show_page(Page::screen);
         });
-        row("Trucchi", "", [] { show_page(Page::cheats); });
-        row("Esci dal gioco", "", [] { show_page(Page::quit); });
+        row(tr("Trucchi", "Cheats"), "", [] { show_page(Page::cheats); });
+        // In both languages, for those who do not know the present one.
+        option("Lingua / Language", tr("Italiano", "English"), [](int) {
+            recomp::language = recomp::language == recomp::Language::italian ? recomp::Language::english : recomp::Language::italian;
+            language_kept = recomp::write_language(folder.parent_path());
+        });
+        if (!language_kept) say(tr("Attivo, ma non si riesce a ricordarlo per la prossima volta", "On, but it cannot be remembered for the next time"), true);
+        language_kept = true;
+        row(tr("Esci dal gioco", "Quit the game"), "", [] { show_page(Page::quit); });
         break;
     case Page::screen:
-        title = "Schermo";
-        option("Modalità", chosen.fullscreen ? "Schermo intero" : "Finestra", [](int) { chosen.fullscreen = !chosen.fullscreen; });
-        if (chosen.fullscreen) row("Risoluzione", "Quella del monitor", nullptr);
-        else option("Risoluzione", size_name(chosen.size), turn_size);
+        title = tr("Schermo", "Screen");
+        option(tr("Modalità", "Mode"), chosen.fullscreen ? tr("Schermo intero", "Full screen") : tr("Finestra", "Window"), [](int) { chosen.fullscreen = !chosen.fullscreen; });
+        if (chosen.fullscreen) row(tr("Risoluzione", "Resolution"), tr("Quella del monitor", "The monitor's"), nullptr);
+        else option(tr("Risoluzione", "Resolution"), size_name(chosen.size), turn_size);
         {
             // Without the scenery there is nothing to show on the sides.
-            const char* names[] = {window::has_scenery() ? "Widescreen" : "Originale", "Originale 4:3", "Riempie lo schermo"};
-            option("Immagine", names[static_cast<int>(chosen.shape)],
+            const char* names[] = {window::has_scenery() ? "Widescreen" : tr("Originale", "Original"), tr("Originale 4:3", "Original 4:3"), tr("Riempie lo schermo", "Fills the screen")};
+            option(tr("Immagine", "Picture"), names[static_cast<int>(chosen.shape)],
                    [](int step) { chosen.shape = static_cast<window::Shape>((static_cast<int>(chosen.shape) + step + 3) % 3); });
         }
         {
-            const char* names[] = {"HD", "Morbido", "Nessuno"};
-            option("Filtro", names[static_cast<int>(chosen.filter)],
+            const char* names[] = {"HD", tr("Morbido", "Soft"), tr("Nessuno", "None")};
+            option(tr("Filtro", "Filter"), names[static_cast<int>(chosen.filter)],
                    [](int step) { chosen.filter = static_cast<window::Filter>((static_cast<int>(chosen.filter) + step + 3) % 3); });
         }
-        row("Applica", "", [] {
+        row(tr("Applica", "Apply"), "", [] {
             look = chosen;
             window::change(look);
             show_page(Page::screen, 4);
-            if (write_settings()) say("Impostazioni salvate");
-            else say("Impossibile salvare le impostazioni", true);
+            if (write_settings()) say(tr("Impostazioni salvate", "Settings saved"));
+            else say(tr("Impossibile salvare le impostazioni", "Cannot save the settings"), true);
         });
-        row("Indietro", "", go_back);
-        say(window::graphics_card().empty() ? "Disegna il processore, senza Vulkan" : "Disegna Vulkan: " + window::graphics_card());
+        row(tr("Indietro", "Back"), "", go_back);
+        say(window::graphics_card().empty() ? tr("Disegna il processore, senza Vulkan", "Drawn by the processor, without Vulkan") : tr("Disegna Vulkan: ", "Drawn by Vulkan: ") + window::graphics_card());
         break;
     case Page::cheats: {
-        title = "Trucchi";
+        title = tr("Trucchi", "Cheats");
         const auto edit = [] {
             amount = std::clamp(cheats::money(), 0, cheats::most_money);
             typing = false;
             show_page(Page::money);
         };
-        if (cheats::in_game()) row("Soldi", with_dots(cheats::money()), edit);
-        else row("Soldi", "Prima scegli una squadra", nullptr);
+        if (cheats::in_game()) row(tr("Soldi", "Money"), with_marks(cheats::money()), edit);
+        else row(tr("Soldi", "Money"), tr("Prima scegli una squadra", "Choose a team first"), nullptr);
         const auto cheat = [&](const std::string& label, const char* on, bool cheats::Switches::*value) {
             option(label, cheats::switches().*value ? on : "No", [=](int) {
                 auto wanted = cheats::switches();
@@ -282,41 +287,41 @@ void show_page(Page next, int select) {
                 settings_kept = cheats::change(wanted);
             });
         };
-        cheat("Sviluppo istantaneo", "Sì", &cheats::Switches::instant_design);
-        cheat("Produzione istantanea", "Sì", &cheats::Switches::instant_production);
-        cheat("Esperienza componenti", "Massima e infinita", &cheats::Switches::endless_experience);
-        cheat("Morale dei piloti", "Sempre al massimo", &cheats::Switches::happy_drivers);
-        cheat("Morale dello staff", "Sempre al massimo", &cheats::Switches::happy_staff);
-        row("Indietro", "", go_back);
-        if (!settings_kept) say("Attivo, ma non si riesce a ricordarlo per la prossima volta", true);
+        cheat(tr("Sviluppo istantaneo", "Instant development"), tr("Sì", "Yes"), &cheats::Switches::instant_design);
+        cheat(tr("Produzione istantanea", "Instant production"), tr("Sì", "Yes"), &cheats::Switches::instant_production);
+        cheat(tr("Esperienza componenti", "Component experience"), tr("Massima e infinita", "Highest and endless"), &cheats::Switches::endless_experience);
+        cheat(tr("Morale dei piloti", "Driver morale"), tr("Sempre al massimo", "Always highest"), &cheats::Switches::happy_drivers);
+        cheat(tr("Morale dello staff", "Staff morale"), tr("Sempre al massimo", "Always highest"), &cheats::Switches::happy_staff);
+        row(tr("Indietro", "Back"), "", go_back);
+        if (!settings_kept) say(tr("Attivo, ma non si riesce a ricordarlo per la prossima volta", "On, but it cannot be remembered for the next time"), true);
         settings_kept = true;
         break;
     }
     case Page::money:
-        title = "Quanti soldi vuoi?";
-        row("Soldi", with_dots(amount), use_amount, [](int step) {
+        title = tr("Quanti soldi vuoi?", "How much money do you want?");
+        row(tr("Soldi", "Money"), with_marks(amount), use_amount, [](int step) {
             typing = false;
             change_amount(std::int64_t{amount} + step * 1'000'000);
         });
-        row("Conferma", "", use_amount);
-        row("Annulla", "", go_back);
+        row(tr("Conferma", "Confirm"), "", use_amount);
+        row(tr("Annulla", "Cancel"), "", go_back);
         break;
     case Page::save:
-        title = "Salva partita";
+        title = tr("Salva partita", "Save game");
         add_places(true);
         break;
     case Page::load:
-        title = "Carica partita";
+        title = tr("Carica partita", "Load game");
         add_places(false);
         break;
     case Page::quit:
-        title = "Uscire dal gioco?";
-        row("Salva ed esci", "", [] {
+        title = tr("Uscire dal gioco?", "Quit the game?");
+        row(tr("Salva ed esci", "Save and quit"), "", [] {
             quit_after_save = true;
             show_page(Page::save);
         });
-        row("Esci senza salvare", "", [] { std::exit(0); });
-        row("Annulla", "", [] { show_page(Page::main, 5); });
+        row(tr("Esci senza salvare", "Quit without saving"), "", [] { std::exit(0); });
+        row(tr("Annulla", "Cancel"), "", [] { show_page(Page::main, 6); });
         break;
     case Page::question:
         break;
@@ -335,10 +340,11 @@ void draw_place(Canvas& canvas, const Item& item, bool active) {
     const Box picture{b.x + 24, b.y + 8, 232, 174};
     if (info.thumbnail.empty()) canvas.fill(picture, 0x120d2c, 0x120d2c);
     else canvas.picture(info.thumbnail, snapshot::thumbnail_width, snapshot::thumbnail_height, picture);
-    std::string text = "Vuota";
+    std::string text = tr("Vuota", "Empty");
     if (info.exists) {
-        char date[32] = "Danneggiata";
-        if (!info.thumbnail.empty()) std::strftime(date, sizeof date, info.usable ? "%d/%m/%Y  %H:%M" : "%d/%m  altra versione", std::localtime(&info.time));
+        char date[48];
+        std::snprintf(date, sizeof date, "%s", tr("Danneggiata", "Damaged"));
+        if (!info.thumbnail.empty()) std::strftime(date, sizeof date, info.usable ? "%d/%m/%Y  %H:%M" : tr("%d/%m  altra versione", "%d/%m  other version"), std::localtime(&info.time));
         text = date;
     }
     const bool dim = !item.choose;
@@ -378,8 +384,8 @@ void draw() {
         if (items[i].place >= 0) draw_place(canvas, items[i], active);
         else draw_row(canvas, items[i], active);
     }
-    const std::string help = page == Page::money ? "Scrivi la cifra e premi Invio. Con le frecce cambia di un milione. Esc: annulla."
-                                                 : "Frecce e Invio, oppure il mouse. Esc: indietro. F10: torna al gioco.";
+    const std::string help = page == Page::money ? tr("Scrivi la cifra e premi Invio. Con le frecce cambia di un milione. Esc: annulla.", "Type the amount and press Enter. The arrows change it by a million. Esc: cancel.")
+                                                 : tr("Frecce e Invio, oppure il mouse. Esc: indietro. F10: torna al gioco.", "Arrows and Enter, or the mouse. Esc: back. F10: back to the game.");
     canvas.text(message.empty() ? help : message, 40, 682, 17,
                 message.empty() ? grey : message_is_error ? 0xff6a5e : 0x8df29a);
     window::show_panel(canvas.pixels(), width, height);
@@ -430,6 +436,7 @@ void menu::start(const fs::path& where) {
     folder = where;
     cheats::start(folder / "trucchi.txt");
     read_settings();
+    recomp::read_language(folder.parent_path());
     window::change(look);
 }
 

@@ -96,7 +96,7 @@ desktop::Answer choose(bool folder, const std::string& title, const desktop::Fil
     dialog->GetOptions(&options);
     dialog->SetOptions(options | FOS_FORCEFILESYSTEM | (folder ? FOS_PICKFOLDERS : FOS_FILEMUSTEXIST));
     dialog->SetTitle(wide(title).c_str());
-    const auto description = folder ? std::wstring() : wide(type.description);
+    const auto description = folder ? std::wstring() : wide(type.description.get());
     std::wstring patterns;
     for (const auto& extension : type.extensions) patterns += (patterns.empty() ? L"*." : L";*.") + wide(extension);
     const COMDLG_FILTERSPEC filter{description.c_str(), patterns.c_str()};

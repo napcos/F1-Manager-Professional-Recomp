@@ -1,5 +1,7 @@
 #include "disc_source.hpp"
 
+#include "recomp/language.hpp"
+
 #include <algorithm>
 #include <array>
 #include <cctype>
@@ -10,6 +12,7 @@
 #include <streambuf>
 
 namespace fs = std::filesystem;
+using recomp::tr;
 namespace {
 constexpr std::uint64_t cooked = 2048, raw = 2352;
 
@@ -89,7 +92,7 @@ struct Sheet {
 
 Sheet read_sheet(const fs::path& path) {
     std::ifstream in(path);
-    if (!in) throw problem("Non riesco a leggere il file CUE");
+    if (!in) throw problem(tr("Non riesco a leggere il file CUE", "Cannot read the CUE file"));
     Sheet sheet;
     for (std::string line; std::getline(in, line);) {
         std::istringstream words(line);
@@ -106,9 +109,9 @@ Sheet read_sheet(const fs::path& path) {
                 words >> name >> type;
             }
             type = upper(type);
-            if (type.find("BINARY") == std::string::npos) throw problem("Il CUE usa file audio separati: serve un CUE con file BIN");
+            if (type.find("BINARY") == std::string::npos) throw problem(tr("Il CUE usa file audio separati: serve un CUE con file BIN", "The CUE uses separate audio files: a CUE with BIN files is needed"));
             const auto file = beside(path, name);
-            if (file.empty()) throw problem("Accanto al CUE manca il file " + name);
+            if (file.empty()) throw problem(tr("Accanto al CUE manca il file ", "Next to the CUE there is no file ") + name);
             sheet.files.push_back(file);
         } else if (word == "TRACK") {
             Track track{};
@@ -118,7 +121,7 @@ Sheet read_sheet(const fs::path& path) {
             track.audio = type == "AUDIO";
             const auto slash = type.find('/');
             track.sector = track.audio ? raw : slash == std::string::npos ? 0 : std::strtoull(type.c_str() + slash + 1, nullptr, 10);
-            if (!words || sheet.files.empty() || (track.sector != raw && track.sector != cooked)) throw problem("Il CUE ha una traccia di un tipo sconosciuto");
+            if (!words || sheet.files.empty() || (track.sector != raw && track.sector != cooked)) throw problem(tr("Il CUE ha una traccia di un tipo sconosciuto", "The CUE has a track of an unknown type"));
             track.file = sheet.files.size() - 1;
             track.gap = track.start = -1;
             sheet.tracks.push_back(track);
@@ -126,15 +129,15 @@ Sheet read_sheet(const fs::path& path) {
             int number = -1, minutes = 0, seconds = 0, frames = 0;
             char colon;
             words >> number >> minutes >> colon >> seconds >> colon >> frames;
-            if (!words || minutes < 0 || seconds < 0 || frames < 0) throw problem("Il file CUE è danneggiato");
+            if (!words || minutes < 0 || seconds < 0 || frames < 0) throw problem(tr("Il file CUE è danneggiato", "The CUE file is damaged"));
             const auto at = (std::int64_t{minutes} * 60 + seconds) * 75 + frames;
             if (number == 0) sheet.tracks.back().gap = at;
             if (number == 1) sheet.tracks.back().start = at;
         }
     }
-    if (sheet.tracks.empty() || sheet.tracks[0].audio) throw problem("Nel CUE non c'è la traccia dei dati");
+    if (sheet.tracks.empty() || sheet.tracks[0].audio) throw problem(tr("Nel CUE non c'è la traccia dei dati", "The CUE has no data track"));
     for (const auto& track : sheet.tracks)
-        if (track.start < 0) throw problem("Il file CUE è danneggiato");
+        if (track.start < 0) throw problem(tr("Il file CUE è danneggiato", "The CUE file is damaged"));
     return sheet;
 }
 
@@ -162,7 +165,7 @@ fs::path find_sheet(const fs::path& bin) {
 
 DiscSource::DiscSource(const fs::path& file) {
     std::error_code error;
-    if (!fs::is_regular_file(file, error)) throw problem("Il file del disco non esiste");
+    if (!fs::is_regular_file(file, error)) throw problem(tr("Il file del disco non esiste", "The disc file does not exist"));
     fs::path sheet = has_extension(file, ".CUE") ? file : has_extension(file, ".BIN") ? find_sheet(fs::absolute(file)) : fs::path();
     if (sheet.empty()) open_data(file, 0, fs::file_size(file));
     else open_sheet(sheet);
@@ -195,7 +198,7 @@ void DiscSource::open_data(const fs::path& file, std::uint64_t offset, std::uint
     try {
         disc_ = std::make_unique<recomp::Disc>(*image_, 0, image_size_);
     } catch (const std::exception&) {
-        throw problem("Questo file non è l'immagine di un CD, oppure è incompleto");
+        throw problem(tr("Questo file non è l'immagine di un CD, oppure è incompleto", "This file is not a CD image, or it is incomplete"));
     }
 }
 
@@ -211,14 +214,14 @@ void DiscSource::open_sheet(const fs::path& path) {
         const bool first = !i || sheet.tracks[i - 1].file != track.file;
         if (first) offset = 0, sector = 0;
         const auto begin = track.gap >= 0 ? track.gap : track.start;
-        if (begin < sector || track.start < begin) throw problem("Il file CUE è danneggiato");
+        if (begin < sector || track.start < begin) throw problem(tr("Il file CUE è danneggiato", "The CUE file is damaged"));
         if (!first) offset += static_cast<std::uint64_t>(begin - sector) * sheet.tracks[i - 1].sector;
         else offset += static_cast<std::uint64_t>(begin) * track.sector;
         if (!first) ends.back() = offset;
         offset += static_cast<std::uint64_t>(track.start - begin) * track.sector;
         sector = track.start;
         const auto size = fs::file_size(sheet.files[track.file]);
-        if (offset >= size) throw problem("Il file BIN è incompleto: finisce prima della traccia " + std::to_string(track.number));
+        if (offset >= size) throw problem(tr("Il file BIN è incompleto: finisce prima della traccia ", "The BIN file is incomplete: it ends before track ") + std::to_string(track.number));
         starts.push_back(offset);
         ends.push_back(size);
     }
