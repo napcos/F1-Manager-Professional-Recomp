@@ -198,6 +198,7 @@ if(BUILD_TESTING AND NOT CMAKE_CROSSCOMPILING)
         "6a ff 59 0c 80 66 36 89 47 02 c2 04 00" --fragment)
     translated_fixture(translated-al-immediate tests/test_al_immediate.cpp
         "2c 61 0f b6 d0 04 41 c3")
+    translated_fixture(translated-movsd tests/test_movsd.cpp "a5 c3")
     foreach(bad IN ITEMS "04" "2c" "66368947" "c204" "c20400" "6a" "0c" "c88400" "c8000001c3" "0fb6" "0fb604" "0fb6850000" "ff04" "ff050000" "f2" "0f85ff0000" "e9010000" "268038" "a8" "dd44" "dc1d0000" "d8f8c3" "decac3" "668704" "d92c" "def8c3" "dfe1c3" "db" "d93c" "d9ffc3" "25ff00" "ff14" "ff548b" "ff15000000" "ff13c3" "8ec8c3" "8ed0c3" "8cf0c3" "668e04"
         "cd" "66a30102" "a00000" "663d00" "3c" "3d000000"
         "0faf" "660faf04" "6b03" "69c00200" "c00b"
