@@ -45,6 +45,8 @@ target_sources(guest_link INTERFACE $<TARGET_OBJECTS:guest_entry>)
 target_link_libraries(guest_link INTERFACE Threads::Threads)
 if(WIN32)
     target_link_libraries(guest_link INTERFACE gdi32 user32 winmm)
+else()
+    find_package(SDL2 REQUIRED) # window, input and sound
 endif()
 if(MSVC)
     # The stack is larger than the space below the program, so Windows cannot
@@ -63,6 +65,9 @@ add_library(runtime OBJECT runtime/main.cpp runtime/dos.cpp runtime/files.cpp ru
     runtime/memory.cpp runtime/sound.cpp runtime/video.cpp runtime/window.cpp
     ${sr_asm}/asm_int.asm ${sr_asm}/asm_inout.asm)
 target_include_directories(runtime PRIVATE include runtime ${sr_asm})
+if(NOT WIN32)
+    target_link_libraries(runtime PRIVATE SDL2::SDL2)
+endif()
 target_compile_features(runtime PRIVATE cxx_std_17)
 if(MSVC)
     target_compile_definitions(runtime PRIVATE _CRT_SECURE_NO_WARNINGS)
@@ -95,6 +100,9 @@ if(NOT F1_TOOLS_ONLY)
     convert_executable(f1 "${disc_files}/F1.EXE" "${PROJECT_SOURCE_DIR}/hints/f1")
     add_executable(f1 "${f1_OBJECT}" $<TARGET_OBJECTS:runtime>)
     target_link_libraries(f1 PRIVATE guest_link)
+    if(NOT WIN32)
+        target_link_libraries(f1 PRIVATE SDL2::SDL2)
+    endif()
     # The finished program carries the disc, so it needs no other file.
     add_executable(attach-disc tools/attach_disc.cpp)
     target_include_directories(attach-disc PRIVATE include)

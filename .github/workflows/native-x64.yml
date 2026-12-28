@@ -22,7 +22,7 @@ jobs:
       - uses: actions/checkout@v4
       - name: Install NASM (Linux)
         if: runner.os == 'Linux'
-        run: sudo apt-get update && sudo apt-get install -y nasm
+        run: sudo apt-get update && sudo apt-get install -y nasm libsdl2-dev
       - name: Install NASM (Windows)
         if: runner.os == 'Windows'
         run: |

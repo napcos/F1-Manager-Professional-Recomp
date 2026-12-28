@@ -216,6 +216,7 @@ void video::start(const std::string& screenshot, bool trace) {
     screenshot_path = screenshot;
     tracing = trace;
     has_window = window::open();
+    if (!has_window && screenshot.empty()) std::exit(1); // nobody would see the game
     interrupts::add_source([](interrupts::Call&) {
         window::handle_events();
         refresh();

@@ -13,9 +13,9 @@ The converted game starts, plays its films with sound and gets to the team's off
 | Conversion of `F1.EXE` to x64 | Complete, with the hints in `hints/f1` |
 | Startup, files, memory (DOS and DPMI calls) | Enough to reach the office; anything missing stops the program with a message |
 | Video (VESA 640x480, VGA 320x200) | Working |
-| Window, mouse, keyboard | Windows only; keyboard untested |
+| Window, mouse, keyboard | Working on Windows and Linux; keyboard barely tested |
 | Timer | Working |
-| Sound of films and effects | Working on Windows; Linux can only record it |
+| Sound of films and effects | Working |
 | Music | To do. It is on audio tracks of the CD, which an ISO file cannot hold |
 
 ## How it works
@@ -49,23 +49,21 @@ You need CMake 3.20, a C++20 compiler for x86-64, and [NASM](https://www.nasm.us
 
 ### Linux
 
-On Linux there is no window or sound output yet: the program runs, but you can only save its picture and sound to files. To play, build on Windows.
-
-These steps were tested on Ubuntu 24.04 and with the compiler, C library and NASM version of Arch Linux.
+These steps were tested on Ubuntu 24.04, and the parts without SDL also with the compiler, C library and NASM version of Arch Linux.
 
 1. Install the tools.
 
    Arch Linux:
 
    ```sh
-   sudo pacman -Syu --needed base-devel git cmake nasm
+   sudo pacman -Syu --needed base-devel git cmake nasm sdl2-compat
    ```
 
    Ubuntu 24.04 or later (22.04 ships one of the NASM versions that do not work):
 
    ```sh
    sudo apt update
-   sudo apt install git build-essential cmake nasm
+   sudo apt install git build-essential cmake nasm libsdl2-dev
    ```
 
 2. Get the source:
@@ -83,11 +81,13 @@ These steps were tested on Ubuntu 24.04 and with the compiler, C library and NAS
    ctest --test-dir build --output-on-failure
    ```
 
-4. Run it, and stop it with Ctrl+C. `picture.bmp` always holds the latest picture:
+4. Play:
 
    ```sh
-   ./build/f1 --screenshot picture.bmp --record sound.wav
+   ./build/f1
    ```
+
+   You can move `build/f1` wherever you like; it needs no other file of the game.
 
 ### Windows
 
@@ -103,7 +103,7 @@ The result is `f1.exe` in `build/Release`. Copy it wherever you like; it needs n
 
 ### Options and tools
 
-`--trace` prints every DOS call. `--screenshot file.bmp` keeps saving the picture. `--record file.wav` saves the sound instead of playing it.
+`--trace` prints every DOS call. `--screenshot file.bmp` keeps saving the picture. `--record file.wav` saves the sound instead of playing it. With `--screenshot`, the game also runs where there is no desktop.
 
 With `-DF1_TOOLS_ONLY=ON`, only the tools, the runtime and the tests are built, without an ISO. The tests convert, assemble, link and run a tiny DOS program made for the purpose, so they need no game file.
 

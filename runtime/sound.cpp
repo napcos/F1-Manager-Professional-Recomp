@@ -6,6 +6,7 @@
 #include <algorithm>
 #include <chrono>
 #include <cstddef>
+#include <cstdio>
 #include <cstring>
 #include <fstream>
 #include <memory>
@@ -18,6 +19,8 @@
 #endif
 #include <windows.h>
 #include <mmsystem.h>
+#else
+#include <SDL.h>
 #endif
 
 namespace {
@@ -130,6 +133,32 @@ private:
     std::vector<std::uint8_t> gathered_; // not yet a block
     std::size_t limit_, queued_ = 0;
 };
+#else
+class Speakers : public Output {
+public:
+    explicit Speakers(Format format) : limit_(format.bytes_per_second() * queued_ms / 1000) {
+        SDL_AudioSpec wanted{};
+        wanted.freq = static_cast<int>(format.rate);
+        wanted.format = format.wide ? AUDIO_S16LSB : AUDIO_U8;
+        wanted.channels = format.stereo ? 2 : 1;
+        wanted.samples = 1024;
+        if (SDL_InitSubSystem(SDL_INIT_AUDIO) == 0) device_ = SDL_OpenAudioDevice(nullptr, 0, &wanted, nullptr, 0);
+        if (device_) SDL_PauseAudioDevice(device_, 0);
+        else std::fprintf(stderr, "No sound: %s\n", SDL_GetError());
+    }
+    ~Speakers() override {
+        if (device_) SDL_CloseAudioDevice(device_);
+    }
+    bool ready() const { return device_; }
+    bool wants_more() override { return SDL_GetQueuedAudioSize(device_) < limit_; }
+    bool play(const std::vector<std::uint8_t>& samples) override {
+        return SDL_QueueAudio(device_, samples.data(), static_cast<Uint32>(samples.size())) == 0;
+    }
+
+private:
+    SDL_AudioDeviceID device_ = 0;
+    std::size_t limit_;
+};
 #endif
 
 #pragma pack(push, 1)
@@ -161,10 +190,8 @@ Clock::time_point last_switch;
 
 std::unique_ptr<Output> open_output(Format format) {
     if (!recording_path.empty()) return std::make_unique<Recording>(format, recording_path);
-#ifdef _WIN32
     auto speakers = std::make_unique<Speakers>(format);
     if (speakers->ready()) return speakers;
-#endif
     return std::make_unique<Silent>(format);
 }
 
