@@ -43,9 +43,14 @@ target_include_directories(guest_link INTERFACE runtime)
 target_compile_features(guest_link INTERFACE cxx_std_17)
 target_sources(guest_link INTERFACE $<TARGET_OBJECTS:guest_entry>)
 target_link_libraries(guest_link INTERFACE Threads::Threads)
+if(WIN32)
+    target_link_libraries(guest_link INTERFACE gdi32 user32)
+endif()
 if(MSVC)
+    # The stack is larger than the space below the program, so Windows cannot
+    # put it on the addresses that memory::map_low needs.
     target_link_options(guest_link INTERFACE
-        /BASE:0x10000000 /DYNAMICBASE:NO /FIXED /HIGHENTROPYVA:NO /INCREMENTAL:NO
+        /BASE:0x200000 /STACK:0x200000 /DYNAMICBASE:NO /FIXED /HIGHENTROPYVA:NO /INCREMENTAL:NO
         /SECTION:cseg01,ERW /SECTION:cseg02,ERW)
 else()
     target_compile_options(guest_entry PRIVATE $<$<COMPILE_LANGUAGE:CXX>:-fno-pie;-Wall;-Wextra>)
@@ -55,7 +60,7 @@ endif()
 
 # Stands in for DOS and the PC hardware. Always built, so CI compiles it.
 add_library(runtime OBJECT runtime/main.cpp runtime/dos.cpp runtime/files.cpp runtime/input.cpp
-    runtime/memory.cpp runtime/video.cpp
+    runtime/memory.cpp runtime/video.cpp runtime/window.cpp
     ${sr_asm}/asm_int.asm ${sr_asm}/asm_inout.asm)
 target_include_directories(runtime PRIVATE include runtime ${sr_asm})
 target_compile_features(runtime PRIVATE cxx_std_17)
@@ -84,6 +89,10 @@ if(BUILD_TESTING)
         target_link_libraries(${test}-tests PRIVATE recomp_le)
         add_test(NAME ${test}-tests COMMAND ${test}-tests)
     endforeach()
+
+    add_executable(memory-tests tests/test_memory.cpp runtime/memory.cpp)
+    target_link_libraries(memory-tests PRIVATE guest_link)
+    add_test(NAME memory-tests COMMAND memory-tests)
 
     # Convert, assemble, link and run a small DOS program.
     add_executable(make-sr-fixture tests/make_sr_fixture.cpp)

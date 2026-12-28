@@ -11,4 +11,5 @@ std::uint32_t largest_free();
 // and for the VGA window. Exits with a message if the system refuses it.
 void map_low();
 std::uint32_t allocate_low(std::uint32_t size); // 16-byte aligned, 0 when full
+bool release_low(std::uint32_t address);
 }

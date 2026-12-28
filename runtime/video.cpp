@@ -1,6 +1,7 @@
 #include "video.hpp"
 
 #include "interrupts.hpp"
+#include "window.hpp"
 
 #include <algorithm>
 #include <chrono>
@@ -33,7 +34,9 @@ bool blank = false;
 std::string screenshot_path;
 bool tracing = false;
 using Clock = std::chrono::steady_clock;
-Clock::time_point last_refresh;
+Clock::time_point last_refresh, last_screenshot;
+bool has_window = false;
+std::int64_t last_frame = 0;
 
 const Mode* find_mode(std::uint32_t number) {
     const auto* found = std::find_if(std::begin(modes), std::end(modes), [&](const Mode& m) { return m.number == (number & 0x1ff); });
@@ -179,8 +182,7 @@ std::vector<std::uint8_t> picture() {
     return out;
 }
 
-void write_screenshot() {
-    const auto pixels = picture();
+void write_screenshot(const std::vector<std::uint8_t>& pixels) {
     std::uint8_t header[54] = {'B', 'M'};
     put32(header + 2, static_cast<std::uint32_t>(sizeof header + pixels.size()));
     put32(header + 10, sizeof header);
@@ -197,16 +199,25 @@ void write_screenshot() {
 }
 
 void refresh() {
-    if (!mode || Clock::now() - last_refresh < std::chrono::milliseconds(500)) return;
-    last_refresh = Clock::now();
-    if (!screenshot_path.empty()) write_screenshot();
+    const auto now = Clock::now();
+    if (!mode || now - last_refresh < std::chrono::milliseconds(16)) return;
+    last_refresh = now;
+    const bool save = !screenshot_path.empty() && now - last_screenshot >= std::chrono::milliseconds(500);
+    if (!has_window && !save) return;
+    const auto pixels = picture();
+    if (has_window) window::show(pixels.data(), mode->width, static_cast<int>(lines));
+    if (!save) return;
+    last_screenshot = now;
+    write_screenshot(pixels);
 }
 }
 
 void video::start(const std::string& screenshot, bool trace) {
     screenshot_path = screenshot;
     tracing = trace;
+    has_window = window::open();
     interrupts::add_source([](interrupts::Call&) {
+        window::handle_events();
         refresh();
         return false;
     });
@@ -294,8 +305,12 @@ bool video::read_port(std::uint32_t port, std::uint32_t& value) {
         palette_read = (palette_read + 1) % sizeof palette;
         return true;
     case 0x3da: { // vertical retrace: the last 1.2 ms of every 70 Hz frame
-        const auto us = std::chrono::duration_cast<std::chrono::microseconds>(Clock::now().time_since_epoch()).count() % 14286;
-        value = us > 13000 ? 9 : 0;
+        const auto us = std::chrono::duration_cast<std::chrono::microseconds>(Clock::now().time_since_epoch()).count() - 13000;
+        const auto frame = us / 14286;
+        // One that began since the last read still counts, or a slow window
+        // system would make the game miss most of them.
+        value = us % 14286 < 1286 || frame != last_frame ? 9 : 0;
+        last_frame = frame;
         return true;
     }
     }

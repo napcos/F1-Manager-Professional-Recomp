@@ -258,7 +258,7 @@ void dpmi_call(Registers& r) {
         return;
     }
     case 0x0101:
-        return;
+        return r.carry(!memory::release_low(word(r.edx) * 16u));
     case 0x0200:
         set_word(r.ecx, interrupts::real_vector(low(r.ebx)) >> 16);
         set_word(r.edx, interrupts::real_vector(low(r.ebx)));
@@ -342,13 +342,13 @@ extern "C" void X86_InterruptProcedure(std::uint32_t number, std::uint32_t frame
 
 extern "C" std::uint32_t X86_InPortProcedure(std::uint32_t port, std::uint32_t size) {
     std::uint32_t value = 0;
-    if (video::read_port(port, value) || interrupts::read_port(port, value)) return value;
+    if (video::read_port(port, value) || input::read_port(port, value) || interrupts::read_port(port, value)) return value;
     std::fprintf(stderr, "Unsupported read of port %03X (%u bytes)\n", port, size);
     std::exit(3);
 }
 
 extern "C" void X86_OutPortProcedure(std::uint32_t port, std::uint32_t size, std::uint32_t value) {
-    if (video::write_port(port, size, value) || interrupts::write_port(port, value)) return;
+    if (video::write_port(port, size, value) || input::write_port(port) || interrupts::write_port(port, value)) return;
     std::fprintf(stderr, "Unsupported write of %X to port %03X (%u bytes)\n", value, port, size);
     std::exit(3);
 }

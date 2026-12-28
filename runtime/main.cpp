@@ -1,6 +1,7 @@
 #include "dos.hpp"
 #include "files.hpp"
 #include "guest.hpp"
+#include "input.hpp"
 #include "interrupts.hpp"
 #include "memory.hpp"
 #include "video.hpp"
@@ -57,6 +58,7 @@ int main(int argc, char** argv) {
         memory::map_low();
         video::start(screenshot, trace);
         dos::start(files, trace);
+        input::start();
         interrupts::start();
         prepare_c_runtime(arguments);
         GuestStack stack{guest_address(&stack_start)};

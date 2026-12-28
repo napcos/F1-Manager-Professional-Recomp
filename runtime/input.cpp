@@ -3,6 +3,7 @@
 #include "interrupts.hpp"
 
 #include <algorithm>
+#include <deque>
 
 namespace {
 struct Presses {
@@ -13,7 +14,8 @@ int x = 0, y = 0, left = 0, top = 0, right = 639, bottom = 199, moved_x = 0, mov
 unsigned buttons = 0;
 Presses pressed[2], released[2];
 std::uint32_t handler = 0, wanted_events = 0, events = 0;
-bool handler_added = false;
+std::deque<std::uint8_t> keys; // bytes the keyboard has sent
+std::uint8_t key = 0;
 
 // The game's own routine, called with the events that happened since.
 bool next_event(interrupts::Call& call) {
@@ -36,6 +38,15 @@ void place(int new_x, int new_y) {
     y = std::clamp(new_y, top, bottom);
 }
 
+constexpr unsigned keyboard_vector = 9;
+bool next_key(interrupts::Call& call) {
+    if (keys.empty()) return false;
+    key = keys.front();
+    keys.pop_front();
+    call.target = interrupts::vector(keyboard_vector);
+    return true;
+}
+
 int coordinate(std::uint32_t r) { return static_cast<std::int16_t>(word(r)); }
 
 void report(Registers& r, Presses& p) {
@@ -46,6 +57,25 @@ void report(Registers& r, Presses& p) {
     p.count = 0;
 }
 }
+
+void input::start() {
+    interrupts::add_source(next_key);
+    interrupts::add_source(next_event);
+}
+
+void input::press_key(unsigned scan_code, bool extended, bool down) {
+    if (extended) keys.push_back(0xe0);
+    keys.push_back(static_cast<std::uint8_t>(scan_code | (down ? 0 : 0x80)));
+}
+
+bool input::read_port(std::uint32_t port, std::uint32_t& value) {
+    if (port == 0x60) value = key;
+    else if (port == 0x61 || port == 0x64) value = 0;
+    else return false;
+    return true;
+}
+
+bool input::write_port(std::uint32_t port) { return port == 0x60 || port == 0x61 || port == 0x64; }
 
 void input::move_mouse(int new_x, int new_y, int width, int height) {
     // The range the game asked for covers the whole picture.
@@ -109,8 +139,6 @@ bool input::mouse_call(Registers& r) {
         moved_x = moved_y = 0;
         return true;
     case 0x000c:
-        if (!handler_added) interrupts::add_source(next_event);
-        handler_added = true;
         wanted_events = word(r.ecx);
         handler = r.edx;
         return true;
