@@ -16,7 +16,18 @@ The converted game starts, plays its films with sound and gets to the team's off
 | Window, mouse, keyboard | Working on Windows and Linux; keyboard barely tested |
 | Timer | Working |
 | Sound of films and effects | Working |
+| Menu with screen settings and saved games (F10) | Working, not tried during a race weekend yet |
 | Music | To do. It is on audio tracks of the CD, which an ISO file cannot hold |
+
+## Menu
+
+Press **F10** at any time. The game stands still while the menu is open.
+
+- **Salva partita / Carica partita**: six places, in any screen of the game. These are separate from the game's own saves, which still work.
+- **Schermo**: window or full screen, size of the window, and whether the picture keeps its original 4:3 shape or is stretched to fill a wide screen. The game itself still draws 640x480.
+- **Esci dal gioco**: with or without saving first.
+
+Saves and settings are in `f1-data/menu` next to the program. A save holds the memory of the running program, so it only fits the same conversion of the game: a build with different hints in `hints/f1`, and on Windows any other build, may refuse it. Linux and Windows saves cannot be exchanged.
 
 ## How it works
 
@@ -28,6 +39,8 @@ The converted game starts, plays its films with sound and gets to the team's off
 6. `attach-disc` adds the ISO to the end of the program, which makes it about 500 MB.
 
 The program reads the game files from its own copy of the disc and never changes it. Whatever the game writes goes to `f1-data` next to the program, and those files then take priority over the disc.
+
+The menu stops the game between two of its instructions, where all its registers are on its own stack. A saved game holds the game's memory and the state of the runtime at that moment, so it works in any screen. Everything it can point to must be at the same address when it is loaded: on Linux the linker puts those sections at fixed addresses.
 
 Converted code uses 32-bit addresses, some of them fixed: DOS memory at `80000h` and the VGA window at `A0000h`. The program is therefore linked at a low fixed address. On Windows it starts itself a second time when something already occupies that memory.
 
@@ -139,4 +152,4 @@ With `-DF1_TOOLS_ONLY=ON`, only the tools, the runtime and the tests are built, 
 
 ## Third-party code
 
-See `third_party/sr/README.md` for the origin and licenses of SR and udis86.
+See `third_party/sr/README.md` for the origin and licenses of SR and udis86. The menu uses [stb_truetype](https://github.com/nothings/stb) (public domain or MIT) and the font [Barlow Condensed](https://github.com/jpt/barlow) (SIL Open Font License, in `third_party/barlow/OFL.txt`).

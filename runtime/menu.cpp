@@ -58,8 +58,12 @@ constexpr window::Size sizes[] = {{960, 720}, {1280, 720}, {1280, 800}, {1280, 9
 std::string size_name(window::Size size) {
     const float ratio = static_cast<float>(size.width) / static_cast<float>(size.height);
     const char* shape = "";
-    for (const auto& [value, name] : {std::pair{4 / 3.f, " (4:3)"}, {1.6f, " (16:10)"}, {16 / 9.f, " (16:9)"}, {2.38f, " (21:9)"}})
-        if (std::fabs(ratio - value) < 0.02f) shape = name;
+    constexpr struct {
+        float ratio;
+        const char* name;
+    } shapes[] = {{4 / 3.f, " (4:3)"}, {1.6f, " (16:10)"}, {16 / 9.f, " (16:9)"}, {2.38f, " (21:9)"}};
+    for (const auto& known : shapes)
+        if (std::fabs(ratio - known.ratio) < 0.02f) shape = known.name;
     return std::to_string(size.width) + " x " + std::to_string(size.height) + shape;
 }
 

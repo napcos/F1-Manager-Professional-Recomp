@@ -53,14 +53,12 @@ else()
     target_compile_options(guest_entry PRIVATE $<$<COMPILE_LANGUAGE:CXX>:-fno-pie;-Wall;-Wextra>)
     target_compile_options(guest_link INTERFACE $<$<COMPILE_LANGUAGE:CXX>:-fno-pie>)
     target_link_options(guest_link INTERFACE -no-pie -Wl,--no-warn-rwx-segments)
-    if(NOT WIN32)
-        # Saved games only fit a program with the game at the same addresses.
-        # Changing these numbers makes existing saves unusable. Not done on
-        # Windows, which refuses programs with gaps between sections.
-        target_link_options(guest_link INTERFACE -Wl,--section-start=gentry=0x1000000
-            -Wl,--section-start=cseg01=0x1010000 -Wl,--section-start=cseg02=0x12f0000
-            -Wl,--section-start=dseg03=0x1300000 -Wl,--section-start=garena=0x2000000)
-    endif()
+    # Saved games only fit a program with the game at the same addresses.
+    # Changing these numbers makes existing saves unusable. Not done on
+    # Windows, which refuses programs with gaps between sections.
+    target_link_options(guest_link INTERFACE -Wl,--section-start=gentry=0x1000000
+        -Wl,--section-start=cseg01=0x1010000 -Wl,--section-start=cseg02=0x12f0000
+        -Wl,--section-start=dseg03=0x1300000 -Wl,--section-start=garena=0x2000000)
 endif()
 
 # Stands in for DOS and the PC hardware. Always built, so CI compiles it.
@@ -76,6 +74,7 @@ endif()
 target_compile_features(runtime PRIVATE cxx_std_17)
 if(MSVC)
     target_compile_definitions(runtime PRIVATE _CRT_SECURE_NO_WARNINGS)
+    target_compile_options(runtime PRIVATE $<$<COMPILE_LANGUAGE:CXX>:/utf-8>)
 else()
     target_compile_options(runtime PRIVATE $<$<COMPILE_LANGUAGE:CXX>:-fno-pie;-Wall;-Wextra>)
 endif()
