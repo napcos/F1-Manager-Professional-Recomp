@@ -1,6 +1,8 @@
 #pragma once
 #include <cstdint>
 
+class State;
+
 // Memory handed to the game. Addresses are below 4 GiB and page-aligned.
 namespace memory {
 std::uint32_t allocate(std::uint32_t size); // 0 when full
@@ -12,4 +14,7 @@ std::uint32_t largest_free();
 void map_low();
 std::uint32_t allocate_low(std::uint32_t size); // 16-byte aligned, 0 when full
 bool release_low(std::uint32_t address);
+
+std::uint32_t arena_address(); // where allocate() takes its memory from
+void state(State& state);
 }

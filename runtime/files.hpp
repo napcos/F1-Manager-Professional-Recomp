@@ -10,6 +10,8 @@
 #include <string>
 #include <vector>
 
+class State;
+
 // DOS file handles. The game reads from the disc
 // image attached to the program; anything it writes goes to a
 // separate folder, whose files then take priority over the disc.
@@ -35,10 +37,16 @@ public:
     const std::string& directory() const { return directory_; } // relative to the root, with '/'
     // Names in a directory that match a DOS pattern.
     std::vector<std::string> match(const std::string& pattern) const;
+    // Open files, and the contents of the game's working files. Saved games of
+    // the game itself are left alone. Throws before changing anything when a
+    // file that was open no longer exists.
+    void state(State& state);
     std::uint32_t disc_sectors() const { return disc_.sectors(); }
 
 private:
     struct Open {
+        std::string name;
+        bool write = false;
         const recomp::Disc::File* disc = nullptr;
         const std::string* provided = nullptr;
         std::fstream user;
@@ -55,6 +63,7 @@ private:
     std::map<std::string, std::string> provided_;
 
     std::string relative(const std::string& path) const;
+    std::unique_ptr<Open> open_existing(const std::string& name, bool write, int& error) const;
     int add(std::unique_ptr<Open> file, int& handle);
     Open* get(int handle);
 };

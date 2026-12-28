@@ -1,6 +1,8 @@
 #pragma once
 #include "guest.hpp"
 
+class State;
+
 // Interrupt vectors, the timer chip that raises IRQ 0 and the interrupt
 // controller. Handlers run when converted code reaches SR_CheckTimer.
 namespace interrupts {
@@ -18,6 +20,8 @@ std::uint32_t vector(unsigned number); // protected mode
 void set_vector(unsigned number, std::uint32_t handler);
 std::uint32_t real_vector(unsigned number); // segment << 16 | offset
 void set_real_vector(unsigned number, std::uint32_t handler);
+GuestStack& stack(); // for sources: the game's registers are on top
+void state(State& state);
 bool read_port(std::uint32_t port, std::uint32_t& value);
 bool write_port(std::uint32_t port, std::uint32_t value);
 }

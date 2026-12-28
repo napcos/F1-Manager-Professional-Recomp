@@ -1,0 +1,129 @@
+#version 450
+// The finished window: the enlarged picture sharpened as in upscale.cpp, the
+// high-definition scenery around and behind it as in Scenery::blend, and the
+// menu in front.
+layout(binding = 0, std140) uniform Settings {
+    ivec4 picture;       // left, top, width, height in the window, wings included
+    ivec4 panel;         // the same for the menu; no width without one
+    ivec4 film_box;      // left, top, right, bottom in pixels of the game
+    ivec4 icon_boxes[8]; // the same
+    float light;         // less than 1 behind the menu
+    float brightness;    // of the scenery
+    int filter_kind;     // 0: HD, 1: blended pixels, 2: square pixels
+    int shows;           // which of these there are:
+    int lit;             // a bit for each icon
+    int wing;            // width of each wing in the window
+    int wing_units;      // and in pixels of the game
+    vec4 team[256];      // its colours
+};
+const int scenery = 1, front = 2, film = 4, icons = 8, behind_team = 16, front_team = 32, film_team = 64;
+
+layout(binding = 1) uniform sampler2D source; // alpha: whether the game drew something here
+layout(binding = 2) uniform sampler2D in_front;
+layout(binding = 5) uniform sampler2D large;
+layout(binding = 6) uniform sampler2D art[3]; // behind, front, film
+layout(binding = 7) uniform sampler2D team_art[3];
+layout(binding = 8) uniform sampler2D icon_art; // light times cover, cover, how much of the lit icon shows
+layout(binding = 9) uniform sampler2D panel_art;
+layout(location = 0) out vec4 result;
+
+const vec2 game = vec2(640, 480);
+const float art_wing = 108, icon_left = 470, icon_scale = 3;
+
+vec3 enlarged(ivec2 at) { return texelFetch(large, clamp(at, ivec2(0), textureSize(large, 0) - 1), 0).rgb; }
+
+// Sharpens as much as the pixels around allow without leaving their range.
+vec3 sharpened(ivec2 at) {
+    const vec3 a = enlarged(at - ivec2(0, 1)), b = enlarged(at - ivec2(1, 0)), c = enlarged(at), d = enlarged(at + ivec2(1, 0)), e = enlarged(at + ivec2(0, 1));
+    const vec3 lowest = min(min(a, b), min(d, e)), highest = max(max(a, b), max(d, e));
+    const vec3 room = min(min(lowest, c) / (4 * highest + 1e-5), (1 - max(highest, c)) / (4 - 4 * lowest + 1e-5));
+    const float amount = -clamp(min(room.r, min(room.g, room.b)), 0, 0.1875) * 0.9;
+    return clamp(((a + b + d + e) * amount + c) / (4 * amount + 1), 0, 1);
+}
+
+// The colour at a place, when "size" pixels of the texture make up one of the
+// window: the same weights as taps() in scenery.cpp.
+vec4 scaled(sampler2D image, vec2 at, vec2 size) {
+    const ivec2 count = textureSize(image, 0);
+    if (max(size.x, size.y) <= 1) return textureLod(image, at / vec2(count), 0);
+    const vec2 reach = clamp(size, 1, 4), centre = at - 0.5;
+    const ivec2 first = ivec2(ceil(centre - reach)), last = ivec2(floor(centre + reach));
+    vec4 sum = vec4(0);
+    float weights = 0;
+    for (int y = first.y; y <= last.y; ++y) {
+        for (int x = first.x; x <= last.x; ++x) {
+            const vec2 far = max(1 - abs(vec2(x, y) - centre) / reach, 0);
+            sum += texelFetch(image, clamp(ivec2(x, y), ivec2(0), count - 1), 0) * (far.x * far.y);
+            weights += far.x * far.y;
+        }
+    }
+    return sum / weights;
+}
+
+// One of the pictures, "at" from 0 to 1. "size" is that of a pixel of the window.
+vec3 colour_of(sampler2D image, sampler2D image_team, int has_team, vec2 at, vec2 size) {
+    const vec2 count = vec2(textureSize(image, 0));
+    const vec3 colour = scaled(image, at * count, size * count).rgb * brightness;
+    if ((shows & has_team) == 0) return colour;
+    const vec2 mask = scaled(image_team, at * count, size * count).rg;
+    return mix(colour, team[int(mask.g * 255 + 0.5)].rgb, mask.r);
+}
+
+vec3 with_scenery(vec2 at) {
+    const vec2 whole = vec2(picture.zw);
+    const float visible = textureLod(source, at / whole, 0).a;
+    const vec3 drawn = sharpened(ivec2(at));
+    if (visible >= 254 / 255.0) return drawn;
+    const vec2 unit = game / vec2(picture.z - 2 * wing, picture.w); // pixels of the game for one of the window
+    const vec2 place = (at - vec2(wing, 0)) * unit;
+    const vec2 art_size = game + vec2(2 * art_wing, 0), art_at = (place + vec2(art_wing, 0)) / art_size;
+    vec3 colour;
+    if ((shows & film) != 0 && all(greaterThanEqual(place, vec2(film_box.xy))) && all(lessThan(place, vec2(film_box.zw)))) {
+        const vec2 size = vec2(film_box.zw - film_box.xy);
+        colour = colour_of(art[2], team_art[2], film_team, (place - vec2(film_box.xy)) / size, unit / size);
+    } else {
+        colour = colour_of(art[0], team_art[0], behind_team, art_at, unit / art_size);
+    }
+    if ((shows & front) != 0) {
+        const vec2 column = at * vec2(game.x + 2 * wing_units, game.y) / whole - vec2(wing_units, 0);
+        if (column.x >= 0.5 && column.x < game.x + 0.5) {
+            const float much = textureLod(in_front, column / game, 0).r;
+            if (much > 0) colour = mix(colour, colour_of(art[1], team_art[1], front_team, art_at, unit / art_size), much);
+        }
+    }
+    if ((shows & icons) != 0) {
+        const vec2 count = vec2(textureSize(icon_art, 0)), size = icon_scale * unit.xx;
+        const vec2 icon_at = vec2(count.x - (whole.x - at.x) * size.x, at.y * size.x);
+        if (icon_at.x >= 0 && icon_at.y < count.y) {
+            const vec3 icon = scaled(icon_art, icon_at, size).rgb;
+            const ivec2 spot = ivec2(floor(icon_at / icon_scale + vec2(icon_left, 0)));
+            bool on = false;
+            for (int i = 0; i < 8; ++i)
+                if ((lit >> i & 1) != 0 && all(greaterThanEqual(spot, icon_boxes[i].xy)) && all(lessThan(spot, icon_boxes[i].zw))) on = true;
+            if (on) colour = mix(colour, drawn, icon.b);
+            else colour = colour * (1 - icon.g) + icon.r * brightness;
+        }
+    }
+    return mix(colour, drawn, visible);
+}
+
+void main() {
+    const ivec2 here = ivec2(gl_FragCoord.xy);
+    const ivec2 on_panel = here - panel.xy;
+    if (all(greaterThanEqual(on_panel, ivec2(0))) && all(lessThan(on_panel, panel.zw))) {
+        result = vec4(texelFetch(panel_art, on_panel, 0).rgb, 1);
+        return;
+    }
+    const ivec2 at = here - picture.xy;
+    if (any(lessThan(at, ivec2(0))) || any(greaterThanEqual(at, picture.zw))) {
+        result = vec4(0, 0, 0, 1);
+        return;
+    }
+    const vec2 centre = vec2(at) + 0.5, share = centre / vec2(picture.zw);
+    vec3 colour;
+    if (filter_kind == 1) colour = textureLod(source, share, 0).rgb;
+    else if (filter_kind == 2) colour = texelFetch(source, ivec2(share * vec2(textureSize(source, 0))), 0).rgb;
+    else if ((shows & scenery) != 0) colour = with_scenery(centre);
+    else colour = sharpened(at);
+    result = vec4(colour * light, 1);
+}

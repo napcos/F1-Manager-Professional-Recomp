@@ -1,8 +1,11 @@
 #include "files.hpp"
+#include "state.hpp"
 
 #include <algorithm>
 #include <functional>
+#include <iterator>
 #include <set>
+#include <stdexcept>
 #include <utility>
 
 namespace fs = std::filesystem;
@@ -68,12 +71,34 @@ std::uint32_t Files::size(const std::string& path) const {
     return provided == provided_.end() ? 0 : static_cast<std::uint32_t>(provided->second.size());
 }
 
+// Finds a file where it is now, without copying it.
+std::unique_ptr<Files::Open> Files::open_existing(const std::string& name, bool write, int& error) const {
+    const auto local = user_ / name;
+    auto file = std::make_unique<Open>();
+    file->name = name;
+    file->write = write;
+    error = ok;
+    if (fs::is_regular_file(local)) {
+        file->user.open(local, std::ios::binary | std::ios::in | (write ? std::ios::out : std::ios::openmode{}));
+        if (!file->user) error = access_denied;
+        else file->size = static_cast<std::uint32_t>(fs::file_size(local));
+    } else if (const auto* source = disc_.find(name)) {
+        file->disc = source;
+        file->size = source->size;
+    } else if (const auto provided = provided_.find(name); provided != provided_.end()) {
+        file->provided = &provided->second;
+        file->size = static_cast<std::uint32_t>(provided->second.size());
+    } else {
+        error = not_found;
+    }
+    return file;
+}
+
 int Files::open(const std::string& path, bool write, int& handle) {
     const auto name = relative(path);
     if (name.empty()) return not_found;
     const auto local = user_ / name;
     const auto* source = disc_.find(name);
-    auto file = std::make_unique<Open>();
     if (write && !fs::exists(local) && source) {
         // First write to a disc file: work on a copy.
         std::string bytes(source->size, '\0');
@@ -81,20 +106,9 @@ int Files::open(const std::string& path, bool write, int& handle) {
         fs::create_directories(local.parent_path());
         std::ofstream(local, std::ios::binary).write(bytes.data(), static_cast<std::streamsize>(bytes.size()));
     }
-    if (fs::is_regular_file(local)) {
-        file->user.open(local, std::ios::binary | std::ios::in | (write ? std::ios::out : std::ios::openmode{}));
-        if (!file->user) return access_denied;
-        file->size = static_cast<std::uint32_t>(fs::file_size(local));
-    } else if (source) {
-        file->disc = source;
-        file->size = source->size;
-    } else if (const auto provided = provided_.find(name); provided != provided_.end()) {
-        file->provided = &provided->second;
-        file->size = static_cast<std::uint32_t>(provided->second.size());
-    } else {
-        return not_found;
-    }
-    return add(std::move(file), handle);
+    int error = ok;
+    auto file = open_existing(name, write, error);
+    return error ? error : add(std::move(file), handle);
 }
 
 int Files::create(const std::string& path, int& handle) {
@@ -103,9 +117,93 @@ int Files::create(const std::string& path, int& handle) {
     const auto local = user_ / name;
     fs::create_directories(local.parent_path());
     auto file = std::make_unique<Open>();
+    file->name = name;
+    file->write = true;
     file->user.open(local, std::ios::binary | std::ios::in | std::ios::out | std::ios::trunc);
     if (!file->user) return access_denied;
     return add(std::move(file), handle);
+}
+
+namespace {
+// Files the game keeps while it runs. Those of its own saved games end in the
+// number of the save.
+bool is_working_file(const fs::path& path) {
+    const auto extension = path.extension().string();
+    return !(extension.size() == 4 && std::all_of(extension.begin() + 1, extension.end(), [](char c) { return c >= '0' && c <= '9'; })) &&
+           extension != ".INF" && extension != ".CFG" && extension != ".INI";
+}
+}
+
+void Files::state(State& state) {
+    const auto folder = user_ / "SAVE";
+    std::map<std::string, std::string> working;
+    for (auto& [handle, file] : open_)
+        if (file->user.is_open()) file->user.flush();
+    std::error_code error;
+    for (const auto& entry : fs::directory_iterator(folder, error)) {
+        const bool open = std::any_of(open_.begin(), open_.end(), [&](const auto& f) { return f.second->name == "SAVE/" + entry.path().filename().string(); });
+        if (!entry.is_regular_file() || !(open || is_working_file(entry.path()))) continue;
+        std::ifstream in(entry.path(), std::ios::binary);
+        working[entry.path().filename().string()] = {std::istreambuf_iterator<char>(in), {}};
+    }
+    struct Saved {
+        std::int32_t handle;
+        std::string name;
+        bool write;
+        std::uint32_t position;
+    };
+    std::vector<Saved> saved;
+    if (!state.loading()) {
+        for (const auto& [handle, file] : open_) saved.push_back({handle, file->name, file->write, file->position});
+        state.text(directory_);
+        auto left = state.count(working.size());
+        for (auto it = working.begin(); left; --left, ++it) {
+            auto name = it->first;
+            state.text(name);
+            state.text(it->second);
+        }
+        saved.resize(state.count(saved.size()));
+        for (auto& file : saved) {
+            state.values(file.handle, file.write, file.position);
+            state.text(file.name);
+        }
+        return;
+    }
+
+    std::string directory;
+    state.text(directory);
+    std::map<std::string, std::string> wanted;
+    for (auto left = state.count(0); left; --left) {
+        std::string name;
+        state.text(name);
+        state.text(wanted[name]);
+    }
+    saved.resize(state.count(0));
+    for (auto& file : saved) {
+        state.values(file.handle, file.write, file.position);
+        state.text(file.name);
+        const bool own = file.name.compare(0, 5, "SAVE/") == 0;
+        // The game removes and makes some of these while it starts.
+        if (own && !exists("/" + file.name) && !wanted.count(file.name.substr(5))) wanted[file.name.substr(5)];
+        if (!exists("/" + file.name) && !(own && wanted.count(file.name.substr(5))))
+            throw std::runtime_error("There is no " + file.name + " any more");
+    }
+
+    open_.clear();
+    directory_ = directory;
+    fs::create_directories(folder);
+    for (const auto& [name, contents] : working)
+        if (!wanted.count(name)) fs::remove(folder / name, error);
+    for (const auto& [name, contents] : wanted) {
+        const auto old = working.find(name);
+        if (old != working.end() && old->second == contents) continue;
+        std::ofstream(folder / name, std::ios::binary).write(contents.data(), static_cast<std::streamsize>(contents.size()));
+    }
+    for (const auto& file : saved) {
+        int failed = ok;
+        open_[file.handle] = open_existing(file.name, file.write, failed);
+        open_[file.handle]->position = file.position;
+    }
 }
 
 int Files::close(int handle) { return open_.erase(handle) ? ok : bad_handle; }

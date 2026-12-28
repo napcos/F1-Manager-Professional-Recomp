@@ -1,5 +1,6 @@
 #include "guest.hpp"
 #include "memory.hpp"
+#include "state.hpp"
 
 #include <cstdio>
 #include <cstring>
@@ -20,5 +21,26 @@ int main() {
     const auto block = memory::allocate(5000);
     if (!block || block % 4096 || memory::largest_free() != before - 8192) return 6;
     if (!memory::release(block) || memory::largest_free() != before) return 7;
+
+    // A saved state brings back the blocks and what was in them.
+    const auto kept = memory::allocate(5000);
+    std::memset(guest_pointer(kept), 0x21, 5000);
+    const auto free = memory::largest_free();
+    State saved;
+    memory::state(saved);
+    std::memset(guest_pointer(kept), 0, 5000);
+    *guest_pointer(0xaffff) = 0;
+    if (!memory::release(kept) || !memory::allocate(100000)) return 8;
+    State restored(saved.bytes());
+    memory::state(restored);
+    if (memory::largest_free() != free || *guest_pointer(kept + 4999) != 0x21 || *guest_pointer(0xaffff) != 0x5a) return 9;
+    auto half = saved.bytes();
+    half.resize(half.size() / 2);
+    State broken(half);
+    try {
+        memory::state(broken);
+        return 10;
+    } catch (const std::runtime_error&) {
+    }
     std::puts("memory tests passed");
 }

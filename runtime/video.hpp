@@ -3,6 +3,9 @@
 
 #include <cstdint>
 #include <string>
+#include <vector>
+
+class State;
 
 // A VGA card with VESA 1.2 modes. The game draws through the 64 KiB window at
 // A0000h; switching banks copies the window to and from video memory.
@@ -13,4 +16,7 @@ bool real_bios_call(std::uint32_t& eax, std::uint32_t& ebx, std::uint32_t& ecx, 
                     std::uint32_t buffer);
 bool read_port(std::uint32_t port, std::uint32_t& value);
 bool write_port(std::uint32_t port, std::uint32_t size, std::uint32_t value);
+// The picture on screen, made smaller: top-down rows, 24-bit.
+std::vector<std::uint8_t> thumbnail(int width, int height);
+void state(State& state);
 }

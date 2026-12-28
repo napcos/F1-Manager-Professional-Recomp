@@ -17,7 +17,42 @@ The converted game starts, plays its films with sound and plays a whole race wee
 | Window, mouse, keyboard | Working on Windows and Linux; keyboard barely tested |
 | Timer | Working |
 | Sound of films and effects | Working |
+| Menu with screen settings and saved games (F10) | Working, also during a race weekend and in the 3D view |
 | Music | To do. It is on audio tracks of the CD, which an ISO file cannot hold |
+
+## Menu
+
+Press **F10** at any time. The game stands still while the menu is open.
+
+- **Salva partita / Carica partita**: six places, in any screen of the game. These are separate from the game's own saves, which still work.
+- **Schermo**: window or full screen, size of the window, and the shape of the picture: widescreen (see below), the original 4:3, or stretched to fill the window. The game itself still draws 640x480.
+- **Filtro**, in the same place: how that picture is enlarged. *HD* removes the dots of the 256-colour palette and keeps edges sharp. *Morbido* only blends pixels, *Nessuno* shows them as squares.
+- **Trucchi**: cheats, for the team of the player whose turn it is.
+  - *Soldi*: type the exact amount of money you want, up to 999,999,999. The difference is booked under *Banca* in the balance sheet, which only lists what came in and went out during the season.
+  - *Sviluppo istantaneo*, *Produzione istantanea*: new designs and ordered parts are ready at once. An open list of orders shows it only when it is opened again.
+  - *Esperienza componenti*: every design always has all its experience points, also while you spend them in *ridisegna*. Such a design gets five stars.
+  - *Morale dei piloti*, *Morale dello staff*: motivation of the drivers, and motivation and happiness of the five departments, always at 100.
+- **Esci dal gioco**: with or without saving first.
+
+The cheats stay on until you turn them off, also after a restart. Development, experience and production go back to normal when the game's lists are nearly full (300 designs, 850 parts), because the game does not check for their end.
+
+The page **Schermo** also says what draws the window: Vulkan with the name of the graphics card, or the processor.
+
+Saves and settings are in `f1-data/menu` next to the program. A save holds the memory of the running program, so it only fits the same conversion of the game: a build with different hints in `hints/f1`, and on Windows any other build, may refuse it. Linux and Windows saves cannot be exchanged.
+
+## High-definition backgrounds
+
+With a file `f1-hd.dat` next to the program, the backgrounds appear in high definition and fill a wide screen. The game still draws its own picture: where that shows a known background, the large one is used instead, and what the game draws on it stays visible. Areas in the colour of the player's team keep changing with the team, films such as the milling machine in the factory have large frames, and the notification icons move to the corner of the wide screen. Screens that are not in the file look as before.
+
+The file holds graphics made from those of the game, so it is not in this repository and must not be published. `tools/hd/pack.py` makes it from a folder of pictures and describes that folder.
+
+## Drawing
+
+The window is drawn by the graphics card through Vulkan, on a thread of its own, so the game does not wait for it. The program finds the Vulkan library of the system when it starts and prints which card it uses. On Linux that needs the Vulkan driver of the card (on Arch Linux `vulkan-radeon`, `vulkan-intel` or `nvidia-utils`), and nothing more to build it.
+
+Without Vulkan, or when it stops working, the processor makes the same picture, which is much slower with the HD filter in a large window. `--no-vulkan` chooses that on purpose.
+
+`runtime/gpu.cpp` draws, with the shaders in `runtime/shaders`. They are compiled into `spirv.inc`, which is in the repository: run `runtime/shaders/compile.sh` after changing one. They do the same as `runtime/upscale.cpp` and `Scenery::blend`, which are for computers without Vulkan: keep both alike.
 
 ## How it works
 
@@ -29,6 +64,8 @@ The converted game starts, plays its films with sound and plays a whole race wee
 6. `attach-disc` adds the ISO to the end of the program, which makes it about 500 MB.
 
 The program reads the game files from its own copy of the disc and never changes it. Whatever the game writes goes to `f1-data` next to the program, and those files then take priority over the disc.
+
+The menu stops the game between two of its instructions, where all its registers are on its own stack. A saved game holds the game's memory and the state of the runtime at that moment, so it works in any screen. Everything it can point to must be at the same address when it is loaded: on Linux the linker puts those sections at fixed addresses.
 
 Converted code uses 32-bit addresses, some of them fixed: DOS memory at `80000h` and the VGA window at `A0000h`. The program is therefore linked at a low fixed address. On Windows it starts itself a second time when something already occupies that memory.
 
@@ -134,7 +171,7 @@ The result is `build-windows/f1.exe`. Copy that one file to the Windows PC; it n
 
 ### Options and tools
 
-`--trace` prints every DOS call. `--screenshot file.bmp` keeps saving the picture. `--record file.wav` saves the sound instead of playing it. With `--screenshot`, the game also runs where there is no desktop.
+`--no-vulkan` draws without the graphics card, and `--slow-vulkan` accepts a Vulkan driver that is itself a program, such as Mesa's llvmpipe, for tests. `--trace` prints every DOS call. `--screenshot file.bmp` keeps saving the picture. `--record file.wav` saves the sound instead of playing it. With `--screenshot`, the game also runs where there is no desktop.
 
 With `-DF1_TOOLS_ONLY=ON`, only the tools, the runtime and the tests are built, without an ISO. The tests convert, assemble, link and run a tiny DOS program made for the purpose, so they need no game file.
 
@@ -142,4 +179,4 @@ With `-DF1_TOOLS_ONLY=ON`, only the tools, the runtime and the tests are built, 
 
 ## Third-party code
 
-See `third_party/sr/README.md` for the origin and licenses of SR and udis86.
+See `third_party/sr/README.md` for the origin and licenses of SR and udis86, and `third_party/vulkan/README.md` for the Vulkan headers. The menu uses stb_truetype and the high-definition backgrounds use stb_image, both from [stb](https://github.com/nothings/stb) (public domain or MIT). The menu's font is [Barlow Condensed](https://github.com/jpt/barlow) (SIL Open Font License, in `third_party/barlow/OFL.txt`).

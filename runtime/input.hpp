@@ -1,6 +1,8 @@
 #pragma once
 #include "guest.hpp"
 
+class State;
+
 // The mouse, as the INT 33h driver reports it, and the keyboard controller.
 namespace input {
 bool mouse_call(Registers& r); // false when not handled
@@ -10,4 +12,6 @@ void press_key(unsigned scan_code, bool extended, bool down);
 bool read_port(std::uint32_t port, std::uint32_t& value);
 bool write_port(std::uint32_t port);
 void start();
+void release_all(); // as if every key and button were let go
+void state(State& state);
 }

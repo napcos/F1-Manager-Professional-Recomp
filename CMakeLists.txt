@@ -53,13 +53,23 @@ else()
     target_compile_options(guest_entry PRIVATE $<$<COMPILE_LANGUAGE:CXX>:-fno-pie;-Wall;-Wextra>)
     target_compile_options(guest_link INTERFACE $<$<COMPILE_LANGUAGE:CXX>:-fno-pie>)
     target_link_options(guest_link INTERFACE -no-pie -Wl,--no-warn-rwx-segments)
+    # Saved games only fit a program with the game at the same addresses.
+    # Changing these numbers makes existing saves unusable. Not done on
+    # Windows, which refuses programs with gaps between sections.
+    target_link_options(guest_link INTERFACE -Wl,--section-start=gentry=0x1000000
+        -Wl,--section-start=cseg01=0x1010000 -Wl,--section-start=cseg02=0x12f0000
+        -Wl,--section-start=dseg03=0x1300000 -Wl,--section-start=dseg02=0x1480000
+        -Wl,--section-start=garena=0x2000000)
 endif()
 
 # Stands in for DOS and the PC hardware. Always built, so CI compiles it.
-add_library(runtime OBJECT runtime/main.cpp runtime/divide.cpp runtime/dos.cpp runtime/drivers.cpp runtime/files.cpp runtime/input.cpp
-    runtime/memory.cpp runtime/sound.cpp runtime/video.cpp runtime/window.cpp
+add_library(runtime OBJECT runtime/main.cpp runtime/canvas.cpp runtime/cheats.cpp runtime/divide.cpp runtime/dos.cpp runtime/drivers.cpp
+    runtime/files.cpp runtime/gpu.cpp runtime/input.cpp runtime/memory.cpp runtime/menu.cpp runtime/scenery.cpp runtime/snapshot.cpp runtime/sound.cpp
+    runtime/upscale.cpp runtime/video.cpp runtime/window.cpp runtime/font.asm
     ${sr_asm}/asm_int.asm ${sr_asm}/asm_inout.asm)
-target_include_directories(runtime PRIVATE include runtime ${sr_asm})
+target_include_directories(runtime PRIVATE include runtime ${sr_asm} third_party/stb third_party/barlow third_party/vulkan)
+set_source_files_properties(runtime/font.asm PROPERTIES
+    OBJECT_DEPENDS "${PROJECT_SOURCE_DIR}/third_party/barlow/BarlowCondensed-SemiBold.ttf")
 if(NOT WIN32)
     target_link_libraries(runtime PRIVATE SDL2::SDL2)
 else()
@@ -68,6 +78,7 @@ endif()
 target_compile_features(runtime PRIVATE cxx_std_17)
 if(MSVC)
     target_compile_definitions(runtime PRIVATE _CRT_SECURE_NO_WARNINGS)
+    target_compile_options(runtime PRIVATE $<$<COMPILE_LANGUAGE:CXX>:/utf-8>)
 else()
     target_compile_options(runtime PRIVATE $<$<COMPILE_LANGUAGE:CXX>:-fno-pie;-Wall;-Wextra>)
 endif()
@@ -127,6 +138,17 @@ if(BUILD_TESTING)
     target_link_libraries(memory-tests PRIVATE guest_link)
     add_test(NAME memory-tests COMMAND memory-tests)
 
+    add_executable(upscale-tests tests/test_upscale.cpp runtime/upscale.cpp runtime/scenery.cpp)
+    target_include_directories(upscale-tests PRIVATE runtime third_party/stb)
+    target_compile_features(upscale-tests PRIVATE cxx_std_17)
+    target_link_libraries(upscale-tests PRIVATE Threads::Threads)
+    add_test(NAME upscale-tests COMMAND upscale-tests)
+
+    add_executable(scenery-tests tests/test_scenery.cpp runtime/scenery.cpp)
+    target_include_directories(scenery-tests PRIVATE runtime third_party/stb)
+    target_compile_features(scenery-tests PRIVATE cxx_std_17)
+    add_test(NAME scenery-tests COMMAND scenery-tests)
+
     add_executable(divide-tests tests/test_divide.cpp runtime/divide.cpp)
     target_include_directories(divide-tests PRIVATE runtime)
     target_compile_features(divide-tests PRIVATE cxx_std_17)
@@ -136,6 +158,11 @@ if(BUILD_TESTING)
     target_include_directories(stretch-tests PRIVATE runtime)
     target_compile_features(stretch-tests PRIVATE cxx_std_17)
     add_test(NAME stretch-tests COMMAND stretch-tests)
+
+    add_executable(cheats-tests tests/test_cheats.cpp runtime/cheats.cpp)
+    target_include_directories(cheats-tests PRIVATE runtime)
+    target_compile_features(cheats-tests PRIVATE cxx_std_17)
+    add_test(NAME cheats-tests COMMAND cheats-tests)
 
     # Convert, assemble, link and run a small DOS program.
     set(fixture "${CMAKE_CURRENT_BINARY_DIR}/fixture.exe")

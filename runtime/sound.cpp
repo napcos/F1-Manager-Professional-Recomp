@@ -2,6 +2,7 @@
 #include "guest.hpp"
 #include "interrupts.hpp"
 #include "memory.hpp"
+#include "state.hpp"
 
 #include <algorithm>
 #include <chrono>
@@ -335,6 +336,19 @@ bool sound::driver_call(std::uint16_t driver, Call& call) {
     }
     call.ax = 1;
     return true;
+}
+
+void sound::state(State& state) {
+    auto format = output_format;
+    state.values(shared_address, version_bytes_read, volume, format, playing, sent);
+    if (!state.loading()) return;
+    shared = shared_address ? guest_pointer<Shared>(shared_address) : nullptr;
+    if (playing && (!output || !(format == output_format))) {
+        output.reset();
+        output = open_output(format);
+    }
+    if (playing) output_format = format;
+    last_switch = Clock::now();
 }
 
 bool sound::read_port(std::uint32_t port, std::uint32_t& value) {

@@ -1,6 +1,9 @@
 #include "video.hpp"
 
+#include "cheats.hpp"
 #include "interrupts.hpp"
+#include "menu.hpp"
+#include "state.hpp"
 #include "window.hpp"
 
 #include <algorithm>
@@ -163,13 +166,16 @@ std::vector<std::uint8_t> picture() {
     std::vector<std::uint8_t> out(row * lines);
     if (blank) return out;
     const auto size = bytes_per_pixel(*mode);
+    std::uint8_t colours[256][3];
+    for (std::size_t i = 0; i < 256; ++i)
+        for (std::size_t c = 0; c < 3; ++c) colours[i][c] = static_cast<std::uint8_t>(palette[i * 3 + 2 - c] * 255 / 63);
     for (std::uint32_t y = 0; y < lines; ++y) {
         auto* to = &out[(lines - 1 - y) * row];
         for (std::uint32_t x = 0; x < mode->width; ++x, to += 3) {
             const auto at = (first_byte + y * pitch + x * size) % memory_size;
             if (size == 1) {
-                const auto* colour = &palette[memory[at] * 3];
-                for (int c = 0; c < 3; ++c) to[c] = static_cast<std::uint8_t>(colour[2 - c] * 255 / 63);
+                const auto* colour = colours[memory[at]];
+                to[0] = colour[0], to[1] = colour[1], to[2] = colour[2];
             } else {
                 const unsigned v = memory[at] | memory[at + 1] << 8;
                 const unsigned green = mode->bits == 16 ? (v >> 5 & 63) * 255 / 63 : (v >> 5 & 31) * 255 / 31;
@@ -200,12 +206,22 @@ void write_screenshot(const std::vector<std::uint8_t>& pixels) {
 
 void refresh() {
     const auto now = Clock::now();
-    if (!mode || now - last_refresh < std::chrono::milliseconds(16)) return;
+    if (!mode || now - last_refresh < ::window::refresh_time()) return;
     last_refresh = now;
     const bool save = !screenshot_path.empty() && now - last_screenshot >= std::chrono::milliseconds(500);
     if (!has_window && !save) return;
     const auto pixels = picture();
-    if (has_window) window::show(pixels.data(), mode->width, static_cast<int>(lines));
+    if (has_window) {
+        // For replacing backgrounds, which the game shows in this mode only.
+        std::vector<std::uint8_t> numbers;
+        if (mode->number == 0x101 && !blank) {
+            for (std::uint32_t y = 0; y < lines; ++y) {
+                const auto row = memory.begin() + (first_byte + y * pitch) % (memory_size - mode->width);
+                numbers.insert(numbers.end(), row, row + mode->width);
+            }
+        }
+        window::show(pixels.data(), mode->width, static_cast<int>(lines), numbers.empty() ? nullptr : numbers.data(), palette);
+    }
     if (!save) return;
     last_screenshot = now;
     write_screenshot(pixels);
@@ -219,6 +235,8 @@ void video::start(const std::string& screenshot, bool trace) {
     if (!has_window && screenshot.empty()) std::exit(1); // nobody would see the game
     interrupts::add_source([](interrupts::Call&) {
         window::handle_events();
+        menu::run_if_open();
+        cheats::keep();
         refresh();
         return false;
     });
@@ -289,6 +307,34 @@ bool video::real_bios_call(std::uint32_t& eax, std::uint32_t& ebx, std::uint32_t
         return done();
     }
     return false;
+}
+
+std::vector<std::uint8_t> video::thumbnail(int width, int height) {
+    std::vector<std::uint8_t> small(static_cast<std::size_t>(width * height * 3));
+    if (!mode) return small;
+    const auto full = picture();
+    const int from_width = mode->width, from_height = static_cast<int>(lines), row = (from_width * 3 + 3) & ~3;
+    for (int y = 0; y < height; ++y) {
+        const int top = y * from_height / height, bottom = std::max(top + 1, (y + 1) * from_height / height);
+        for (int x = 0; x < width; ++x) {
+            const int left = x * from_width / width, right = std::max(left + 1, (x + 1) * from_width / width);
+            for (int c = 0; c < 3; ++c) {
+                int sum = 0;
+                for (int v = top; v < bottom; ++v)
+                    for (int u = left; u < right; ++u) sum += full[static_cast<std::size_t>((from_height - 1 - v) * row + u * 3 + c)];
+                small[static_cast<std::size_t>((y * width + x) * 3 + c)] = static_cast<std::uint8_t>(sum / ((bottom - top) * (right - left)));
+            }
+        }
+    }
+    return small;
+}
+
+void video::state(State& state) {
+    std::uint32_t number = mode ? mode->number : 0;
+    state.values(number, bank, pitch, first_byte, lines, planar, sequencer, graphics, crtc, loaded, sequencer_index, graphics_index,
+                 crtc_index, palette, palette_read, palette_write, blank);
+    state.block(memory.data(), memory.size());
+    if (state.loading()) mode = number ? find_mode(number) : nullptr;
 }
 
 bool video::bios_call(Registers& r) { return real_bios_call(r.eax, r.ebx, r.ecx, r.edx, r.edi); }

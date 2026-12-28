@@ -1,6 +1,7 @@
 #include "memory.hpp"
 
 #include "guest.hpp"
+#include "state.hpp"
 
 #include <cstdio>
 #include <cstdlib>
@@ -18,10 +19,11 @@
 #include <sys/mman.h>
 #endif
 
+// In entry.asm, inside the executable image, which has a low address.
+extern "C" std::uint8_t guest_arena[];
+
 namespace {
 constexpr std::uint32_t page = 4096, paragraph = 16, capacity = 64u << 20;
-// Static storage is inside the executable image, which has a low address.
-alignas(page) std::uint8_t arena[capacity];
 
 constexpr std::uint32_t low_start = 0x80000, low_end = 0xa0000, window_end = 0xb0000;
 constexpr std::size_t low_size = window_end - low_start;
@@ -68,6 +70,21 @@ public:
         return best;
     }
 
+    // The blocks, and what is in the used ones if this is the only copy.
+    void state(State& state, bool contents) {
+        auto left = state.count(blocks_.size());
+        if (state.loading()) blocks_.clear();
+        auto it = blocks_.begin();
+        for (; left; --left) {
+            std::uint32_t address = 0;
+            Block block{};
+            if (!state.loading()) address = it->first, block = it->second, ++it;
+            state.values(address, block.size, block.used);
+            if (state.loading()) blocks_[address] = block;
+            if (contents && block.used) state.block(guest_pointer(address), block.size);
+        }
+    }
+
 private:
     struct Block {
         std::uint32_t size;
@@ -78,7 +95,7 @@ private:
 };
 
 Heap& extended() {
-    static Heap heap(guest_address(arena), capacity, page);
+    static Heap heap(guest_address(guest_arena), capacity, page);
     return heap;
 }
 Heap& conventional() {
@@ -129,6 +146,14 @@ bool memory::release(std::uint32_t address) { return extended().release(address)
 std::uint32_t memory::largest_free() { return extended().largest_free(); }
 std::uint32_t memory::allocate_low(std::uint32_t size) { return conventional().allocate(size); }
 bool memory::release_low(std::uint32_t address) { return conventional().release(address); }
+
+std::uint32_t memory::arena_address() { return guest_address(guest_arena); }
+
+void memory::state(State& state) {
+    extended().state(state, true);
+    conventional().state(state, false);
+    state.block(guest_pointer(low_start), low_size); // the VGA window included
+}
 
 void memory::map_low() {
     void* const wanted = guest_pointer<void>(low_start);

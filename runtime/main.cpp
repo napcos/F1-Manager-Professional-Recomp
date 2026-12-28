@@ -4,8 +4,11 @@
 #include "input.hpp"
 #include "interrupts.hpp"
 #include "memory.hpp"
+#include "menu.hpp"
+#include "snapshot.hpp"
 #include "sound.hpp"
 #include "video.hpp"
+#include "window.hpp"
 
 #include <cstdio>
 #include <cstring>
@@ -32,18 +35,23 @@ void set(std::uint32_t offset, T value) {
 
 // What the Watcom startup code finds out from DOS before it runs any C code.
 void prepare_c_runtime(const std::string& arguments) {
-    static char command_line[128], program[] = "C:\\F1.EXE", environment[] = "\0";
-    std::snprintf(command_line, sizeof command_line, "%s", arguments.c_str());
+    // In the game's memory, because the game keeps pointers to them.
+    const auto text = [](const std::string& s) {
+        const auto address = memory::allocate_low(static_cast<std::uint32_t>(s.size()) + 2); // the environment ends with two zeros
+        std::memcpy(guest_pointer(address), s.c_str(), s.size() + 1);
+        return address;
+    };
+    const auto command_line = text(arguments), program = text("C:\\F1.EXE"), environment = text("");
     const auto top = guest_address(&stack_start);
     set(0x11bec, top); // stack pointer on entry
     set(0x11bf0, top); // end of the program; the heap grows through DPMI
-    set(0x11bf4, guest_address(command_line));
-    set(0x11bf8, guest_address(program));
+    set(0x11bf4, command_line);
+    set(0x11bf8, program);
     set(0x11c00, top);
     set(0x11c04, top);
     set(0x11c1e, std::uint8_t{1}); // DOS/4G
     set(0x11c1f, std::uint8_t{0});
-    set(0x11c21, guest_address(environment));
+    set(0x11c21, environment);
     set(0x11c27, std::uint8_t{6}); // DOS 6.22
     set(0x11c28, std::uint8_t{22});
 }
@@ -67,13 +75,19 @@ int main(int argc, char** argv) {
         if (!std::strcmp(argv[i], "--trace")) trace = true;
         else if (!std::strcmp(argv[i], "--screenshot") && i + 1 < argc) screenshot = argv[++i];
         else if (!std::strcmp(argv[i], "--record") && i + 1 < argc) recording = argv[++i];
+        else if (!std::strcmp(argv[i], "--no-vulkan")) window::use_vulkan(window::Vulkan::off);
+        else if (!std::strcmp(argv[i], "--slow-vulkan")) window::use_vulkan(window::Vulkan::slow);
         else arguments += (arguments.empty() ? "" : " ") + std::string(argv[i]);
     }
     try {
         // Saved games and other files the game writes go next to the program.
-        Files files(program, program.parent_path() / "f1-data");
+        const auto data = program.parent_path() / "f1-data";
+        Files files(program, data);
+        snapshot::start(files);
         memory::map_low();
+        window::use_scenery(program.parent_path() / "f1-hd.dat");
         video::start(screenshot, trace);
+        menu::start(data / "menu");
         dos::start(files, trace);
         sound::start(files, recording);
         input::start();

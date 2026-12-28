@@ -1,9 +1,53 @@
 #pragma once
+#include <chrono>
 #include <cstdint>
+#include <filesystem>
+#include <string>
 
 // The window on the desktop, made with the Windows API or, elsewhere, SDL 2.
+// Sizes are in pixels of the monitor.
 namespace window {
+struct Size {
+    int width, height;
+};
+enum class Filter {
+    hd,     // see upscale.hpp
+    smooth, // blended pixels
+    none,   // square pixels
+};
+enum class Shape {
+    wide,      // the game's 4:3 picture, and scenery to the left and right of it
+    original,  // 4:3
+    stretched, // fills the window
+};
+struct Look {
+    bool fullscreen = false;
+    Size size{1280, 720}; // when not full screen
+    Shape shape = Shape::wide;
+    Filter filter = Filter::hd;
+};
+
+// High-definition backgrounds, see scenery.hpp. Without the file, or when it
+// cannot be used, the game looks as it always did.
+void use_scenery(const std::filesystem::path& file);
+bool has_scenery();
+// Vulkan draws with the graphics card, see gpu.hpp. Without it the processor
+// does. "slow" also accepts a Vulkan that is itself a program, for tests.
+enum class Vulkan { on, off, slow };
+void use_vulkan(Vulkan wanted); // before open
+std::string graphics_card();    // that draws, or empty
 bool open(); // false when that is not possible
-void show(const std::uint8_t* pixels, int width, int height); // bottom-up rows, 24-bit, 4-byte aligned
-void handle_events(); // passes keyboard and mouse to input
+void change(const Look& look);
+Size size();    // of the area to draw on
+Size monitor(); // zero when unknown
+// How often to call show. With Vulkan more often: it does not wait for the
+// drawing, and the game moves its pointer more than 100 times a second.
+std::chrono::milliseconds refresh_time();
+// Bottom-up rows, 24-bit, 4-byte aligned. In modes with 256 colours also the
+// numbers of the colours, top row first, and the palette, or null.
+void show(const std::uint8_t* pixels, int width, int height, const std::uint8_t* numbers, const std::uint8_t* palette);
+// Shows a picture in the middle, over the darkened game, and the system's
+// mouse pointer. Top-down rows of 0xffRRGGBB. Null takes it away.
+void show_panel(const std::uint32_t* pixels, int width, int height);
+void handle_events(); // passes keyboard and mouse to the menu and to input
 }

@@ -1,7 +1,126 @@
 #include "window.hpp"
 
-#ifdef _WIN32
+#include "gpu.hpp"
 #include "input.hpp"
+#include "upscale.hpp"
+
+#include <algorithm>
+#include <chrono>
+#include <cstdio>
+#include <exception>
+#include <memory>
+#include <string>
+
+namespace {
+std::shared_ptr<Scenery> scenery;
+std::filesystem::path scenery_file;
+// One of these draws. The second is for computers without Vulkan.
+std::unique_ptr<Gpu> gpu;
+std::unique_ptr<Upscaler> upscaler; // made when first needed; ends before the scenery
+window::Vulkan vulkan = window::Vulkan::on;
+window::Look look;
+Scenery::Pointer pointer;    // of the mouse
+bool buttons_count = true;   // whether presses go to the game
+
+// Above this height the system enlarges the rest of the way.
+constexpr int highest_enlarged = 1440;
+
+// How much of the scenery fits next to the game's picture, which is this wide
+// and has this much room on the left.
+int wing(int width, int room) {
+    if (!scenery || look.shape != window::Shape::wide || look.filter != window::Filter::hd) return 0;
+    return std::clamp(width * Scenery::wing / Scenery::game_width, 0, std::max(room, 0));
+}
+
+// The mouse at a place in the window, and the game's picture there.
+void place_mouse(int x, int y, int left, int top, int width, int height) {
+    if (width < 1 || height < 1) return;
+    x -= left, y -= top;
+    if (!wing(width, left)) {
+        pointer = {};
+        buttons_count = true;
+        return input::move_mouse(x, y, width, height);
+    }
+    const auto units = [](int at, int size, int count) { return at < 0 ? -1 - (-1 - at) * count / size : at * count / size; };
+    const auto spot = scenery->spot(units(x, width, Scenery::game_width), units(y, height, Scenery::game_height));
+    pointer = spot.pointer;
+    buttons_count = spot.buttons;
+    input::move_mouse(pointer.x, pointer.y, Scenery::game_width, Scenery::game_height);
+}
+
+// For a window of this size, with the game's picture there.
+void arrange(int window_width, int window_height, int left, int top, int width, int height) {
+    gpu->arrange({window_width, window_height, left, top, width, height, wing(width, left), static_cast<int>(look.filter)});
+}
+
+void open_scenery() {
+    try {
+        scenery = std::make_shared<Scenery>(scenery_file);
+    } catch (const std::exception& e) {
+        scenery = nullptr;
+        std::fprintf(stderr, "Cannot use %s: %s\n", scenery_file.string().c_str(), e.what());
+    }
+}
+
+// Starts drawing with Vulkan if that is possible.
+bool open_gpu(const Gpu::System& system) {
+    try {
+        gpu = std::make_unique<Gpu>(system, scenery, vulkan == window::Vulkan::slow);
+        std::fprintf(stderr, "Drawing with Vulkan on %s\n", gpu->name().c_str());
+        return true;
+    } catch (const std::exception& e) {
+        std::fprintf(stderr, "Drawing without Vulkan: %s\n", e.what());
+        return false;
+    }
+}
+
+// After a failure: once in a while it is worth another attempt, for example
+// when the computer was asleep.
+bool try_again() {
+    using Clock = std::chrono::steady_clock;
+    static Clock::time_point last;
+    const auto now = Clock::now();
+    const bool long_ago = last == Clock::time_point{} || now - last > std::chrono::minutes(1);
+    last = now;
+    return long_ago;
+}
+
+void close_gpu() {
+    gpu.reset();
+    if (scenery) open_scenery(); // that one was no longer complete
+}
+
+void press(bool right, bool down) {
+    if (buttons_count || !down) input::press_button(right, down);
+}
+
+void enlarge(const std::uint8_t* pixels, int width, int height, int to_width, int to_height, int room, const std::uint8_t* numbers,
+             const std::uint8_t* palette) {
+    int side = wing(to_width, room);
+    if (!upscaler) upscaler = std::make_unique<Upscaler>();
+    if (to_height > highest_enlarged) {
+        to_width = to_width * highest_enlarged / to_height;
+        side = side * highest_enlarged / to_height;
+        to_height = highest_enlarged;
+    }
+    const Upscaler::Indexed indexed{numbers, palette, pointer};
+    upscaler->submit(pixels, width, height, to_width, to_height, side, side ? scenery.get() : nullptr, numbers ? &indexed : nullptr);
+}
+}
+
+void window::use_scenery(const std::filesystem::path& file) {
+    std::error_code error;
+    if (!std::filesystem::exists(file, error)) return;
+    scenery_file = file;
+    open_scenery();
+}
+bool window::has_scenery() { return scenery != nullptr; }
+void window::use_vulkan(Vulkan wanted) { vulkan = wanted; }
+std::chrono::milliseconds window::refresh_time() { return std::chrono::milliseconds(gpu ? 7 : 16); }
+std::string window::graphics_card() { return gpu ? gpu->name() : ""; }
+
+#ifdef _WIN32
+#include "menu.hpp"
 #include "stretch.hpp"
 
 #define WIN32_LEAN_AND_MEAN
@@ -10,6 +129,11 @@
 #endif
 #include <windows.h>
 #include <windowsx.h>
+
+#define VK_USE_PLATFORM_WIN32_KHR
+#define VK_NO_PROTOTYPES
+#include <vulkan/vulkan_core.h>
+#include <vulkan/vulkan_win32.h>
 
 #include <algorithm>
 #include <condition_variable>
@@ -20,13 +144,21 @@
 
 namespace {
 HWND handle = nullptr;
+bool panel_open = false;
 
+// What the window shows.
 struct Picture {
-    std::vector<std::uint8_t> pixels;
+    std::vector<std::uint8_t> pixels; // as the game drew it
     int width = 0, height = 0;
+    std::vector<std::uint32_t> enlarged; // used instead when there is one
+    int enlarged_width = 0, enlarged_height = 0, wing = 0;
+    std::vector<std::uint32_t> panel; // in front
+    int panel_width = 0, panel_height = 0;
+    window::Look look;
 };
 
-// What the game's thread hands to the one that paints.
+// What the game's thread hands to the one that paints. Only the game's thread
+// writes the picture, so it needs the lock for that alone.
 struct Shared {
     std::mutex mutex;
     std::condition_variable changed;
@@ -34,11 +166,15 @@ struct Shared {
     bool repaint = false;
 };
 Shared& shared = *new Shared; // never destroyed: the painter runs until the program ends
+std::vector<std::uint8_t> bright_pixels; // while the panel is open, the originals
+std::vector<std::uint32_t> bright_enlarged;
+WINDOWPLACEMENT placement{};
 
-// The picture keeps the 4:3 shape of the monitors of the time.
-RECT target() {
+// The picture normally keeps the 4:3 shape of the monitors of the time.
+RECT target(window::Shape shape) {
     RECT client;
     GetClientRect(handle, &client);
+    if (shape == window::Shape::stretched) return client;
     const int width = std::min<int>(client.right, client.bottom * 4 / 3), height = width * 3 / 4;
     const int left = (client.right - width) / 2, top = (client.bottom - height) / 2;
     return {left, top, left + width, top + height};
@@ -48,7 +184,11 @@ void paint(HDC dc, const Picture& picture) {
     static Stretcher stretcher;
     RECT client;
     GetClientRect(handle, &client);
-    const RECT to = target();
+    RECT to = target(picture.look.shape);
+    if (!picture.enlarged.empty() && picture.wing) {
+        const int side = (to.right - to.left) * picture.wing / (picture.enlarged_width - 2 * picture.wing);
+        to.left -= side, to.right += side;
+    }
     const auto black = static_cast<HBRUSH>(GetStockObject(BLACK_BRUSH));
     const int width = to.right - to.left, height = to.bottom - to.top;
     if (picture.pixels.empty() || width <= 0 || height <= 0) {
@@ -58,15 +198,47 @@ void paint(HDC dc, const Picture& picture) {
     const RECT bars[] = {{0, 0, client.right, to.top}, {0, to.bottom, client.right, client.bottom},
                          {0, to.top, to.left, to.bottom}, {to.right, to.top, client.right, to.bottom}};
     for (const auto& bar : bars) FillRect(dc, &bar, black);
-    const auto& pixels = stretcher.run(picture.pixels.data(), picture.width, picture.height, width, height);
     BITMAPINFO info{};
     info.bmiHeader.biSize = sizeof info.bmiHeader;
     info.bmiHeader.biWidth = width;
     info.bmiHeader.biHeight = height;
     info.bmiHeader.biPlanes = 1;
     info.bmiHeader.biBitCount = 32;
+    if (!picture.enlarged.empty() || picture.look.filter == window::Filter::none) {
+        const bool small = picture.enlarged.empty();
+        info.bmiHeader.biWidth = small ? picture.width : picture.enlarged_width;
+        info.bmiHeader.biHeight = small ? picture.height : picture.enlarged_height;
+        info.bmiHeader.biBitCount = small ? 24 : 32;
+        const void* pixels = small ? static_cast<const void*>(picture.pixels.data()) : picture.enlarged.data();
+        if (width == info.bmiHeader.biWidth && height == info.bmiHeader.biHeight) {
+            SetDIBitsToDevice(dc, to.left, to.top, static_cast<DWORD>(width), static_cast<DWORD>(height), 0, 0, 0, static_cast<UINT>(height), pixels,
+                              &info, DIB_RGB_COLORS);
+            return;
+        }
+        SetStretchBltMode(dc, small ? COLORONCOLOR : HALFTONE);
+        SetBrushOrgEx(dc, 0, 0, nullptr);
+        StretchDIBits(dc, to.left, to.top, width, height, 0, 0, info.bmiHeader.biWidth, info.bmiHeader.biHeight, pixels, &info, DIB_RGB_COLORS, SRCCOPY);
+        return;
+    }
+    const auto& pixels = stretcher.run(picture.pixels.data(), picture.width, picture.height, width, height);
     SetDIBitsToDevice(dc, to.left, to.top, static_cast<DWORD>(width), static_cast<DWORD>(height), 0, 0, 0, static_cast<UINT>(height),
                       pixels.data(), &info, DIB_RGB_COLORS);
+}
+
+void paint_panel(HDC dc, const Picture& picture) {
+    const auto& panel = picture.panel;
+    const int panel_width = picture.panel_width, panel_height = picture.panel_height;
+    if (panel.empty()) return;
+    RECT client;
+    GetClientRect(handle, &client);
+    BITMAPINFO info{};
+    info.bmiHeader.biSize = sizeof info.bmiHeader;
+    info.bmiHeader.biWidth = panel_width;
+    info.bmiHeader.biHeight = -panel_height; // top-down
+    info.bmiHeader.biPlanes = 1;
+    info.bmiHeader.biBitCount = 32;
+    SetDIBitsToDevice(dc, (client.right - panel_width) / 2, (client.bottom - panel_height) / 2, static_cast<DWORD>(panel_width),
+                      static_cast<DWORD>(panel_height), 0, 0, 0, static_cast<UINT>(panel_height), panel.data(), &info, DIB_RGB_COLORS);
 }
 
 // A thread of its own, so that a slow window system does not slow the game
@@ -82,11 +254,47 @@ void paint_pictures() {
         }
         const HDC dc = GetDC(handle);
         paint(dc, picture);
+        paint_panel(dc, picture);
         ReleaseDC(handle, dc);
     }
 }
 
+// Tells Vulkan the size of the window and where the picture goes.
+void arrange() {
+    RECT client;
+    GetClientRect(handle, &client);
+    const RECT to = target(look.shape);
+    arrange(client.right, client.bottom, to.left, to.top, to.right - to.left, to.bottom - to.top);
+}
+
+bool try_vulkan() {
+    if (vulkan == window::Vulkan::off) return false;
+    const HMODULE library = LoadLibraryExW(L"vulkan-1.dll", nullptr, LOAD_LIBRARY_SEARCH_SYSTEM32);
+    const auto get = library ? reinterpret_cast<PFN_vkGetInstanceProcAddr>(reinterpret_cast<void*>(GetProcAddress(library, "vkGetInstanceProcAddr"))) : nullptr;
+    if (!get) {
+        std::fprintf(stderr, "Drawing without Vulkan: it is not installed\n");
+        return false;
+    }
+    const auto surface = [get](void* instance) {
+        VkWin32SurfaceCreateInfoKHR info{};
+        info.sType = VK_STRUCTURE_TYPE_WIN32_SURFACE_CREATE_INFO_KHR;
+        info.hinstance = GetModuleHandleW(nullptr);
+        info.hwnd = handle;
+        const auto create = reinterpret_cast<PFN_vkCreateWin32SurfaceKHR>(get(static_cast<VkInstance>(instance), "vkCreateWin32SurfaceKHR"));
+        VkSurfaceKHR made = VK_NULL_HANDLE;
+        if (!create || create(static_cast<VkInstance>(instance), &info, nullptr, &made) != VK_SUCCESS) return std::uint64_t{0};
+        return reinterpret_cast<std::uint64_t>(made);
+    };
+    if (!open_gpu({reinterpret_cast<void*>(get), {VK_KHR_SURFACE_EXTENSION_NAME, VK_KHR_WIN32_SURFACE_EXTENSION_NAME}, surface})) return false;
+    arrange();
+    return true;
+}
+
 void repaint() {
+    if (gpu) {
+        arrange();
+        return gpu->repaint();
+    }
     {
         const std::lock_guard lock(shared.mutex);
         shared.repaint = true;
@@ -106,31 +314,36 @@ LRESULT CALLBACK procedure(HWND w, UINT message, WPARAM wide, LPARAM value) {
         return 0;
     case WM_SETCURSOR:
         if (LOWORD(value) != HTCLIENT) break;
-        SetCursor(nullptr); // the game draws its own
+        SetCursor(panel_open ? LoadCursor(nullptr, IDC_ARROW) : nullptr); // the game draws its own
         return TRUE;
     case WM_MOUSEMOVE: {
-        const RECT to = target();
-        if (to.right > to.left && to.bottom > to.top)
-            input::move_mouse(GET_X_LPARAM(value) - to.left, GET_Y_LPARAM(value) - to.top, to.right - to.left, to.bottom - to.top);
+        if (menu::take_mouse(GET_X_LPARAM(value), GET_Y_LPARAM(value))) return 0;
+        const RECT to = target(look.shape);
+        place_mouse(GET_X_LPARAM(value), GET_Y_LPARAM(value), to.left, to.top, to.right - to.left, to.bottom - to.top);
         return 0;
     }
     case WM_LBUTTONDOWN: case WM_LBUTTONUP: case WM_RBUTTONDOWN: case WM_RBUTTONUP: {
         const bool down = message == WM_LBUTTONDOWN || message == WM_RBUTTONDOWN;
         if (down) SetCapture(w);
         else ReleaseCapture();
-        input::press_button(message == WM_RBUTTONDOWN || message == WM_RBUTTONUP, down);
+        const bool right = message == WM_RBUTTONDOWN || message == WM_RBUTTONUP;
+        if (!menu::take_button(right, down, GET_X_LPARAM(value), GET_Y_LPARAM(value))) press(right, down);
         return 0;
     }
-    case WM_KEYDOWN: case WM_KEYUP: case WM_SYSKEYDOWN: case WM_SYSKEYUP:
+    case WM_KEYDOWN: case WM_KEYUP: case WM_SYSKEYDOWN: case WM_SYSKEYUP: {
         if (message == WM_SYSKEYDOWN && wide == VK_F4) break;
-        input::press_key(value >> 16 & 0x7f, value >> 24 & 1, !(value >> 31 & 1));
+        const unsigned scan_code = value >> 16 & 0x7f;
+        const bool extended = value >> 24 & 1, down = !(value >> 31 & 1);
+        if (!menu::take_key(scan_code, extended, down)) input::press_key(scan_code, extended, down);
         return 0;
+    }
     }
     return DefWindowProcW(w, message, wide, value);
 }
 }
 
 bool window::open() {
+    SetProcessDPIAware(); // or Windows enlarges the finished picture and blurs it
     WNDCLASSW type{};
     type.style = CS_HREDRAW | CS_VREDRAW; // a new size moves the whole picture
     type.lpfnWndProc = procedure;
@@ -138,27 +351,133 @@ bool window::open() {
     type.hCursor = LoadCursor(nullptr, IDC_ARROW);
     type.lpszClassName = L"F1ManagerProfessional";
     RegisterClassW(&type);
-    RECT size{0, 0, 960, 720};
+    RECT size{0, 0, look.size.width, look.size.height};
     AdjustWindowRect(&size, WS_OVERLAPPEDWINDOW, FALSE);
-    handle = CreateWindowW(type.lpszClassName, L"F1 Manager Professional", WS_OVERLAPPEDWINDOW | WS_VISIBLE, CW_USEDEFAULT,
+    handle = CreateWindowW(type.lpszClassName, L"F1 Manager Professional (F10: menu)", WS_OVERLAPPEDWINDOW | WS_VISIBLE, CW_USEDEFAULT,
                            CW_USEDEFAULT, size.right - size.left, size.bottom - size.top, nullptr, nullptr, type.hInstance, nullptr);
-    if (handle) std::thread(paint_pictures).detach();
+    if (handle && !try_vulkan()) std::thread(paint_pictures).detach();
     return handle != nullptr;
 }
 
-void window::show(const std::uint8_t* pixels, int width, int height) {
+void window::change(const Look& wanted) {
     if (!handle) return;
-    const std::size_t size = static_cast<std::size_t>((width * 3 + 3) & ~3) * static_cast<std::size_t>(height);
+    const bool was_fullscreen = look.fullscreen;
+    look = wanted;
+    if (look.filter != Filter::hd) upscaler.reset();
     {
-        // Only the game's thread writes the picture, so reading it here needs no lock.
+        const std::lock_guard lock(shared.mutex);
+        shared.picture.look = look;
+        if (look.filter != Filter::hd) {
+            shared.picture.enlarged.clear();
+            bright_enlarged.clear();
+        }
+    }
+    const HWND over = HWND_TOP;
+    if (look.fullscreen) {
+        if (was_fullscreen) {
+            repaint();
+            return;
+        }
+        placement.length = sizeof placement;
+        GetWindowPlacement(handle, &placement);
+        MONITORINFO info{};
+        info.cbSize = sizeof info;
+        GetMonitorInfoW(MonitorFromWindow(handle, MONITOR_DEFAULTTONEAREST), &info);
+        const RECT& all = info.rcMonitor;
+        SetWindowLongPtrW(handle, GWL_STYLE, WS_POPUP | WS_VISIBLE);
+        SetWindowPos(handle, over, all.left, all.top, all.right - all.left, all.bottom - all.top, SWP_FRAMECHANGED);
+        return;
+    }
+    SetWindowLongPtrW(handle, GWL_STYLE, WS_OVERLAPPEDWINDOW | WS_VISIBLE);
+    if (was_fullscreen) SetWindowPlacement(handle, &placement);
+    if (IsZoomed(handle)) ShowWindow(handle, SW_RESTORE);
+    RECT size{0, 0, look.size.width, look.size.height};
+    AdjustWindowRect(&size, WS_OVERLAPPEDWINDOW, FALSE);
+    const int width = size.right - size.left, height = size.bottom - size.top;
+    MONITORINFO info{};
+    info.cbSize = sizeof info;
+    GetMonitorInfoW(MonitorFromWindow(handle, MONITOR_DEFAULTTONEAREST), &info);
+    const RECT& free = info.rcWork;
+    SetWindowPos(handle, over, std::max(free.left, (free.left + free.right - width) / 2), std::max(free.top, (free.top + free.bottom - height) / 2),
+                 width, height, SWP_FRAMECHANGED);
+    repaint();
+}
+
+window::Size window::size() {
+    RECT client{};
+    if (handle) GetClientRect(handle, &client);
+    return {client.right, client.bottom};
+}
+
+window::Size window::monitor() {
+    MONITORINFO info{};
+    info.cbSize = sizeof info;
+    if (!handle || !GetMonitorInfoW(MonitorFromWindow(handle, MONITOR_DEFAULTTONEAREST), &info)) return {0, 0};
+    return {info.rcMonitor.right - info.rcMonitor.left, info.rcMonitor.bottom - info.rcMonitor.top};
+}
+
+void window::show_panel(const std::uint32_t* pixels, int width, int height) {
+    if (!handle) return;
+    panel_open = pixels != nullptr;
+    if (gpu) {
+        gpu->show_panel(pixels, width, height);
+    } else {
+        const std::lock_guard lock(shared.mutex);
         auto& picture = shared.picture;
-        if (picture.width == width && picture.height == height && std::equal(pixels, pixels + size, picture.pixels.begin())) return;
+        if (pixels && picture.panel.empty()) {
+            bright_pixels = picture.pixels;
+            bright_enlarged = picture.enlarged;
+            for (auto& value : picture.pixels) value /= 3;
+            for (auto& value : picture.enlarged) value = (value >> 2 & 0x3f3f3f) + (value >> 4 & 0x0f0f0f);
+        } else if (!pixels && !picture.panel.empty()) {
+            picture.pixels.swap(bright_pixels);
+            picture.enlarged.swap(bright_enlarged);
+        }
+        if (pixels) picture.panel.assign(pixels, pixels + static_cast<std::size_t>(width) * static_cast<std::size_t>(height));
+        else picture.panel.clear();
+        picture.panel_width = width;
+        picture.panel_height = height;
+    }
+    SetCursor(panel_open ? LoadCursor(nullptr, IDC_ARROW) : nullptr);
+    repaint();
+}
+
+void window::show(const std::uint8_t* pixels, int width, int height, const std::uint8_t* numbers, const std::uint8_t* palette) {
+    if (!handle) return;
+    if (gpu && gpu->failed()) {
+        close_gpu();
+        if (!try_again() || !try_vulkan()) std::thread(paint_pictures).detach();
+    }
+    if (gpu) {
+        arrange();
+        return gpu->show(pixels, width, height, numbers, palette, pointer);
+    }
+    const std::size_t size = static_cast<std::size_t>((width * 3 + 3) & ~3) * static_cast<std::size_t>(height);
+    auto& picture = shared.picture;
+    bool changed = false;
+    if (picture.width != width || picture.height != height || picture.pixels.size() != size || !std::equal(pixels, pixels + size, picture.pixels.begin())) {
         const std::lock_guard lock(shared.mutex);
         picture.pixels.assign(pixels, pixels + size);
         picture.width = width;
         picture.height = height;
+        changed = true;
     }
-    repaint();
+    if (look.filter == Filter::hd) {
+        // Finished pictures come later, and also change with the mouse.
+        const RECT to = target(look.shape);
+        enlarge(pixels, width, height, to.right - to.left, to.bottom - to.top, to.left, numbers, palette);
+        changed = upscaler->collect([&picture](const Upscaler::Result& r) {
+            const std::lock_guard lock(shared.mutex);
+            const auto row = static_cast<std::size_t>(r.width);
+            const bool all = picture.enlarged_width != r.width || picture.enlarged_height != r.height || picture.enlarged.empty();
+            picture.enlarged.resize(row * static_cast<std::size_t>(r.height));
+            picture.enlarged_width = r.width, picture.enlarged_height = r.height, picture.wing = r.wing;
+            const auto first = all ? 0 : row * static_cast<std::size_t>(r.first_row);
+            const auto last = row * static_cast<std::size_t>(all ? r.height : r.last_row);
+            std::copy(r.pixels + first, r.pixels + last, picture.enlarged.begin() + static_cast<std::ptrdiff_t>(first));
+        });
+    }
+    if (changed) repaint();
 }
 
 void window::handle_events() {
@@ -166,21 +485,26 @@ void window::handle_events() {
     while (PeekMessageW(&message, nullptr, 0, 0, PM_REMOVE)) DispatchMessageW(&message);
 }
 #else
-#include "input.hpp"
+#include "menu.hpp"
 
 #include <SDL.h>
+#include <SDL_vulkan.h>
 #include <xmmintrin.h>
 
 #include <algorithm>
 #include <cstdio>
 #include <cstdlib>
 #include <string>
+#include <vector>
 
 namespace {
 SDL_Window* handle = nullptr;
 SDL_Renderer* renderer = nullptr;
 SDL_Texture* texture = nullptr;
+SDL_Texture* panel = nullptr;
 int texture_width = 0, texture_height = 0;
+int texture_wing = 0;
+Uint32 texture_format = 0;
 
 // SDL and the graphics driver may use the floating-point unit, whose stack and
 // settings belong to the converted code that this interrupts.
@@ -198,22 +522,60 @@ private:
     alignas(16) unsigned char state_[512];
 };
 
-// The picture keeps the 4:3 shape of the monitors of the time.
+// The picture normally keeps the 4:3 shape of the monitors of the time.
 SDL_Rect target(int window_width, int window_height) {
+    if (look.shape == window::Shape::stretched) return {0, 0, window_width, window_height};
     const int width = std::min(window_width, window_height * 4 / 3), height = width * 3 / 4;
     return {(window_width - width) / 2, (window_height - height) / 2, width, height};
 }
 
+// In pixels, of which there can be more than SDL's units for the window.
+window::Size drawable() {
+    window::Size size{0, 0};
+    if (gpu) SDL_Vulkan_GetDrawableSize(handle, &size.width, &size.height);
+    else if (renderer) SDL_GetRendererOutputSize(renderer, &size.width, &size.height);
+    return size;
+}
+
+bool usable() { return gpu || renderer; }
+
 void paint() {
-    int width = 0, height = 0;
-    SDL_GetRendererOutputSize(renderer, &width, &height);
+    const auto [width, height] = drawable();
+    if (gpu) {
+        const auto to = target(width, height);
+        arrange(width, height, to.x, to.y, to.w, to.h);
+        return gpu->repaint();
+    }
     SDL_SetRenderDrawColor(renderer, 0, 0, 0, 255);
     SDL_RenderClear(renderer);
     if (texture) {
-        const auto to = target(width, height);
+        auto to = target(width, height);
+        if (texture_wing) {
+            const int side = to.w * texture_wing / (texture_width - 2 * texture_wing);
+            to.x -= side, to.w += 2 * side;
+        }
+        const Uint8 light = panel ? 85 : 255;
+        SDL_SetTextureColorMod(texture, light, light, light);
+        SDL_SetTextureScaleMode(texture, look.filter == window::Filter::none ? SDL_ScaleModeNearest : SDL_ScaleModeLinear);
         SDL_RenderCopyEx(renderer, texture, nullptr, &to, 0, nullptr, SDL_FLIP_VERTICAL);
     }
+    if (panel) {
+        SDL_Rect to{};
+        SDL_QueryTexture(panel, nullptr, nullptr, &to.w, &to.h);
+        to.x = (width - to.w) / 2;
+        to.y = (height - to.h) / 2;
+        SDL_RenderCopy(renderer, panel, nullptr, &to);
+    }
     SDL_RenderPresent(renderer);
+}
+
+void need_texture(int width, int height, Uint32 format) {
+    if (texture && width == texture_width && height == texture_height && format == texture_format) return;
+    if (texture) SDL_DestroyTexture(texture);
+    texture = SDL_CreateTexture(renderer, format, SDL_TEXTUREACCESS_STREAMING, width, height);
+    texture_width = width;
+    texture_height = height;
+    texture_format = format;
 }
 
 struct Key {
@@ -279,11 +641,54 @@ Key pc_key(SDL_Scancode code) {
     }
 }
 
+// SDL gives the mouse in units of the desktop, which can be larger than pixels.
+SDL_Point in_pixels(int x, int y) {
+    int width = 0, height = 0;
+    SDL_GetWindowSize(handle, &width, &height);
+    const auto [wide, high] = drawable();
+    return {x * wide / std::max(width, 1), y * high / std::max(height, 1)};
+}
+
 void move_mouse(int x, int y) {
     int width = 0, height = 0;
     SDL_GetWindowSize(handle, &width, &height);
     const auto to = target(width, height);
-    if (to.w > 0 && to.h > 0) input::move_mouse(x - to.x, y - to.y, to.w, to.h);
+    place_mouse(x, y, to.x, to.y, to.w, to.h);
+}
+
+bool make_window(Uint32 more) {
+    handle = SDL_CreateWindow("F1 Manager Professional (F10: menu)", SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED, look.size.width, look.size.height,
+                              SDL_WINDOW_RESIZABLE | SDL_WINDOW_ALLOW_HIGHDPI | (look.fullscreen ? SDL_WINDOW_FULLSCREEN_DESKTOP : 0) | more);
+    return handle != nullptr;
+}
+
+// A window made for Vulkan is of no use without it, and the other way round.
+bool try_vulkan() {
+    if (vulkan == window::Vulkan::off) return false;
+    if (!make_window(SDL_WINDOW_VULKAN)) {
+        std::fprintf(stderr, "Drawing without Vulkan: %s\n", SDL_GetError());
+        return false;
+    }
+    unsigned count = 0;
+    SDL_Vulkan_GetInstanceExtensions(handle, &count, nullptr);
+    std::vector<const char*> names(count);
+    SDL_Vulkan_GetInstanceExtensions(handle, &count, names.data());
+    const auto surface = [](void* instance) {
+        VkSurfaceKHR made{};
+        if (!SDL_Vulkan_CreateSurface(handle, static_cast<VkInstance>(instance), &made)) return std::uint64_t{0};
+        return reinterpret_cast<std::uint64_t>(made);
+    };
+    if (open_gpu({SDL_Vulkan_GetVkGetInstanceProcAddr(), {names.begin(), names.end()}, surface})) return true;
+    SDL_DestroyWindow(handle);
+    handle = nullptr;
+    return false;
+}
+
+bool open_renderer() {
+    // Without vertical sync: waiting for the monitor would hold up the game's timer.
+    if (make_window(0)) renderer = SDL_CreateRenderer(handle, -1, 0);
+    if (!renderer) std::fprintf(stderr, "Cannot open a window: %s\n", SDL_GetError());
+    return renderer != nullptr;
 }
 }
 
@@ -297,12 +702,8 @@ bool window::open() {
             std::fprintf(stderr, "Cannot open a window: no desktop found\n");
             return false;
         }
-        handle = SDL_CreateWindow("F1 Manager Professional", SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED, 960, 720,
-                                  SDL_WINDOW_RESIZABLE | SDL_WINDOW_ALLOW_HIGHDPI);
-        // Without vertical sync: waiting for the monitor would hold up the game's timer.
-        if (handle) renderer = SDL_CreateRenderer(handle, -1, 0);
-    }
-    if (!renderer) {
+        if (!try_vulkan() && !open_renderer()) return false;
+    } else {
         std::fprintf(stderr, "Cannot open a window: %s\n", SDL_GetError());
         return false;
     }
@@ -312,21 +713,91 @@ bool window::open() {
     return true;
 }
 
-void window::show(const std::uint8_t* pixels, int width, int height) {
-    if (!renderer) return;
+void window::change(const Look& wanted) {
+    if (!usable()) return;
     const KeepFloatingPoint keep;
-    if (!texture || width != texture_width || height != texture_height) {
-        if (texture) SDL_DestroyTexture(texture);
-        texture = SDL_CreateTexture(renderer, SDL_PIXELFORMAT_BGR24, SDL_TEXTUREACCESS_STREAMING, width, height);
-        texture_width = width;
-        texture_height = height;
+    const bool was_fullscreen = look.fullscreen;
+    look = wanted;
+    if (look.filter != Filter::hd) upscaler.reset();
+    if (look.fullscreen != was_fullscreen) SDL_SetWindowFullscreen(handle, look.fullscreen ? SDL_WINDOW_FULLSCREEN_DESKTOP : 0);
+    if (!look.fullscreen) {
+        if (SDL_GetWindowFlags(handle) & SDL_WINDOW_MAXIMIZED) SDL_RestoreWindow(handle);
+        int width = 0, height = 0;
+        SDL_GetWindowSize(handle, &width, &height);
+        const auto [wide, high] = drawable();
+        SDL_SetWindowSize(handle, look.size.width * width / std::max(wide, 1), look.size.height * height / std::max(high, 1));
+        SDL_SetWindowPosition(handle, SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED);
     }
+    paint();
+}
+
+window::Size window::size() {
+    const KeepFloatingPoint keep;
+    return drawable();
+}
+
+window::Size window::monitor() {
+    const KeepFloatingPoint keep;
+    SDL_DisplayMode mode{};
+    if (!usable() || SDL_GetDesktopDisplayMode(std::max(SDL_GetWindowDisplayIndex(handle), 0), &mode) != 0) return {0, 0};
+    // Whether this is in pixels depends on the desktop. Offering a size too many is better than one too few.
+    const auto scaled = in_pixels(mode.w, mode.h);
+    return {std::max(mode.w, scaled.x), std::max(mode.h, scaled.y)};
+}
+
+void window::show_panel(const std::uint32_t* pixels, int width, int height) {
+    if (!usable()) return;
+    const KeepFloatingPoint keep;
+    if (gpu) gpu->show_panel(pixels, width, height);
+    if (panel) SDL_DestroyTexture(panel);
+    panel = nullptr;
+    if (pixels && !gpu) {
+        panel = SDL_CreateTexture(renderer, SDL_PIXELFORMAT_ARGB8888, SDL_TEXTUREACCESS_STATIC, width, height);
+        if (panel) SDL_UpdateTexture(panel, nullptr, pixels, width * 4);
+    }
+    SDL_ShowCursor(pixels ? SDL_ENABLE : SDL_DISABLE);
+    paint();
+}
+
+void window::show(const std::uint8_t* pixels, int width, int height, const std::uint8_t* numbers, const std::uint8_t* palette) {
+    if (!usable()) return;
+    const KeepFloatingPoint keep;
+    if (gpu && gpu->failed()) {
+        close_gpu();
+        SDL_DestroyWindow(handle);
+        handle = nullptr;
+        if ((!try_again() || !try_vulkan()) && !open_renderer()) std::exit(1);
+        paint();
+    }
+    if (gpu) {
+        const auto [wide, high] = drawable();
+        const auto to = target(wide, high);
+        arrange(wide, high, to.x, to.y, to.w, to.h);
+        return gpu->show(pixels, width, height, numbers, palette, pointer);
+    }
+    if (look.filter == Filter::hd) {
+        int wide = 0, high = 0;
+        SDL_GetRendererOutputSize(renderer, &wide, &high);
+        const auto to = target(wide, high);
+        enlarge(pixels, width, height, to.w, to.h, to.x, numbers, palette);
+        const bool any = upscaler->collect([](const Upscaler::Result& r) {
+            const bool all = !texture || texture_width != r.width || texture_height != r.height || texture_format != SDL_PIXELFORMAT_RGB888;
+            need_texture(r.width, r.height, SDL_PIXELFORMAT_RGB888);
+            texture_wing = r.wing;
+            const SDL_Rect rows{0, all ? 0 : r.first_row, r.width, all ? r.height : r.last_row - r.first_row};
+            SDL_UpdateTexture(texture, &rows, r.pixels + static_cast<std::ptrdiff_t>(rows.y) * r.width, r.width * 4);
+        });
+        if (any) paint();
+        return;
+    }
+    need_texture(width, height, SDL_PIXELFORMAT_BGR24);
+    texture_wing = 0;
     SDL_UpdateTexture(texture, nullptr, pixels, (width * 3 + 3) & ~3);
     paint();
 }
 
 void window::handle_events() {
-    if (!renderer) return;
+    if (!usable()) return;
     const KeepFloatingPoint keep;
     SDL_Event event;
     while (SDL_PollEvent(&event)) {
@@ -337,15 +808,23 @@ void window::handle_events() {
             if (event.window.event == SDL_WINDOWEVENT_EXPOSED || event.window.event == SDL_WINDOWEVENT_SIZE_CHANGED) paint();
             break;
         case SDL_MOUSEMOTION:
-            move_mouse(event.motion.x, event.motion.y);
+            if (const auto at = in_pixels(event.motion.x, event.motion.y); !menu::take_mouse(at.x, at.y)) move_mouse(event.motion.x, event.motion.y);
             break;
         case SDL_MOUSEBUTTONDOWN: case SDL_MOUSEBUTTONUP:
             if (event.button.button != SDL_BUTTON_LEFT && event.button.button != SDL_BUTTON_RIGHT) break;
-            move_mouse(event.button.x, event.button.y);
-            input::press_button(event.button.button == SDL_BUTTON_RIGHT, event.type == SDL_MOUSEBUTTONDOWN);
+            {
+                const bool right = event.button.button == SDL_BUTTON_RIGHT, down = event.type == SDL_MOUSEBUTTONDOWN;
+                const auto at = in_pixels(event.button.x, event.button.y);
+                if (menu::take_button(right, down, at.x, at.y)) break;
+                move_mouse(event.button.x, event.button.y);
+                press(right, down);
+            }
             break;
         case SDL_KEYDOWN: case SDL_KEYUP:
-            if (const auto key = pc_key(event.key.keysym.scancode); key.code) input::press_key(key.code, key.extended, event.type == SDL_KEYDOWN);
+            if (const auto key = pc_key(event.key.keysym.scancode); key.code) {
+                const bool down = event.type == SDL_KEYDOWN;
+                if (!menu::take_key(key.code, key.extended, down)) input::press_key(key.code, key.extended, down);
+            }
             break;
         }
     }
