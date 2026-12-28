@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.20)
-project(F1ManagerRecomp VERSION 0.5.1 LANGUAGES C CXX)
+project(F1ManagerRecomp VERSION 0.6.0 LANGUAGES C CXX)
 
 if(NOT CMAKE_SIZEOF_VOID_P EQUAL 8)
     message(FATAL_ERROR "A 64-bit x86 compiler is required.")
