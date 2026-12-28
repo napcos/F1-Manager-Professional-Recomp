@@ -194,7 +194,9 @@ if(BUILD_TESTING AND NOT CMAKE_CROSSCOMPILING)
         "f2 a5 b9 01 00 00 00 f2 a4 ff 03 c3")
     translated_fixture(translated-frame tests/test_frame.cpp
         "c8 84 00 00 0f b6 cc 88 0c 24 0f b6 85 7c ff ff ff c9 c3")
-    foreach(bad IN ITEMS "c88400" "c8000001c3" "0fb6" "0fb604" "0fb6850000" "ff04" "ff050000" "f2" "0f85ff0000" "e9010000" "268038" "a8" "dd44" "dc1d0000" "d8f8c3" "decac3" "668704" "d92c" "def8c3" "dfe1c3" "db" "d93c" "d9ffc3" "25ff00" "ff14" "ff548b" "ff15000000" "ff13c3" "8ec8c3" "8ed0c3" "8cf0c3" "668e04"
+    translated_fixture(translated-cleanup-return tests/test_cleanup_return.cpp
+        "6a ff 59 0c 80 66 36 89 47 02 c2 04 00" --fragment)
+    foreach(bad IN ITEMS "66368947" "c204" "c20400" "6a" "0c" "c88400" "c8000001c3" "0fb6" "0fb604" "0fb6850000" "ff04" "ff050000" "f2" "0f85ff0000" "e9010000" "268038" "a8" "dd44" "dc1d0000" "d8f8c3" "decac3" "668704" "d92c" "def8c3" "dfe1c3" "db" "d93c" "d9ffc3" "25ff00" "ff14" "ff548b" "ff15000000" "ff13c3" "8ec8c3" "8ed0c3" "8cf0c3" "668e04"
         "cd" "66a30102" "a00000" "663d00" "3c" "3d000000"
         "0faf" "660faf04" "6b03" "69c00200" "c00b"
         "66" "66b801" "6681c001" "f6" "66f774" "c1e0" "d3f0c3" "66d1"

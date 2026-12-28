@@ -20,7 +20,8 @@ class DivideError : public std::runtime_error {
 public:
     using std::runtime_error::runtime_error;
 };
-// A translated INT ends the current fragment. Offsets are relative to its input.
+// RET imm16 requests cleanup after the dispatcher verifies the saved frame.
+struct GuestReturn { std::uint16_t cleanup; };
 // A fragment boundary before executing a direct call. No stack change yet.
 class GuestCall : public std::runtime_error {
 public:

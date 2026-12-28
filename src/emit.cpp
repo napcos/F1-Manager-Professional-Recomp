@@ -146,6 +146,8 @@ std::optional<Decoded> subset(const std::uint8_t* p,std::size_t n) {
     const auto op=p[0];
     if(op==0x66 && n>=8 && p[1]==0x2e && p[2]==0x8e && p[3]==0x1d)
         return Decoded{8,"mov"};
+    if(op==0x66 && n>=4 && p[1]==0x36 && p[2]==0x89 && p[3]<0xc0)
+        return Decoded{2+memory_operand(p+2,n-2).length,"mov"};
     if(op==0xc8 && n>=4 && p[3]==0) return Decoded{4,"enter"};
     if(op==0xc9) return Decoded{1,"leave"};
     if(op==0x0f && n>=3 && p[1]==0xb6)
@@ -209,6 +211,9 @@ std::optional<Decoded> subset(const std::uint8_t* p,std::size_t n) {
     if(op==0xfa || op==0xfb) return Decoded{1,op==0xfa?"cli":"sti"};
     if(op>=0xa0 && op<=0xa3 && n>=5) return Decoded{5,"mov"};
     if(op==0x66 && n>=6 && (p[1]==0xa1 || p[1]==0xa3)) return Decoded{6,"mov"};
+    if(op==0xc2 && n>=3) return Decoded{3,"ret",Flow::ret};
+    if(op==0x6a && n>=2) return Decoded{2,"push"};
+    if(op==0x0c && n>=2) return Decoded{2,"or"};
     if(op==0xc3) return Decoded{1,"ret",Flow::ret};
     if(op==0x90) return Decoded{1,"nop"};
     if(op>=0xb8 && op<=0xbf && n>=5) return Decoded{5,"mov"};
@@ -259,9 +264,14 @@ void emit_operation(std::ostream& out,const std::uint8_t* p,std::size_t length) 
         out<<"    stosd(c, mem, budget, "<<(op==0xf3?"true":"false")<<");\n";
         return;
     }
-    if(op==0x24) {
+    if(op==0x6a) {
+        const auto value=p[1]<128?unsigned(p[1]):0xffffff00u|p[1];
+        out<<"    push32(c, mem, "<<value<<"u);\n";
+        return;
+    }
+    if(op==0x24 || op==0x0c) {
         out<<"    c.set_low8(Register::eax, static_cast<std::uint8_t>(logic(c, Width::byte, "
-              "Logic::bit_and, c.low8(Register::eax), "<<unsigned(p[1])<<"u)));\n";
+           <<(op==0x24?"Logic::bit_and":"Logic::bit_or")<<", c.low8(Register::eax), "<<unsigned(p[1])<<"u)));\n";
         return;
     }
     if(op==0xac) {
@@ -368,6 +378,12 @@ void emit_operation(std::ostream& out,const std::uint8_t* p,std::size_t length) 
     }
     if(op==0x66 && p[1]==0x2e) {
         out<<"    c.restore_ds(mem, "<<little32(p+4)<<"u);\n";
+        return;
+    }
+    if(op==0x66 && p[1]==0x36) {
+        // SS uses the same flat address space as push32/pop32.
+        out<<"    mem.write16("<<memory_operand(p+2,length-2).address
+           <<", c.low16("<<reg(p[3]>>3)<<"));\n";
         return;
     }
     if(op==0xc8) {
@@ -622,7 +638,12 @@ std::string translate(const Bytes& data,bool fragment,const std::string& name="t
             continue;
         }
         if(last.decoded.flow==Flow::ret) {
-            if(returns.empty()) out<<"    return c.get(Register::eax);\n";
+            if(data[last.address]==0xc2) {
+                if(!fragment || !returns.empty())
+                    throw std::runtime_error("RET imm16 requires a standalone fragment");
+                const unsigned bytes=data[last.address+1]+256u*data[last.address+2];
+                out<<"    throw GuestReturn{"<<bytes<<"u};\n";
+            } else if(returns.empty()) out<<"    return c.get(Register::eax);\n";
             else out<<"    goto return_site;\n";
             continue;
         }

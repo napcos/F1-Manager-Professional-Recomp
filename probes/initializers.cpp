@@ -14,7 +14,7 @@ void require(bool ok,const char* message) {
 unsigned allocations,fail_at,releases;
 Address32 allocate(CpuState& c,GuestMemory& m,std::size_t) {
     const auto size=c.get(Register::eax);
-    require(size && size<65536 && allocations<16,"Unexpected allocation");
+    require(size && size<65536 && allocations<48,"Unexpected allocation");
     auto address=0x500000u+allocations*0x10000u;
     if(++allocations==fail_at) address=0;
     else m.map_data(address,Bytes(size,0x55),Access::read_write);
@@ -27,11 +27,31 @@ Address32 release(CpuState& c,GuestMemory& m,std::size_t) {
     ++releases;
     return 0;
 }
+// The guest creates and unlinks its own FILE records. Only the low-level
+// descriptor allocation, device query, position and DOS close are simulated.
+struct FileState {
+    unsigned limit,attempts,opened,closed,seeks;
+};
+FileState files{};
+Address32 answer(CpuState& c,Address32 value) {
+    c.set(Register::eax,value);
+    return value;
+}
+Address32 open_config(CpuState& c,GuestMemory& m,std::size_t) {
+    const auto sp=c.get(Register::esp);
+    require(m.read32(sp+4)==0x18020b && m.read32(sp+8)==0x200 &&
+            !m.read32(sp+12) && !m.read32(sp+16),"Unexpected file open");
+    ++files.attempts;
+    if(files.opened==files.limit) return answer(c,0xffffffffu);
+    const auto handle=5+files.opened++;
+    m.write32(m.read32(0x1989d4)+4*handle,0x201);
+    return answer(c,handle);
+}
 struct Returned {};
 struct Arguments {std::string tail; std::vector<std::string> expected;};
 
 void run(const std::vector<Image>& images,unsigned ticks,unsigned entries,
-         unsigned mode,const Arguments& args,bool dpmi,bool missing) {
+         unsigned mode,const Arguments& args,bool dpmi,bool missing,unsigned limit) {
     allocations=releases=0;
     fail_at=mode==3?0:mode;
     GuestMemory m;
@@ -110,9 +130,10 @@ void run(const std::vector<Image>& images,unsigned ticks,unsigned entries,
     table.emplace(0x13d5c8,unexpected);
     m.write8(0x191c27,6); // Simulated DOS major version.
     struct CleanupComplete {};
-    table.emplace(0x12536,[](CpuState&,GuestMemory&,std::size_t)->Address32 {
+    const auto after_cleanup=table.at(0x12536);
+    table.at(0x12536)=[](CpuState&,GuestMemory&,std::size_t)->Address32 {
         throw CleanupComplete{};
-    });
+    };
     const Address32 names[]={0x1801a0,0x1801b2,0x1801c4,0x1801d6,0x1801e8,0x1801f9};
     unsigned requests=0,queries=0,locks=0;
     try {
@@ -155,6 +176,49 @@ void run(const std::vector<Image>& images,unsigned ticks,unsigned entries,
             "Application frame mismatch");
     require(m.read32(frame-0x2c)==count && m.read32(frame-0x14)==argv,
             "Application argument handoff");
+
+    files={limit,0,0,0,0};
+    const auto head=m.read32(0x2c2be8);
+    const auto saved_sp=c.get(Register::esp);
+    m.map_zero(0x430000,32*4,Access::read_write);
+    m.write32(0x1989d4,0x430000);
+    table.at(0x12536)=after_cleanup;
+    table.emplace(0x13c8da,open_config);
+    table.emplace(0x1587d3,[](CpuState& s,GuestMemory&,std::size_t){return answer(s,0);});
+
+    struct StreamsComplete {};
+    table.emplace(0x12592,[](CpuState&,GuestMemory&,std::size_t)->Address32 {throw StreamsComplete{};});
+    try {
+        dispatch(table,0x12536,c,m,3000,500,[&](CpuState& state,const GuestInterrupt& e) {
+            if(e.vector!=0x21) return false;
+            if(state.high8(Register::eax)==0x42) {
+                require(state.get(Register::ebx)==5+files.closed &&
+                        state.low8(Register::eax)==1-files.seeks%2 &&
+                        !state.low16(Register::ecx) && !state.low16(Register::edx),"Unexpected seek");
+                ++files.seeks;
+                state.set_low16(Register::eax,0);
+                state.set_low16(Register::edx,0);
+                state.eflags&=~flag::cf;
+                return true;
+            }
+            if(state.high8(Register::eax)!=0x3e) return false;
+            require(files.closed<files.opened && state.get(Register::ebx)==5+files.closed,
+                    "Unexpected close order");
+            ++files.closed;
+            state.eflags&=~flag::cf;
+            return true;
+        });
+        throw std::runtime_error("Missing stream continuation");
+    } catch(const StreamsComplete&) {}
+    require(files.attempts==20 && files.opened==limit && files.closed==limit && files.seeks==2*limit,"File counts");
+    require(c.get(Register::esp)==saved_sp && c.get(Register::ebp)==frame,"Stream stack mismatch");
+    require(m.read32(0x2c2be8)==head && m.read32(frame-0x28)==20,"Live stream list mismatch");
+    for(unsigned i=0;i<20;++i) {
+        const auto stream=m.read32(frame-0x7c+4*i);
+        require((stream!=0)==(i<limit),"Unexpected stream result");
+        if(stream) require(m.read32(0x430000+4*(5+i))==0x4000,"Unreleased descriptor");
+    }
+
 }
 }
 
@@ -169,11 +233,12 @@ int main(int argc,char** argv) try {
             for(unsigned mode=0;mode<4;++mode)
                 for(bool dpmi:{false,true})
                     for(bool missing:{false,true})
-                        for(const auto& args:cases) {
-                            run(images,time,entries,mode,args,dpmi,missing);
-                            ++passed;
-                        }
-    std::cout<<passed<<" cases reached 0x12536 after nine initializers and six simulated deletes\n";
+                        for(unsigned limit:{0u,15u,20u})
+                            for(const auto& args:cases) {
+                                run(images,time,entries,mode,args,dpmi,missing,limit);
+                                ++passed;
+                            }
+    std::cout<<passed<<" cases reached 0x12592 after the stream loops\n";
 } catch(const std::exception& e) {
     std::cerr<<e.what()<<'\n';
     return 1;

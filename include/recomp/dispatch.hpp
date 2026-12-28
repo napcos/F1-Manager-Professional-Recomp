@@ -31,9 +31,13 @@ inline std::uint32_t dispatch(const FragmentTable& table,Address32 pc,CpuState& 
     };
     while(steps) {
         --steps;
-        std::uint32_t result;
+        std::uint32_t result=0;
+        unsigned cleanup=0;
         try {
             result=resolve(pc)(c,mem,block_limit);
+        } catch(const GuestReturn& e) {
+            if(frames.empty()) throw;
+            cleanup=e.cleanup;
         } catch(const GuestCall& e) {
             call(pc+e.target_offset,pc+e.next_offset);
             continue;
@@ -55,6 +59,7 @@ inline std::uint32_t dispatch(const FragmentTable& table,Address32 pc,CpuState& 
         if(c.get(Register::esp)!=frame.sp || mem.read32(frame.sp)!=frame.next)
             throw std::runtime_error("Invalid guest return frame");
         pc=pop32(c,mem);
+        c.set(Register::esp,c.get(Register::esp)+cleanup);
         frames.pop_back();
     }
     throw std::runtime_error("Fragment dispatch limit exceeded");

@@ -4,7 +4,7 @@ Independent static recompilation research project targeting native Linux and Win
 
 ## Progress
 
-**Status** — The initial eleven startup fragments from a privately supplied LE executable ran as compiled C++17 on Linux x64 with simulated DOS, DOS/4G and DPMI responses. An explicitly bound DS save slot allowed the ninth fragment to reach offset 482 with read-only code. A separate restore probe recovered DS. A separate native probe now runs all nine entries, verifies the caller state and reaches the application at 0x1251c through its first cleanup routine. CI uses synthetic inputs only. No playable game build exists.
+**Status** — The initial eleven startup fragments from a privately supplied LE executable ran as compiled C++17 on Linux x64 with simulated DOS, DOS/4G and DPMI responses. An explicitly bound DS save slot allowed the ninth fragment to reach offset 482 with read-only code. A separate restore probe recovered DS. A separate native probe now runs all nine entries, verifies the caller state and reaches the application at 0x1251c through temporary cleanup and the configuration stream loops. CI uses synthetic inputs only. No playable game build exists.
 
 | Milestone | Progress |
 |---|---:|
@@ -306,7 +306,7 @@ The generator validates the input, relocates the LE objects with simulated selec
 | 8 | 0x13cf72 | Hundredths since midnight |
 | 9 | 0x13ce2f | Four polls per simulated second |
 
-The 256 cases combine two clock start times (including midnight rollover), two environment sizes, four environment setup modes, four command tails including quoted arguments, two DPMI responses and two DOS cleanup outcomes. The DOS clock advances 25 hundredths per read. The calibration result validates loop behavior only. The heap uses separate guest mappings with simulated allocation and release callbacks. The original heap and real timing remain unverified.
+The 768 cases combine two clock start times (including midnight rollover), two environment sizes, four environment setup modes, four command tails including quoted arguments, two DPMI responses, two DOS cleanup outcomes and three simulated open limits. The DOS clock advances 25 hundredths per read. The calibration result validates loop behavior only. The heap uses separate guest mappings with simulated allocation and release callbacks. The original heap and real timing remain unverified.
 
 The new emitter paths include CLC, INC dword memory and repeated MOVSB/MOVSD. The dispatch interrupt callback is optional. Unhandled requests still raise GuestInterrupt. Default builds require no game data.
 
@@ -314,4 +314,12 @@ The new emitter paths include CLC, INC dword memory and repeated MOVSB/MOVSD. Th
 
 After validating the nine entries, the probe supplies a synthetic stack boundary and resumes the translated caller. It exercises the DPMI absent and present paths, including a simulated version query and lock request on the latter. The application at guest address 0x1251c receives the argument count and vector in EAX and EDX. The probe verifies both values in the new frame after the first subroutine returns.
 
-The DOS interrupt handler accepts six specific temporary-file pointers in sequence. It never accesses the host filesystem for these requests. Each run simulates either six successful removals or six file-not-found responses and checks the translated error conversion in the latter case. Execution stops at 0x12536 before the next file operations. The emitter now handles ENTER with nesting level zero, LEAVE and MOVZX from byte to 32-bit register.
+The DOS interrupt handler accepts six specific temporary-file pointers in sequence. It never accesses the host filesystem for these requests. Each run simulates either six successful removals or six file-not-found responses and checks the translated error conversion in the latter case. Execution resumes at 0x12536 after the cleanup checks. The emitter now handles ENTER with nesting level zero, LEAVE and MOVZX from byte to 32-bit register.
+
+### Configuration stream loops
+
+The probe stops at guest address 0x12592 after twenty binary read-open attempts for the same configuration path and twenty calls to the stream close wrapper. The translated code parses the mode, allocates and recycles stream records, checks the active list and issues DOS position and close requests. The harness simulates low-level open, the device query, the heap and DOS responses. No configuration data is read from the host.
+
+Limits of 0, 15 and 20 successful opens exercise failure, partial success and full success. The probe checks the result array, two position requests per valid handle, handle close order, descriptor state, restoration of the active list head and the guest stack. The next instruction starts checking the command-line argument count.
+
+The emitter supports sign-extended PUSH imm8, OR AL,imm8, flat SS word stores and RET imm16 in standalone fragments. The dispatcher checks the saved stack pointer and return address before removing argument bytes.
