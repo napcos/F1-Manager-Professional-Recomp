@@ -28,9 +28,9 @@ Press **F10** at any time. The game stands still while the menu is open.
 - **Schermo**: window or full screen, size of the window, and the shape of the picture: widescreen (see below), the original 4:3, or stretched to fill the window. The game itself still draws 640x480.
 - **Filtro**, in the same place: how that picture is enlarged. *HD* removes the dots of the 256-colour palette and keeps edges sharp; it runs on other processor cores than the game. *Morbido* only blends pixels, *Nessuno* shows them as squares.
 - **Trucchi**: cheats, for the team of the player whose turn it is.
-  - *Soldi*: type the exact amount of money you want, up to 999,999,999.
+  - *Soldi*: type the exact amount of money you want, up to 999,999,999. The difference is booked under *Banca* in the balance sheet, which only lists what came in and went out during the season.
   - *Sviluppo istantaneo*, *Produzione istantanea*: new designs and ordered parts are ready at once. An open list of orders shows it only when it is opened again.
-  - *Esperienza componenti*: every design always has all its experience points, however many you spend.
+  - *Esperienza componenti*: every design always has all its experience points, also while you spend them in *ridisegna*. Such a design gets five stars.
   - *Morale dei piloti*, *Morale dello staff*: motivation of the drivers, and motivation and happiness of the five departments, always at 100.
 - **Esci dal gioco**: with or without saving first.
 

@@ -39,6 +39,13 @@ int main() {
     cheats::set_money(1'234'567);
     check(cheats::money() == 1'234'567 && at(0x21ee30 + 3 * 0x4bc) == 1'234'567, "exact amount of money");
 
+    check(at(0x27dd98) == 1'234'567, "money that comes in is in the balance sheet");
+    cheats::set_money(1'000'000);
+    check(at(0x27dd98) == 1'000'000 && at(0x27dda0) == 0, "less money, still from the cheat");
+    at(0x21ee30 + 3 * 0x4bc) = 3'000'000; // earned in the game
+    cheats::set_money(500'000);
+    check(at(0x27dd98) == 0 && at(0x27dda0) == 1'500'000, "money that goes out is in the balance sheet");
+
     design(1, 0) = 14, design(1, 0x08) = 1, design(1, 0x84) = 40, design(1, 0x88) = 30;
     design(2, 0) = 15, design(2, 0x0c) = 1;
     design(4, 0x84) = 7; // after the end of the list
@@ -64,6 +71,16 @@ int main() {
     design(1, 0x88) = 160;
     cheats::apply();
     check(design(1, 0x88) == 0, "experience comes back when it is all used");
+    // The screen that improves a design: 100 points, 20 used before, 30 now.
+    at(0x282878) = at(0x1d2844) = 100, at(0x282868) = at(0x1d2840) = 20, at(0x2828c0) = at(0x1d283c) = 30;
+    at(0x18cea0) = 0xef + 12; // the last slider
+    cheats::apply();
+    check(at(0x282878) == 160 && at(0x282868) == 0 && at(0x2828c0) == 0, "points on the screen come back");
+    check(at(0x18cec0) == 12 && at(0x18cea0) == 0xef + 12, "a slider stays where it is, and starts there");
+    check(at(0x1d2844) == 160 && at(0x1d2840) == 0 && at(0x1d283c) == 0 && at(0x1d280c) == 1, "the bar is full and drawn again");
+    at(0x2828c0) = 40, at(0x1d280c) = 0;
+    cheats::apply();
+    check(at(0x2828c0) == 40 && at(0x1d280c) == 0, "nothing happens when the screen is closed");
     design(1, 0x88) = 160;
     at(0x2bf0c8) = 1;
     cheats::apply();
