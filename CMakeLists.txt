@@ -97,8 +97,6 @@ if(NOT F1_TOOLS_ONLY)
     if(NOT resources_hash STREQUAL "1cfb0bebf34e4a8ace34515cca78b081a6aee714afb4b3e2f729b065dd7e8d95")
         message(FATAL_ERROR "The 3D.RSC in this ISO is not the supported version (SHA-256 ${resources_hash}).")
     endif()
-    add_executable(link-drivers tools/link_drivers.cpp)
-    target_compile_features(link-drivers PRIVATE cxx_std_17)
     set(drivers "${CMAKE_CURRENT_BINARY_DIR}/drivers.exe")
     add_custom_command(OUTPUT "${drivers}" COMMAND link-drivers "${disc_files}/3D.RSC" "${drivers}"
         DEPENDS link-drivers "${disc_files}/3D.RSC" COMMENT "Linking the 3D drivers" VERBATIM)
