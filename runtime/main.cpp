@@ -9,6 +9,7 @@
 #include <cstdio>
 #include <cstring>
 #include <exception>
+#include <filesystem>
 #include <string>
 
 extern "C" void guest_crt_start();
@@ -41,6 +42,9 @@ void prepare_c_runtime(const std::string& arguments) {
 }
 
 int main(int argc, char** argv) {
+    // Saved games and other files the game writes go next to this program, and
+    // an ISO there is used when none is given.
+    const auto folder = std::filesystem::absolute(argv[0]).parent_path();
     bool trace = false;
     std::string iso, arguments, screenshot;
     for (int i = 1; i < argc; ++i) {
@@ -50,11 +54,16 @@ int main(int argc, char** argv) {
         else arguments += (arguments.empty() ? "" : " ") + std::string(argv[i]);
     }
     if (iso.empty()) {
+        std::error_code error;
+        for (const auto& entry : std::filesystem::directory_iterator(folder, error))
+            if (entry.path().extension() == ".iso" || entry.path().extension() == ".ISO") iso = entry.path().string();
+    }
+    if (iso.empty()) {
         std::fprintf(stderr, "Usage: f1 [--trace] [--screenshot file.bmp] <game.iso> [game options]\n");
         return 2;
     }
     try {
-        Files files(iso, "f1-data");
+        Files files(iso, folder / "f1-data");
         memory::map_low();
         video::start(screenshot, trace);
         dos::start(files, trace);
