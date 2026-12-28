@@ -162,19 +162,25 @@ std::array<int, 2> Scenery::find(const std::uint8_t* pixels) const {
     const int first = best(samples / 8, -1, [](std::size_t) { return true; });
     if (first < 0) return {-1, -1};
     const auto& p = pictures_[static_cast<std::size_t>(first)];
-    const int second = best(samples / 20, first, [&](std::size_t k) { return now[k] != p.sampled[k] || p.kinds[now[k]] == ignored; });
-    if (second < 0) return {first, -1};
+    int second = best(samples / 20, first, [&](std::size_t k) { return now[k] != p.sampled[k] || p.kinds[now[k]] == ignored; });
+    // The bar with buttons at the bottom is the same in many pictures and says nothing.
+    constexpr int columns[] = {2, 6, 633, 637}, rows = 430;
     const auto sides = [&](int number) {
+        if (number < 0) return -1;
         const auto& q = pictures_[static_cast<std::size_t>(number)];
         int same = 0;
-        for (int y = 0; y < game_height; ++y)
-            for (const int x : {2, 6, 633, 637}) {
+        for (int y = 0; y < rows; ++y)
+            for (const int x : columns) {
                 const auto at = static_cast<std::size_t>(y * game_width + x);
                 same += pixels[at] == q.pixels[at] && q.kinds[pixels[at]] != ignored;
             }
         return same;
     };
-    return sides(second) > sides(first) ? std::array{second, first} : std::array{first, second};
+    int behind = first;
+    if (sides(second) > sides(first)) std::swap(behind, second);
+    // Without its sides it is another picture, one that the file does not have.
+    if (sides(behind) < rows * static_cast<int>(std::size(columns)) / 5) return {-1, -1};
+    return {behind, second};
 }
 
 // The game fades by darkening its palette. Any other change means that the

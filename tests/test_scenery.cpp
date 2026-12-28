@@ -160,6 +160,12 @@ int main() {
     std::fill(now.begin(), now.end(), std::uint8_t{17});
     look(now);
     if (scenery.found()) return 9;
+
+    // One that shares its middle with a picture, but not the sides.
+    for (int y = 0; y < height; ++y)
+        for (int x = 20; x < width - 20; ++x) now[static_cast<std::size_t>(y * width + x)] = pictures[0][static_cast<std::size_t>(y * width + x)];
+    look(now);
+    if (scenery.found()) return 10;
     std::filesystem::remove(file);
     std::puts("scenery: ok");
     return 0;
