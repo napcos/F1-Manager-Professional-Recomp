@@ -19,7 +19,7 @@ foreach(segment IN LISTS segments)
     endif()
 endforeach()
 # The original keeps some variables among its code, so the code is writable.
-# The Windows linker gets the same through /SECTION.
+# Microsoft's linker gets the same through /SECTION, MinGW's through objcopy.
 file(READ "${DIR}/sr/program.asm" program)
 string(REPLACE "alloc exec nowrite" "alloc exec write" program "${program}")
 file(WRITE "${DIR}/program.asm" "${program}")
@@ -30,5 +30,13 @@ execute_process(COMMAND "${NASM}" -f${FORMAT} -O1 -w+orphan-labels -w-number-ove
 if(NOT result EQUAL 0)
     string(SUBSTRING "${log}" 0 4000 log)
     message(FATAL_ERROR "nasm failed (${result}):\n${log}")
+endif()
+if(OBJCOPY)
+    execute_process(COMMAND "${OBJCOPY}" --set-section-flags cseg01=alloc,load,code,data
+            --set-section-flags cseg02=alloc,load,code,data "${OBJECT}"
+        RESULT_VARIABLE result ERROR_VARIABLE log)
+    if(NOT result EQUAL 0)
+        message(FATAL_ERROR "objcopy failed (${result}):\n${log}")
+    endif()
 endif()
 file(REMOVE_RECURSE "${DIR}/sr")

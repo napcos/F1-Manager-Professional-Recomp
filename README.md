@@ -101,6 +101,34 @@ ctest --test-dir build -C Release --output-on-failure
 
 The result is `f1.exe` in `build/Release`. Copy it wherever you like; it needs no other file.
 
+### Windows program from Linux
+
+MinGW-w64 builds the same Windows program without leaving Linux.
+
+1. Install the tools. SDL is not needed here.
+
+   Arch Linux:
+
+   ```sh
+   sudo pacman -Syu --needed base-devel git cmake nasm mingw-w64-gcc
+   ```
+
+   Ubuntu 24.04 or later:
+
+   ```sh
+   sudo apt update
+   sudo apt install git build-essential cmake nasm g++-mingw-w64-x86-64
+   ```
+
+2. In the source directory, build into a directory of its own:
+
+   ```sh
+   cmake -S . -B build-windows -DCMAKE_TOOLCHAIN_FILE=cmake/mingw-w64.cmake -DCMAKE_BUILD_TYPE=Release -DF1_ISO=../F1_PRO.iso
+   cmake --build build-windows --parallel
+   ```
+
+The result is `build-windows/f1.exe`. Copy that one file to the Windows PC; it needs no DLL and no other file.
+
 ### Options and tools
 
 `--trace` prints every DOS call. `--screenshot file.bmp` keeps saving the picture. `--record file.wav` saves the sound instead of playing it. With `--screenshot`, the game also runs where there is no desktop.

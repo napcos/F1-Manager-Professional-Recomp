@@ -5,6 +5,9 @@ if(NOT CMAKE_SIZEOF_VOID_P EQUAL 8)
     message(FATAL_ERROR "A 64-bit x86 compiler is required.")
 endif()
 set(CMAKE_CXX_EXTENSIONS OFF)
+if(MINGW)
+    add_link_options(-static) # so that the programs need no MinGW DLLs
+endif()
 include(CTest)
 include(cmake/ConvertExecutable.cmake)
 
@@ -15,20 +18,7 @@ target_compile_features(recomp_le PUBLIC cxx_std_17)
 add_executable(le-tool src/main.cpp)
 target_link_libraries(le-tool PRIVATE recomp_le)
 
-# SR, the static recompiler
-file(GLOB sr_sources CONFIGURE_DEPENDS third_party/sr/*.c third_party/sr/udis86-1.6/libudis86/*.c)
-add_executable(sr ${sr_sources} third_party/sr/container_helpers.cpp)
-target_include_directories(sr PRIVATE third_party/sr/udis86-1.6)
-target_compile_definitions(sr PRIVATE OUTPUT_TYPE=OUT_X64)
-target_compile_features(sr PRIVATE cxx_std_20)
-if(MSVC)
-    target_compile_definitions(sr PRIVATE _CRT_SECURE_NO_WARNINGS)
-    target_compile_options(sr PRIVATE /w)
-else()
-    target_compile_options(sr PRIVATE -w)
-endif()
-add_executable(near-jumps tools/near_jumps.cpp)
-target_compile_features(near-jumps PRIVATE cxx_std_17)
+include(cmake/BuildTools.cmake)
 
 # Converted code holds 32-bit pointers, so programs that contain it are linked
 # at a fixed address below 2 GiB.
@@ -54,6 +44,11 @@ if(MSVC)
     target_link_options(guest_link INTERFACE
         /BASE:0x200000 /STACK:0x200000 /DYNAMICBASE:NO /FIXED /HIGHENTROPYVA:NO /INCREMENTAL:NO
         /SECTION:cseg01,ERW /SECTION:cseg02,ERW)
+elseif(MINGW)
+    # The same for MinGW.
+    target_link_options(guest_link INTERFACE
+        -Wl,--image-base,0x200000 -Wl,--stack,0x200000 -Wl,--disable-dynamicbase
+        -Wl,--disable-high-entropy-va -Wl,--disable-reloc-section)
 else()
     target_compile_options(guest_entry PRIVATE $<$<COMPILE_LANGUAGE:CXX>:-fno-pie;-Wall;-Wextra>)
     target_compile_options(guest_link INTERFACE $<$<COMPILE_LANGUAGE:CXX>:-fno-pie>)
@@ -104,9 +99,6 @@ if(NOT F1_TOOLS_ONLY)
         target_link_libraries(f1 PRIVATE SDL2::SDL2)
     endif()
     # The finished program carries the disc, so it needs no other file.
-    add_executable(attach-disc tools/attach_disc.cpp)
-    target_include_directories(attach-disc PRIVATE include)
-    target_compile_features(attach-disc PRIVATE cxx_std_17)
     add_dependencies(f1 attach-disc)
     set_target_properties(f1 PROPERTIES LINK_DEPENDS "${iso}")
     add_custom_command(TARGET f1 POST_BUILD COMMAND attach-disc "$<TARGET_FILE:f1>" "${iso}"
@@ -125,8 +117,6 @@ if(BUILD_TESTING)
     add_test(NAME memory-tests COMMAND memory-tests)
 
     # Convert, assemble, link and run a small DOS program.
-    add_executable(make-sr-fixture tests/make_sr_fixture.cpp)
-    target_compile_features(make-sr-fixture PRIVATE cxx_std_17)
     set(fixture "${CMAKE_CURRENT_BINARY_DIR}/fixture.exe")
     add_custom_command(OUTPUT "${fixture}" COMMAND make-sr-fixture "${fixture}"
         DEPENDS make-sr-fixture VERBATIM)
