@@ -1,0 +1,1 @@
+loc_10000,fixture_entry

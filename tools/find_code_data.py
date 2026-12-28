@@ -1,0 +1,161 @@
+#!/usr/bin/env python3
+"""Find data that SR would mistake for code in a DOS LE executable.
+
+Usage: find_code_data.py F1.EXE > hints/f1/fixup_do_not_interpret_as_code.sci
+
+Follows the code from the entry point and from every plausible function
+pointer. Relocation targets in the code object that never turn out to be the
+start of an instruction are printed as data. Needs the "capstone" package.
+"""
+import collections
+import re
+import struct
+import sys
+
+from capstone import CS_ARCH_X86, CS_MODE_32, Cs
+from capstone.x86 import X86_OP_IMM, X86_OP_MEM
+
+
+class Image:
+    def __init__(self, data):
+        start = data.find(b"LE\0\0")
+        le = data[start:]
+        word = lambda at: struct.unpack_from("<I", le, at)[0]
+        table, fixup_pages, records = word(0x40), word(0x68), word(0x6C)
+        objects = [struct.unpack_from("<6I", le, table + 24 * i) for i in range(word(0x44))]
+        size, self.base, _, first, count, _ = objects[0]
+        if word(0x18) != 1:
+            raise SystemExit("The entry point is not in object 1")
+        self.entry = word(0x1C)
+        # DataPagesOffset counts from the MZ header, which may follow a DOS stub.
+        mz = next(m.start() for m in re.finditer(b"MZ", data)
+                  if data[m.start() + 0x3C:m.start() + 0x40] == struct.pack("<I", start - m.start()))
+        page = word(0x28)
+        self.code = data[mz + word(0x80):][:count * page][:size].ljust(size, b"\0")
+        self.sources = set()                        # patched dwords in the code object
+        self.internal = {}                          # source offset -> target offset, both in object 1
+        self.targets = collections.defaultdict(set)  # target offset -> referencing objects
+        for index, (_, _, _, first, count, _) in enumerate(objects):
+            for number in range(count):
+                at, end = struct.unpack_from("<2I", le, fixup_pages + 4 * (first - 1 + number))
+                while at < end:
+                    record = le[records + at:records + at + 9]
+                    source = struct.unpack_from("<h", record, 2)[0] + number * page
+                    if record[0] == 2:
+                        at += 5
+                        continue
+                    if record[0] != 7 or record[1] & ~16:
+                        raise SystemExit("Unsupported relocation %r" % record)
+                    wide = record[1] & 16
+                    target = struct.unpack_from("<I" if wide else "<H", record, 5)[0]
+                    at += 9 if wide else 7
+                    if index == 0:
+                        self.sources.add(source)
+                    if record[4] == 1:
+                        self.targets[target].add(index)
+                        if index == 0:
+                            self.internal[source] = target
+
+
+class Tracer:
+    START, INSIDE = 1, 2
+
+    def __init__(self, image):
+        self.image = image
+        self.decoder = Cs(CS_ARCH_X86, CS_MODE_32)
+        self.decoder.detail = True
+        self.owner = bytearray(len(image.code))
+        self.done, self.data, self.tables, self.pointers, self.queue = set(), set(), set(), [], []
+
+    def trace(self, seed):
+        """Decode from seed; keep the result only if it is consistent."""
+        code, sources, internal = self.image.code, self.image.sources, self.image.internal
+        found, stack, tables, pointers, calls = {}, [seed], [], [], []
+        while stack:
+            at = stack.pop()
+            while at not in found and (at >= len(code) or self.owner[at] != self.START):
+                if at >= len(code) or self.owner[at] == self.INSIDE or code[at:at + 6] == bytes(6):
+                    return
+                ins = next(self.decoder.disasm(code[at:at + 16], at), None)
+                if ins is None or any(at - back in sources for back in (1, 2, 3)):
+                    return
+                fixups = [s for s in range(at, at + ins.size) if s in sources]
+                if any(s + 4 > at + ins.size for s in fixups):
+                    return
+                found[at] = ins
+                name = ins.mnemonic
+                if name[0] == "j" or name == "call" or name.startswith("loop"):
+                    operand = ins.operands[0]
+                    if operand.type == X86_OP_IMM:
+                        if not 0 <= operand.imm < len(code):
+                            return
+                        (calls if name == "call" else stack).append(operand.imm)
+                    elif operand.type == X86_OP_MEM and fixups and fixups[0] in internal and (
+                            operand.mem.index or operand.mem.base):
+                        tables.append(internal[fixups[0]])
+                    if name == "jmp":
+                        break
+                for source in fixups:
+                    if source in internal and name[0] != "j" and name != "call":
+                        memory = ins.disp_offset and source - at == ins.disp_offset
+                        if memory:
+                            self.data.add(internal[source])
+                        else:
+                            pointers.append(internal[source])
+                if name.startswith("ret") or name in ("iretd", "iret", "hlt"):
+                    break
+                at += ins.size
+        for at, ins in found.items():
+            if any(x in found or self.owner[x] == self.START for x in range(at + 1, at + ins.size)):
+                return
+        for at, ins in found.items():
+            self.owner[at] = self.START
+            for x in range(at + 1, at + ins.size):
+                self.owner[x] = self.INSIDE
+        for table in tables:
+            if table not in self.tables:
+                self.tables.add(table)
+                while table in internal:
+                    self.queue.append(internal[table])
+                    table += 4
+        self.pointers += pointers
+        self.queue += calls
+
+    def drain(self):
+        while self.queue:
+            seed = self.queue.pop()
+            if seed not in self.done:
+                self.done.add(seed)
+                self.trace(seed)
+
+    def is_text(self, at):
+        end = self.image.code.find(b"\0", at, at + 400)
+        return end - at >= 3 and all(32 <= c < 127 or c in (9, 10, 13) for c in self.image.code[at:end])
+
+    def run(self):
+        self.queue.append(self.image.entry)
+        self.drain()
+        from_data = [t for t, users in self.image.targets.items() if users - {0}]
+        while True:
+            seeds = [t for t in self.pointers + from_data
+                     if t not in self.done and t not in self.data and not self.is_text(t)]
+            self.pointers = []
+            if not seeds:
+                break
+            for seed in seeds:
+                self.queue.append(seed)
+                self.drain()
+        return sorted(t for t in self.image.targets if self.owner[t] != self.START)
+
+
+def main():
+    if len(sys.argv) != 2:
+        raise SystemExit(__doc__)
+    with open(sys.argv[1], "rb") as file:
+        image = Image(file.read())
+    for target in Tracer(image).run():
+        print("loc_%X" % (image.base + target))
+
+
+if __name__ == "__main__":
+    main()

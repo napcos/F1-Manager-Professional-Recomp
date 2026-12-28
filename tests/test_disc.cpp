@@ -1,4 +1,4 @@
-#include "../probes/disc.hpp"
+#include "recomp/disc.hpp"
 #include <sstream>
 int main() {
     constexpr unsigned sector=2048;
@@ -17,13 +17,20 @@ int main() {
     record(p+156,17,std::string(1,0),true);
     record(17*sector,18,"MOVIE",true);
     record(18*sector,19,"WON.MOV;1",false);
-    probe::Disc disc;
-    auto load=[&] {std::istringstream input(bytes); disc.load(input);};
-    load();
-    if(!disc.movie || disc.sectors!=20) return 1;
+    auto load=[&] {
+        std::istringstream input(bytes);
+        recomp::Disc disc(input);
+        const auto* file=disc.find("movie\\won.mov");
+        char data[4]={};
+        return file && disc.files().size()==1 && disc.sectors()==20 && !disc.find("MOVIE/LOST.MOV") &&
+               disc.read(*file,2046,data,4)==2 && data[0]=='!' && data[1]=='?' &&
+               disc.read(*file,2048,data,4)==0;
+    };
+    bytes[20*sector-2]='!';
+    bytes[20*sector-1]='?';
+    if(!load()) return 1;
     bytes[18*sector+33]='X';
-    load();
-    if(disc.movie) return 1;
+    if(load()) return 1;
     bytes[18*sector+33]='W';
     bytes[18*sector+2]=20;
     try {load();return 1;} catch(const std::runtime_error&) {}
