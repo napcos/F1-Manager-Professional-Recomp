@@ -75,6 +75,8 @@ int main(int argc, char** argv) {
         if (!std::strcmp(argv[i], "--trace")) trace = true;
         else if (!std::strcmp(argv[i], "--screenshot") && i + 1 < argc) screenshot = argv[++i];
         else if (!std::strcmp(argv[i], "--record") && i + 1 < argc) recording = argv[++i];
+        else if (!std::strcmp(argv[i], "--no-vulkan")) window::use_vulkan(window::Vulkan::off);
+        else if (!std::strcmp(argv[i], "--slow-vulkan")) window::use_vulkan(window::Vulkan::slow);
         else arguments += (arguments.empty() ? "" : " ") + std::string(argv[i]);
     }
     try {

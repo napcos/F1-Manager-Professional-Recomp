@@ -1,6 +1,8 @@
 #pragma once
+#include <chrono>
 #include <cstdint>
 #include <filesystem>
+#include <string>
 
 // The window on the desktop, made with the Windows API or, elsewhere, SDL 2.
 // Sizes are in pixels of the monitor.
@@ -29,10 +31,18 @@ struct Look {
 // cannot be used, the game looks as it always did.
 void use_scenery(const std::filesystem::path& file);
 bool has_scenery();
+// Vulkan draws with the graphics card, see gpu.hpp. Without it the processor
+// does. "slow" also accepts a Vulkan that is itself a program, for tests.
+enum class Vulkan { on, off, slow };
+void use_vulkan(Vulkan wanted); // before open
+std::string graphics_card();    // that draws, or empty
 bool open(); // false when that is not possible
 void change(const Look& look);
 Size size();    // of the area to draw on
 Size monitor(); // zero when unknown
+// How often to call show. With Vulkan more often: it does not wait for the
+// drawing, and the game moves its pointer more than 100 times a second.
+std::chrono::milliseconds refresh_time();
 // Bottom-up rows, 24-bit, 4-byte aligned. In modes with 256 colours also the
 // numbers of the colours, top row first, and the palette, or null.
 void show(const std::uint8_t* pixels, int width, int height, const std::uint8_t* numbers, const std::uint8_t* palette);

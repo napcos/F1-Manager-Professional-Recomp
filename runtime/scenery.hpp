@@ -26,6 +26,11 @@ class Scenery {
 public:
     static constexpr int game_width = 640, game_height = 480, wing = 108; // wing: what a picture adds on each side
 
+    struct Box {
+        int left, top, right, bottom; // the last two are not included
+        bool has(int x, int y) const { return x >= left && x < right && y >= top && y < bottom; }
+    };
+
     // Throws std::runtime_error when the file cannot be used.
     explicit Scenery(const std::filesystem::path& file);
     ~Scenery();
@@ -59,6 +64,31 @@ public:
     // Puts the background around and behind row y, from the top, of the enlarged layer.
     void blend(std::uint32_t* row, int y) const;
 
+    // For drawing with the graphics card, which scales and blends by itself.
+    // After leave_unscaled, "look" keeps the pictures as they are in the file,
+    // "blend" must not be used, and layers() says what to draw.
+    struct Art {
+        int width = 0, height = 0;
+        std::vector<std::uint8_t> colours; // red, green, blue and an unused one. Whoever has made a copy may empty these two
+        std::vector<std::uint8_t> team;    // where the team's colour goes and how dark it is there, or empty
+    };
+    struct Layers {
+        std::shared_ptr<Art> behind, front, film; // front and film can be null
+        Box film_box;                             // in pixels of the game
+        const std::uint8_t *visible, *in_front;   // 255 where the layer of "look" shows, and, without the wings, where "front" does
+        bool icons;                               // whether there are any
+        unsigned lit;                             // a bit for each of them
+        int brightness;                           // 256 for that of the pictures
+        const std::array<std::array<int, 3>, 256>* team; // its colours
+    };
+    void leave_unscaled() { unscaled_ = true; }
+    Layers layers() const; // when found(); valid until the next look
+    // What the icons look like: rows of three values, see scale_icons. They
+    // show the top right part of the game's picture, icon_scale times as large.
+    static constexpr int icon_count = 8, icon_left = 470, icon_height = 126, icon_scale = 3;
+    const std::vector<std::uint8_t>& icons() const { return icons_; }
+    static const Box& icon_box(int number);
+
     // For a mouse at this place of the picture, in pixels of the game (left of
     // 0 and right of 639 on the wings): what to tell the game. The game cannot
     // draw its pointer on the wings, so there it gets a place where nothing
@@ -69,11 +99,6 @@ public:
     };
     Spot spot(int x, int y);
 
-    struct Box {
-        int left, top, right, bottom; // the last two are not included
-        bool has(int x, int y) const { return x >= left && x < right && y >= top && y < bottom; }
-    };
-
 private:
     struct Part { // of the file
         std::uint32_t offset, size;
@@ -81,6 +106,11 @@ private:
     struct Picture;
     struct Film;
     struct Scaled;
+    struct Counted { // 1 for each pixel of a picture that says something, 0 for places the game fills
+        int number = -1;
+        std::vector<std::uint8_t> pixels;
+    };
+    void remember(Counted& counted, int number) const;
     std::array<int, 2> find(const std::uint8_t* pixels) const;
     bool light(const Picture& picture, const std::uint8_t* pixels, const std::uint8_t* palette, bool behind);
     void compare(const Picture& picture, const std::uint8_t* pixels, const Pointer& pointer, const Share& share);
@@ -89,9 +119,10 @@ private:
     void arrange(const std::uint8_t* pixels, const std::uint8_t* palette, const Pointer& pointer, bool icons, std::vector<std::uint8_t>& layer);
     std::shared_ptr<Scaled> scale(int number, const Place& place, const Share& share) const;
     std::shared_ptr<Scaled> scale(const Part& art, const Part& team, int number, const Box& part, const Place& place, const Share& share) const;
+    std::shared_ptr<Scaled> read(const Part& art, const Part& team, int number, const Box& part) const;
     void scale_icons();
 
-    static constexpr int icon_count = 8;
+    bool unscaled_ = false;
     std::filesystem::path file_;
     std::vector<Picture> pictures_;
     std::vector<Film> films_;
@@ -104,6 +135,7 @@ private:
     std::shared_ptr<Scaled> frame_art_;
     int brightness_ = 0;                         // 256 for that of the picture
     std::array<std::array<int, 3>, 256> team_{}; // from light to dark
+    Counted counted_, over_counted_;             // of current_ and over_
     std::vector<std::uint8_t> drawn_;            // whether the game drew something here, for each of its pixels
     std::vector<std::uint8_t> in_front_;         // 255 where over_ shows
     std::vector<std::uint8_t> visible_;          // the same for the layer

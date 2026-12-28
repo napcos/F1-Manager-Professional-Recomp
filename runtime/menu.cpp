@@ -264,6 +264,7 @@ void show_page(Page next, int select) {
             else say("Impossibile salvare le impostazioni", true);
         });
         row("Indietro", "", go_back);
+        say(window::graphics_card().empty() ? "Disegna il processore, senza Vulkan" : "Disegna Vulkan: " + window::graphics_card());
         break;
     case Page::cheats: {
         title = "Trucchi";

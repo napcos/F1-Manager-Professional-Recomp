@@ -5,6 +5,8 @@
 #include <cstdlib>
 #include <cstring>
 #include <fstream>
+#include <future>
+#include <numeric>
 #include <stdexcept>
 
 #ifdef __GNUC__
@@ -24,8 +26,10 @@
 namespace {
 constexpr char magic[8] = {'F', '1', 'M', 'H', 'D', '0', '0', '2'};
 constexpr int step = 4, samples = (Scenery::game_width / step) * (Scenery::game_height / step);
+constexpr std::size_t columns_sampled = Scenery::game_width / step, rows_sampled = Scenery::game_height / step;
+static_assert(rows_sampled < 256, "Scenery::find counts them in bytes");
 constexpr int first_team_colour = 193, last_team_colour = 250;
-constexpr std::size_t remembered = 6; // scaled pictures
+constexpr std::size_t remembered = 6, remembered_unscaled = 12; // pictures
 enum Kind : std::uint8_t { ignored, plain, team }; // of a colour of a picture
 
 using Box = Scenery::Box;
@@ -34,7 +38,7 @@ constexpr Box icon_boxes[] = {{474, 0, 503, 37},  {503, 0, 543, 37},   {543, 0, 
                               {602, 0, 640, 36},  {602, 36, 640, 62},  {602, 62, 640, 93},  {602, 93, 640, 125}};
 constexpr Box icon_row{474, 0, 640, 37}, icon_column{602, 0, 640, 125};
 bool on_icons(int x, int y) { return icon_row.has(x, y) || icon_column.has(x, y); }
-constexpr int icon_left = 470, icon_height = 126; // the part of the picture that icons_ shows, three times as large
+constexpr int icon_left = Scenery::icon_left, icon_height = Scenery::icon_height, icon_scale = Scenery::icon_scale;
 
 // What the game's mouse pointer covers, with the question mark it sometimes has.
 Box pointer_box(int x, int y) { return {x - 3, y - 3, x + 24, y + 36}; }
@@ -74,6 +78,7 @@ struct Scenery::Picture {
     std::uint32_t rest_x, rest_y; // where the game's pointer is over nothing, or 0
     std::uint32_t still[4]; // left, top, right, bottom: what the game moves here is not shown
     std::vector<std::uint8_t> pixels, sampled;
+    std::vector<std::uint8_t> counts; // for each of the sampled ones: 1, or 0 when it is ignored
 };
 
 struct Scenery::Film {
@@ -89,9 +94,10 @@ struct Scenery::Film {
 struct Scenery::Scaled {
     int number;
     Place place;
-    Box box; // the part of the finished picture that it covers
+    Box box; // the part of the finished picture that it covers; unscaled, in pixels of the game
     std::vector<std::uint32_t> art;       // 0x00RRGGBB
     std::vector<std::uint8_t> mask, shade; // of the team's colour, or empty
+    std::shared_ptr<Art> unscaled;         // instead of these three
 };
 
 Scenery::Scenery(const std::filesystem::path& file) : file_(file) {
@@ -117,6 +123,7 @@ Scenery::Scenery(const std::filesystem::path& file) : file_(file) {
         if (!in) throw std::runtime_error("the file is cut short");
         for (int y = step / 2; y < game_height; y += step)
             for (int x = step / 2; x < game_width; x += step) p.sampled.push_back(p.pixels[static_cast<std::size_t>(y * game_width + x)]);
+        for (const auto number : p.sampled) p.counts.push_back(p.kinds[number] != ignored);
     }
     if (!in.read(reinterpret_cast<char*>(&count), sizeof count) || count > 1000) throw std::runtime_error("the file is cut short");
     films_.resize(count);
@@ -131,7 +138,7 @@ Scenery::Scenery(const std::filesystem::path& file) : file_(file) {
         if (!in) throw std::runtime_error("the file is cut short");
     }
     drawn_.resize(game_width * game_height);
-    constexpr int width = (game_width - icon_left) * 3, height = icon_height * 3;
+    constexpr int width = (game_width - icon_left) * icon_scale, height = icon_height * icon_scale;
     icons_.resize(static_cast<std::size_t>(width * height * 3));
     if (icons.size != icons_.size()) throw std::runtime_error("the icons are missing");
     in.seekg(icons.offset);
@@ -146,23 +153,33 @@ std::array<int, 2> Scenery::find(const std::uint8_t* pixels) const {
     auto* to = now;
     for (int y = step / 2; y < game_height; y += step)
         for (int x = step / 2; x < game_width; x += step) *to++ = pixels[y * game_width + x];
-    const auto best = [&](int most, int skip, const auto& counts) {
+    // "where" has 1 for the samples that count. Adding up each column in bytes
+    // lets the compiler compare many samples at once.
+    const auto best = [&](int most, int skip, const std::uint8_t* where) {
         int found = -1;
         for (int i = 0; i < static_cast<int>(pictures_.size()); ++i) {
             if (i == skip) continue;
             const auto& p = pictures_[static_cast<std::size_t>(i)];
-            int same = 0;
-            for (std::size_t k = 0; k < samples; ++k) same += now[k] == p.sampled[k] && p.kinds[now[k]] != ignored && counts(k);
+            std::uint8_t sums[columns_sampled] = {};
+            for (std::size_t y = 0; y < rows_sampled; ++y) {
+                const auto *mine = now + y * columns_sampled, *its = &p.sampled[y * columns_sampled], *counts = &p.counts[y * columns_sampled],
+                           *here = where + y * columns_sampled;
+                for (std::size_t x = 0; x < columns_sampled; ++x) sums[x] = static_cast<std::uint8_t>(sums[x] + ((mine[x] == its[x]) & counts[x] & here[x]));
+            }
+            int same = std::accumulate(std::begin(sums), std::end(sums), 0);
             // Some backgrounds share most of their pixels: do not go back and forth.
             if (i == current_ || i == over_) same += samples / 100;
             if (same > most) most = same, found = i;
         }
         return found;
     };
-    const int first = best(samples / 8, -1, [](std::size_t) { return true; });
+    std::uint8_t where[samples];
+    std::fill(std::begin(where), std::end(where), std::uint8_t{1});
+    const int first = best(samples / 8, -1, where);
     if (first < 0) return {-1, -1};
     const auto& p = pictures_[static_cast<std::size_t>(first)];
-    int second = best(samples / 20, first, [&](std::size_t k) { return now[k] != p.sampled[k] || p.kinds[now[k]] == ignored; });
+    for (std::size_t k = 0; k < samples; ++k) where[k] = now[k] != p.sampled[k] || !p.counts[k];
+    int second = best(samples / 20, first, where);
     // The bar with buttons at the bottom is the same in many pictures and says nothing.
     constexpr int columns[] = {2, 6, 633, 637}, rows = 430;
     const auto sides = [&](int number) {
@@ -218,6 +235,48 @@ bool Scenery::light(const Picture& picture, const std::uint8_t* pixels, const st
     return right;
 }
 
+namespace {
+// The loops below run for every pixel of every frame. They are plain enough for
+// the compiler to work on many pixels at once.
+void equal_row(const std::uint8_t* pixels, const std::uint8_t* picture, const std::uint8_t* counted, std::uint8_t* same) {
+    for (int x = 0; x < Scenery::game_width; ++x) same[x] = (pixels[x] == picture[x]) & counted[x];
+}
+
+// 1 where the map has 1, and so have at least 60% of the 5x5 pixels around.
+void mostly_row(const std::vector<std::uint8_t>& map, int y, std::uint8_t* shows) {
+    constexpr int w = Scenery::game_width, h = Scenery::game_height;
+    const int top = std::max(y - 2, 0), bottom = std::min(y + 2, h - 1);
+    std::uint8_t columns[w + 4] = {}; // with two empty ones on each side
+    for (int v = top; v <= bottom; ++v) {
+        const auto* line = &map[static_cast<std::size_t>(v * w)];
+        for (int x = 0; x < w; ++x) columns[x + 2] = static_cast<std::uint8_t>(columns[x + 2] + line[x]);
+    }
+    const auto* here = &map[static_cast<std::size_t>(y * w)];
+    const auto enough = [&](int across) { return (across * (bottom - top + 1) * 3 + 4) / 5; };
+    const auto row = [&](int from, int to, int needed) {
+        for (int x = from; x < to; ++x) {
+            const auto sum = static_cast<std::uint8_t>(columns[x] + columns[x + 1] + columns[x + 2] + columns[x + 3] + columns[x + 4]);
+            shows[x] = here[x] & (sum >= static_cast<std::uint8_t>(needed));
+        }
+    };
+    row(0, 1, enough(3));
+    row(1, 2, enough(4));
+    row(2, w - 2, enough(5));
+    row(w - 2, w - 1, enough(4));
+    row(w - 1, w, enough(3));
+}
+}
+
+// Notes which pixels of a picture count.
+void Scenery::remember(Counted& counted, int number) const {
+    if (number < 0 || counted.number == number) return;
+    const auto& picture = pictures_[static_cast<std::size_t>(number)];
+    counted.number = number;
+    counted.pixels.resize(picture.pixels.size());
+    std::transform(picture.pixels.begin(), picture.pixels.end(), counted.pixels.begin(),
+                   [&](std::uint8_t pixel) { return static_cast<std::uint8_t>(picture.kinds[pixel] != ignored); });
+}
+
 void Scenery::compare(const Picture& picture, const std::uint8_t* pixels, const Pointer& pointer, const Share& share) {
     constexpr int w = game_width, h = game_height;
     std::vector<std::uint8_t> same(drawn_.size());
@@ -225,10 +284,12 @@ void Scenery::compare(const Picture& picture, const std::uint8_t* pixels, const 
     const Box still{static_cast<int>(picture.still[0]), static_cast<int>(picture.still[1]), static_cast<int>(std::min<std::uint32_t>(picture.still[2], w)),
                     static_cast<int>(std::min<std::uint32_t>(picture.still[3], h))};
     const Film* film = film_ >= 0 ? &films_[static_cast<std::size_t>(film_)] : nullptr;
+    remember(counted_, current_);
+    remember(over_counted_, over_);
     share(h / 16, [&](int part) {
         for (int y = part * 16; y < (part + 1) * 16; ++y) {
             const auto row = static_cast<std::size_t>(y * w);
-            for (std::size_t x = 0; x < w; ++x) same[row + x] = pixels[row + x] == picture.pixels[row + x] && picture.kinds[pixels[row + x]] != ignored;
+            equal_row(&pixels[row], &picture.pixels[row], &counted_.pixels[row], &same[row]);
             if (film && y >= static_cast<int>(film->head.top) && y < static_cast<int>(film->head.top + film->head.height)) {
                 const auto* line = film->frame(frame_) + (static_cast<std::size_t>(y) - film->head.top) * film->head.width;
                 for (std::size_t x = 0; x < film->head.width; ++x) same[row + film->head.left + x] = pixels[row + film->head.left + x] == line[x];
@@ -244,28 +305,24 @@ void Scenery::compare(const Picture& picture, const std::uint8_t* pixels, const 
     });
     const auto* over = over_ >= 0 ? &pictures_[static_cast<std::size_t>(over_)] : nullptr;
     std::vector<std::uint8_t> same_over(over ? same.size() : 0);
-    for (std::size_t i = 0; i < same_over.size(); ++i) same_over[i] = pixels[i] == over->pixels[i] && over->kinds[pixels[i]] != ignored;
-    // Single pixels that happen to be the same inside something else do not count.
+    if (over)
+        for (std::size_t row = 0; row < same.size(); row += w) equal_row(&pixels[row], &over->pixels[row], &over_counted_.pixels[row], &same_over[row]);
+    // Single pixels that happen to be the same inside something else do not
+    // count: three of five around must be the same too.
     in_front_.assign(same.size(), 0);
     share(h / 16, [&](int part) {
-        for (const auto* map : {&same, &same_over}) {
-            if (map->empty()) continue;
-            for (int y = part * 16; y < (part + 1) * 16; ++y) {
-                const int top = std::max(y - 2, 0), bottom = std::min(y + 2, h - 1);
-                int columns[game_width];
-                for (int x = 0; x < w; ++x) {
-                    columns[x] = 0;
-                    for (int v = top; v <= bottom; ++v) columns[x] += (*map)[static_cast<std::size_t>(v * w + x)];
-                }
-                for (int x = 0; x < w; ++x) {
-                    const int left = std::max(x - 2, 0), right = std::min(x + 2, w - 1);
-                    int sum = 0;
-                    for (int u = left; u <= right; ++u) sum += columns[u];
-                    const auto at = static_cast<std::size_t>(y * w + x);
-                    const bool shows = (*map)[at] && sum * 5 >= (right - left + 1) * (bottom - top + 1) * 3;
-                    if (map == &same) drawn_[at] = !shows;
-                    else if (shows && drawn_[at]) drawn_[at] = 0, in_front_[at] = 255;
-                }
+        for (int y = part * 16; y < (part + 1) * 16; ++y) {
+            const auto row = static_cast<std::size_t>(y * w);
+            std::uint8_t shows[game_width];
+            mostly_row(same, y, shows);
+            auto *drawn = &drawn_[row], *front = &in_front_[row];
+            for (int x = 0; x < w; ++x) drawn[x] = !shows[x];
+            if (!over) continue;
+            mostly_row(same_over, y, shows);
+            for (int x = 0; x < w; ++x) {
+                const auto in_front = static_cast<std::uint8_t>(shows[x] & drawn[x]);
+                drawn[x] ^= in_front;
+                front[x] = static_cast<std::uint8_t>(-in_front);
             }
         }
     });
@@ -278,21 +335,35 @@ void Scenery::arrange(const std::uint8_t* pixels, const std::uint8_t* palette, c
     const auto stride = (static_cast<std::size_t>(width) * 3 + 3) & ~std::size_t{3};
     layer.assign(stride * game_height, 0);
     visible_.assign(static_cast<std::size_t>(width * game_height), 0);
+    std::array<std::array<std::uint8_t, 3>, 256> colours;
+    for (std::size_t i = 0; i < 256; ++i)
+        for (std::size_t c = 0; c < 3; ++c) colours[i][c] = static_cast<std::uint8_t>(palette[i * 3 + 2 - c] * 255 / 63);
     const auto put = [&](int from_x, int from_y, int x, int y, bool visible) {
         x += more;
         if (x < 0 || x >= width || y < 0 || y >= game_height) return;
-        const auto* colour = palette + pixels[from_y * game_width + from_x] * 3;
-        auto* to = &layer[static_cast<std::size_t>(game_height - 1 - y) * stride + static_cast<std::size_t>(x) * 3];
-        for (int c = 0; c < 3; ++c) to[c] = static_cast<std::uint8_t>(colour[2 - c] * 255 / 63);
+        const auto& colour = colours[pixels[from_y * game_width + from_x]];
+        std::copy(colour.begin(), colour.end(), &layer[static_cast<std::size_t>(game_height - 1 - y) * stride + static_cast<std::size_t>(x) * 3]);
         visible_[static_cast<std::size_t>(y * width + x)] = visible ? 255 : 0;
     };
     const Box box = pointer_box(pointer.x, pointer.y);
     const bool shifted = pointer.right || pointer.down;
     for (int y = 0; y < game_height; ++y) {
-        for (int x = 0; x < game_width; ++x) {
-            const bool drawn = drawn_[static_cast<std::size_t>(y * game_width + x)], at_pointer = box.has(x, y);
-            if (move && on_icons(x, y) && (shifted || !at_pointer)) continue;
-            put(x, y, x, y, drawn && !(shifted && at_pointer));
+        const auto* from = pixels + y * game_width;
+        const auto* drawn = &drawn_[static_cast<std::size_t>(y * game_width)];
+        auto* to = &layer[static_cast<std::size_t>(game_height - 1 - y) * stride + static_cast<std::size_t>(more) * 3];
+        auto* visible = &visible_[static_cast<std::size_t>(y * width + more)];
+        for (int x = 0; x < game_width; ++x, to += 3) {
+            const auto& colour = colours[from[x]];
+            to[0] = colour[0], to[1] = colour[1], to[2] = colour[2];
+        }
+        for (int x = 0; x < game_width; ++x) visible[x] = static_cast<std::uint8_t>(-drawn[x]);
+        if (shifted && y >= box.top && y < box.bottom)
+            for (int x = std::max(box.left, 0); x < std::min(box.right, game_width); ++x) visible[x] = 0;
+        if (!move) continue;
+        for (int x = icon_row.left; x < game_width; ++x) {
+            if (!on_icons(x, y) || (!shifted && box.has(x, y))) continue;
+            to = &layer[static_cast<std::size_t>(game_height - 1 - y) * stride + static_cast<std::size_t>(more + x) * 3];
+            to[0] = to[1] = to[2] = visible[x] = 0;
         }
     }
     if (icons) {
@@ -321,10 +392,16 @@ void Scenery::arrange(const std::uint8_t* pixels, const std::uint8_t* palette, c
     auto known = visible_;
     for (int round = 0; round < 2; ++round) {
         const auto before = known;
+        std::vector<std::uint8_t> columns(static_cast<std::size_t>(width + 2)), near(static_cast<std::size_t>(width));
         for (int y = 0; y < game_height; ++y) {
+            // Only the pixels next to a known one need a closer look.
+            const auto* here = &before[static_cast<std::size_t>(y * width)];
+            const auto *above = y > 0 ? here - width : here, *under = y < game_height - 1 ? here + width : here;
+            for (std::size_t x = 0; x < near.size(); ++x) columns[x + 1] = above[x] | here[x] | under[x];
+            for (std::size_t x = 0; x < near.size(); ++x) near[x] = static_cast<std::uint8_t>((columns[x] | columns[x + 1] | columns[x + 2]) & ~here[x]);
             for (int x = 0; x < width; ++x) {
                 const auto at = static_cast<std::size_t>(y * width + x);
-                if (before[at]) continue;
+                if (!near[static_cast<std::size_t>(x)]) continue;
                 int sum[3] = {}, count = 0;
                 for (int v = std::max(y - 1, 0); v <= std::min(y + 1, game_height - 1); ++v) {
                     for (int u = std::max(x - 1, 0); u <= std::min(x + 1, width - 1); ++u) {
@@ -357,6 +434,37 @@ Image decode(std::ifstream& in, std::uint32_t offset, std::uint32_t size, int ch
 }
 }
 
+// Like scale, but leaves that to others.
+std::shared_ptr<Scenery::Scaled> Scenery::read(const Part& art_file, const Part& team_file, int number, const Box& part) const {
+    const auto open = [this](const Part& file, int channels, int& width, int& height) {
+        std::ifstream in(file_, std::ios::binary);
+        return decode(in, file.offset, file.size, channels, width, height);
+    };
+    int width = 0, height = 0, team_width = 0, team_height = 0;
+    std::future<Image> team_image;
+    if (team_file.size) team_image = std::async(std::launch::async, [&] { return open(team_file, 1, team_width, team_height); });
+    const auto image = open(art_file, 4, width, height);
+    const auto team = team_image.valid() ? team_image.get() : Image{nullptr, stbi_image_free};
+    if (!image || (team_file.size && (!team || team_width != 2 * width || team_height != height))) return nullptr;
+    const auto w = static_cast<std::size_t>(width), h = static_cast<std::size_t>(height);
+    auto art = std::make_shared<Art>();
+    art->width = width, art->height = height;
+    art->colours.assign(image.get(), image.get() + w * h * 4);
+    if (team) {
+        art->team.resize(w * h * 2);
+        for (std::size_t y = 0; y < h; ++y) {
+            const auto* from = team.get() + y * w * 2;
+            auto* to = &art->team[y * w * 2];
+            for (std::size_t x = 0; x < w; ++x) to[x * 2] = from[x], to[x * 2 + 1] = from[x + w];
+        }
+    }
+    auto result = std::make_shared<Scaled>();
+    result->number = number;
+    result->box = part;
+    result->unscaled = std::move(art);
+    return result;
+}
+
 std::shared_ptr<Scenery::Scaled> Scenery::scale(int number, const Place& place, const Share& share) const {
     const auto& p = pictures_[static_cast<std::size_t>(number)];
     return scale(p.art, p.team, number, {-wing, 0, game_width + wing, game_height}, place, share);
@@ -365,6 +473,7 @@ std::shared_ptr<Scenery::Scaled> Scenery::scale(int number, const Place& place, 
 // "part" is what the files show, in pixels of the game.
 std::shared_ptr<Scenery::Scaled> Scenery::scale(const Part& art_file, const Part& team_file, int number, const Box& part, const Place& place,
                                                 const Share& share) const {
+    if (unscaled_) return read(art_file, team_file, number, part);
     Files files;
     int team_width = 0, team_height = 0;
     const auto open = [&](int which) {
@@ -476,7 +585,7 @@ void Scenery::show_film(const std::uint8_t* pixels, const Share& share) {
         const int frame = find_frame(film, pictures_[static_cast<std::size_t>(current_)], pixels);
         if (frame < 0) continue;
         film_ = static_cast<int>(i), frame_ = frame;
-        if (film_ == film_before && frame_ == frame_before && frame_art_ && frame_art_->place == place_) return;
+        if (film_ == film_before && frame_ == frame_before && frame_art_ && (unscaled_ || frame_art_->place == place_)) return;
         const auto& h = film.head;
         const Box box{static_cast<int>(h.left), static_cast<int>(h.top), static_cast<int>(h.left + h.width), static_cast<int>(h.top + h.height)};
         const auto& parts = film.parts[static_cast<std::size_t>(frame)];
@@ -489,9 +598,9 @@ void Scenery::show_film(const std::uint8_t* pixels, const Share& share) {
 // icons_ has for each pixel how light it is, how much it covers of what is
 // behind it, and how much of the game's own icon shows when that is lit.
 void Scenery::scale_icons() {
-    constexpr int from_width = (game_width - icon_left) * 3, from_height = icon_height * 3;
+    constexpr int from_width = (game_width - icon_left) * icon_scale, from_height = icon_height * icon_scale;
     auto& to = icon_art_;
-    const double size = 3.0 * game_width / place_.width;
+    const double size = static_cast<double>(icon_scale) * game_width / place_.width;
     to.width = static_cast<int>(from_width / size), to.height = static_cast<int>(from_height / size);
     to.left = place_.width + 2 * place_.wing - to.width;
     const auto count = static_cast<std::size_t>(to.width) * static_cast<std::size_t>(to.height);
@@ -532,12 +641,12 @@ Scenery::Rows Scenery::look(const std::uint8_t* pixels, const std::uint8_t* pale
     place_ = place;
     const auto numbers = find(pixels);
     const auto art = [&](int number) -> std::shared_ptr<Scaled> {
-        const auto known = std::find_if(recent_.begin(), recent_.end(), [&](const auto& s) { return s->number == number && s->place == place; });
+        const auto known = std::find_if(recent_.begin(), recent_.end(), [&](const auto& s) { return s->number == number && (unscaled_ || s->place == place); });
         if (known != recent_.end()) {
             std::rotate(recent_.begin(), known, known + 1);
         } else if (auto scaled = scale(number, place, share)) {
             recent_.insert(recent_.begin(), std::move(scaled));
-            if (recent_.size() > remembered) recent_.pop_back();
+            if (recent_.size() > (unscaled_ ? remembered_unscaled : remembered)) recent_.pop_back();
         } else {
             return nullptr;
         }
@@ -550,7 +659,7 @@ Scenery::Rows Scenery::look(const std::uint8_t* pixels, const std::uint8_t* pale
     if (over_ >= 0 && !(over_art_ = art(over_))) over_ = -1;
     if (current_ < 0) art_ = nullptr;
     if (over_ < 0) over_art_ = nullptr;
-    if (moved) scale_icons();
+    if (moved && !unscaled_) scale_icons();
     const auto frame_before = frame_art_;
     show_film(pixels, share);
     const bool known = current_ >= 0, icons = known && pictures_[static_cast<std::size_t>(current_)].icons;
@@ -565,9 +674,14 @@ Scenery::Rows Scenery::look(const std::uint8_t* pixels, const std::uint8_t* pale
         arrange(pixels, palette, pointer, icons, layer);
         busy.assign(game_width / cell * (game_height / cell), 0);
         const Box box = pointer_box(pointer.x, pointer.y);
-        for (int y = 0; y < game_height; ++y)
-            for (int x = 0; x < game_width; ++x)
-                if (drawn_[static_cast<std::size_t>(y * game_width + x)] && !box.has(x, y)) busy[static_cast<std::size_t>(y / cell * (game_width / cell) + x / cell)] = 1;
+        for (int y = 0; y < game_height; ++y) {
+            auto line = drawn_.begin() + y * game_width;
+            std::uint8_t without[game_width];
+            std::copy_n(line, game_width, without);
+            if (y >= box.top && y < box.bottom)
+                for (int x = std::max(box.left, 0); x < std::min(box.right, game_width); ++x) without[x] = 0;
+            for (int x = 0; x < game_width; ++x) busy[static_cast<std::size_t>(y / cell * (game_width / cell) + x / cell)] |= without[x];
+        }
     }
     {
         const std::lock_guard lock(mutex_);
@@ -590,6 +704,7 @@ Scenery::Rows Scenery::look(const std::uint8_t* pixels, const std::uint8_t* pale
         while (rows.first < rows.last && same(rows.first)) ++rows.first;
         while (rows.last > rows.first && same(rows.last - 1)) --rows.last;
         if (frame_art_ != frame_before) {
+            if (unscaled_) return {0, game_height};
             // All of the film, a little more for the soft edges.
             for (const auto& art : {frame_before, frame_art_}) {
                 if (!art) continue;
@@ -600,6 +715,16 @@ Scenery::Rows Scenery::look(const std::uint8_t* pixels, const std::uint8_t* pale
         if (on_ != on_before) rows = {0, std::max(rows.last, icon_height)};
     }
     return rows;
+}
+
+const Scenery::Box& Scenery::icon_box(int number) { return icon_boxes[number]; }
+
+Scenery::Layers Scenery::layers() const {
+    Layers all{art_->unscaled, over_art_ ? over_art_->unscaled : nullptr, frame_art_ ? frame_art_->unscaled : nullptr, {}, visible_.data(),
+               in_front_.data(), pictures_[static_cast<std::size_t>(current_)].icons != 0, 0, brightness_, &team_};
+    if (frame_art_) all.film_box = frame_art_->box;
+    for (std::size_t i = 0; i < on_.size(); ++i) all.lit |= static_cast<unsigned>(on_[i]) << i;
+    return all;
 }
 
 void Scenery::blend(std::uint32_t* row, int y) const {
