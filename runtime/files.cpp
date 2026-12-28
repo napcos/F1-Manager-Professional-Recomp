@@ -12,7 +12,7 @@ namespace fs = std::filesystem;
 enum { ok = 0, not_found = 2, no_path = 3, too_many = 4, access_denied = 5, bad_handle = 6, bad_request = 1 };
 
 Files::Files(const fs::path& program, fs::path user)
-    : image_(program, std::ios::binary), attached_(recomp::AttachedDisc::find(image_)),
+    : image_(program, std::ios::binary), attached_(recomp::Attachment::find(image_, recomp::Attachment::disc)),
       disc_(image_, attached_.offset, attached_.length), user_(std::move(user)) {
     fs::create_directories(user_);
 }

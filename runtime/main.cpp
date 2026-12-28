@@ -1,5 +1,6 @@
 #include "dos.hpp"
 #include "files.hpp"
+#include "game.hpp"
 #include "guest.hpp"
 #include "input.hpp"
 #include "interrupts.hpp"
@@ -14,6 +15,7 @@
 #include <cstring>
 #include <exception>
 #include <filesystem>
+#include <fstream>
 #include <string>
 
 #ifdef _WIN32
@@ -23,14 +25,10 @@
 #include <windows.h>
 #endif
 
-extern "C" void guest_crt_start();
-extern "C" std::uint8_t guest_data[];
-extern "C" std::uint8_t stack_start;
-
 namespace {
 template <class T>
 void set(std::uint32_t offset, T value) {
-    std::memcpy(guest_data + offset, &value, sizeof value);
+    std::memcpy(game::data + offset, &value, sizeof value);
 }
 
 // What the Watcom startup code finds out from DOS before it runs any C code.
@@ -42,7 +40,7 @@ void prepare_c_runtime(const std::string& arguments) {
         return address;
     };
     const auto command_line = text(arguments), program = text("C:\\F1.EXE"), environment = text("");
-    const auto top = guest_address(&stack_start);
+    const auto top = guest_address(game::stack);
     set(0x11bec, top); // stack pointer on entry
     set(0x11bf0, top); // end of the program; the heap grows through DPMI
     set(0x11bf4, command_line);
@@ -80,11 +78,15 @@ int main(int argc, char** argv) {
         else arguments += (arguments.empty() ? "" : " ") + std::string(argv[i]);
     }
     try {
+        memory::map_low();
+        {
+            std::ifstream self(program, std::ios::binary);
+            game::load(self);
+        }
         // Saved games and other files the game writes go next to the program.
         const auto data = program.parent_path() / "f1-data";
         Files files(program, data);
         snapshot::start(files);
-        memory::map_low();
         window::use_scenery(program.parent_path() / "f1-hd.dat");
         video::start(screenshot, trace);
         menu::start(data / "menu");
@@ -93,8 +95,8 @@ int main(int argc, char** argv) {
         input::start();
         interrupts::start();
         prepare_c_runtime(arguments);
-        GuestStack stack{guest_address(&stack_start)};
-        guest_call(&stack, guest_address(reinterpret_cast<const void*>(&guest_crt_start)), 0, 0);
+        GuestStack stack{guest_address(game::stack)};
+        guest_call(&stack, game::entry, 0, 0);
     } catch (const std::exception& e) {
         std::fprintf(stderr, "%s\n", e.what());
         return 1;

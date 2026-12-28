@@ -11,20 +11,23 @@ global interrupt_check_pending
 global guest_default_interrupt
 global guest_call_return
 global guest_interrupt_return
-global guest_arena
+global guest_space
+global guest_space_end
 global save_fpu
 global load_fpu
 
-GUEST_ARENA_SIZE equ 64 << 20 ; as in memory.cpp
+; Addresses that the converted game and its memory have, as in game_image.hpp.
+GAME_START equ 0x1010000
+GAME_END equ 0x2000000 + (64 << 20)
 
 extern interrupt_check
 extern next_interrupt
 
 %ifidn __OUTPUT_FORMAT__, elf64
 section .note.GNU-stack noalloc noexec nowrite progbits
-; Saved games hold return addresses into this code and pointers into the memory
-; at the end. Both have sections of their own, which CMake puts at fixed
-; addresses, so that saves outlive changes to the rest of the program.
+; Saved games hold return addresses into this code. It has a section of its own,
+; which CMake puts at a fixed address, so that saves outlive changes to the rest
+; of the program.
 section gentry progbits alloc exec nowrite align=16
 %else
 section .text code align=16
@@ -164,12 +167,17 @@ section .bss bss align=4096
 %endif
 guest_int_number: resd 1
 
-; Extended memory for the game.
+; Space at the addresses of the game. On Linux CMake puts this section exactly
+; there. Windows refuses programs with gaps between sections, so there it is
+; large enough to reach from the end of the program over all of them.
 %ifidn __OUTPUT_FORMAT__, elf64
-section garena nobits alloc noexec write align=4096
-%endif
+section gspace nobits alloc noexec write align=4096
+guest_space: resb GAME_END - GAME_START
+%else
 alignb 4096
-guest_arena: resb GUEST_ARENA_SIZE
+guest_space: resb GAME_END - 0x200000
+%endif
+guest_space_end:
 
 %ifidn __OUTPUT_FORMAT__, win64
 section .text

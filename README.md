@@ -2,7 +2,7 @@
 
 Static recompilation of the DOS game *F1 Manager Professional* (Software 2000, 1997) into a native 64-bit program for Windows and Linux. The game's own code is converted, not rewritten.
 
-You need an ISO image of your own copy of the game to build it. The finished program carries the game's data inside, so it runs without the ISO. For the same reason, **do not share the program you build**: it contains the whole game. No game file, and nothing generated from one, belongs in this repository.
+You need an image of your own copy of the game's CD. The launcher converts it and installs a program that carries the game's data inside, so it runs without the disc. For the same reason, **do not share the installed program**: it contains the whole game. No game file, and nothing generated from one, belongs in this repository.
 
 ## Status
 
@@ -18,7 +18,20 @@ The converted game starts, plays its films with sound and plays a whole race wee
 | Timer | Working |
 | Sound of films and effects | Working |
 | Menu with screen settings and saved games (F10) | Working, also during a race weekend and in the 3D view |
-| Music | To do. It is on audio tracks of the CD, which an ISO file cannot hold |
+| Launcher | Working on Linux, and on Windows under Wine |
+| Music | To do. It is on audio tracks of the CD, which an ISO file cannot hold; the launcher copies them from a BIN/CUE image |
+
+## Launcher
+
+`f1-launcher` is one file with everything needed to make the game: no compiler, no terminal, no other download. It asks for three things:
+
+1. **The disc**: an ISO file, or a BIN file with its CUE sheet. A BIN/CUE image also has the music, which goes to the folder `music` as WAV files. The game does not play them yet.
+2. **`f1-hd.dat`**, optional: the [high-definition backgrounds](#high-definition-backgrounds).
+3. **The folder** to install to. Saved games in it stay when you install again, for example with a newer launcher.
+
+After that it starts the game, also the next time you open it. The launcher itself has nothing of the game inside, so it can be shared.
+
+Each run of the *Native x64* workflow on GitHub keeps a launcher for Linux and one for Windows under *Artifacts*. On Linux, make the file executable; it needs SDL 2 (`sdl2-compat` on Arch Linux, `libsdl2-2.0-0` on Ubuntu) and a system at least as new as the one that built it. File dialogs come from `kdialog` or `zenity`; without them the launcher shows its own.
 
 ## Menu
 
@@ -56,20 +69,24 @@ Without Vulkan, or when it stops working, the processor makes the same picture, 
 
 ## How it works
 
-1. CMake takes `F1.EXE` and `3D.RSC` out of your ISO and checks that they are the supported versions.
+The runtime, which stands in for DOS and the PC hardware, is compiled once and is the same for everybody. The launcher adds the game to it:
+
+1. It takes `F1.EXE` and `3D.RSC` out of your disc image and checks that they are the supported versions.
 2. [SR](https://github.com/M-HT/SR), in `third_party/sr`, disassembles `F1.EXE` and writes x64 assembly. It reads hints from `hints/f1`.
-3. `near-jumps` gives every branch room for the longer x64 code.
-4. NASM assembles the result into one object file.
-5. The object is linked with `runtime`, which stands in for DOS and the PC hardware. Converted code calls it for every interrupt and port access.
-6. `attach-disc` adds the ISO to the end of the program, which makes it about 500 MB.
+3. `installer/near_jumps.cpp` gives every branch room for the longer x64 code.
+4. [NASM](https://www.nasm.us/), in `third_party/nasm`, assembles the result.
+5. `installer/link.cpp` gives the result its addresses. Converted code calls the runtime for every interrupt and port access; those places are filled in when the game starts.
+6. The installed program is the runtime, the converted game and the ISO image, one after the other, about 500 MB.
+
+SR and NASM are command line programs, but they are compiled into the launcher, which starts itself again to run them. The converted code is the same on Windows and Linux.
 
 The program reads the game files from its own copy of the disc and never changes it. Whatever the game writes goes to `f1-data` next to the program, and those files then take priority over the disc.
 
-The menu stops the game between two of its instructions, where all its registers are on its own stack. A saved game holds the game's memory and the state of the runtime at that moment, so it works in any screen. Everything it can point to must be at the same address when it is loaded: on Linux the linker puts those sections at fixed addresses.
+The menu stops the game between two of its instructions, where all its registers are on its own stack. A saved game holds the game's memory and the state of the runtime at that moment, so it works in any screen. Everything it can point to must be at the same address when it is loaded: the converted game always is, and on Linux the linker also puts the runtime's entry points at fixed addresses.
 
-Converted code uses 32-bit addresses, some of them fixed: DOS memory at `80000h` and the VGA window at `A0000h`. The program is therefore linked at a low fixed address. On Windows it starts itself a second time when something already occupies that memory.
+Converted code uses 32-bit addresses, some of them fixed: DOS memory at `80000h` and the VGA window at `A0000h`. The program is therefore linked at a low fixed address, with free space where the converted game goes (`include/recomp/game_image.hpp`). On Windows it starts itself a second time when something already occupies that memory.
 
-The game draws the track with a 3D library that loads its drivers from `3D.RSC` while the game runs. They are x86 code too, so they are converted in advance: `link-drivers` joins the four of them into one executable, which then goes through steps 2 to 4. When the game loads a driver, the runtime points it to the converted code. The library also relies on failing divisions being skipped, which the runtime does with a signal or exception handler.
+The game draws the track with a 3D library that loads its drivers from `3D.RSC` while the game runs. They are x86 code too, so they are converted in advance: `installer/link_drivers.cpp` joins the four of them into one executable, which then goes through steps 2 to 4. When the game loads a driver, the runtime points it to the converted code. The library also relies on failing divisions being skipped, which the runtime does with a signal or exception handler.
 
 The game mixes its own sound with the Miles Sound System 3.50. The runtime takes the place of that library's Sound Blaster 16 driver and sends the mixed sound to the system.
 
@@ -81,11 +98,11 @@ The game mixes its own sound with the Miles Sound System 3.50. The runtime takes
 | `instruction_replacements.sci` | Instructions SR cannot convert, and code that must behave differently outside DOS. |
 | `global_aliases.sci` | Names for addresses the runtime uses. |
 
-Addresses are for the `F1.EXE` with SHA-256 `7fa367e78a3ed20ddbb4aecf52e1b88bfa7422e178b7274ea076e1039507be25`, loaded at `0x10000`. Those in `hints/drivers` are for the executable that `link-drivers` makes from `3D.RSC`. Some addresses marked as data may be code that is only reached in ways the script cannot follow; running into one crashes the program.
+Addresses are for the `F1.EXE` with SHA-256 `7fa367e78a3ed20ddbb4aecf52e1b88bfa7422e178b7274ea076e1039507be25`, loaded at `0x10000`. Those in `hints/drivers` are for the executable that `installer/link_drivers.cpp` makes from `3D.RSC`. Some addresses marked as data may be code that is only reached in ways the script cannot follow; running into one crashes the program.
 
 ## Build
 
-You need CMake 3.20, a C++20 compiler for x86-64, and [NASM](https://www.nasm.us/). NASM 2.15.03 to 2.15.05 have a bug that breaks SR's output.
+You need CMake 3.20, a C++20 compiler for x86-64, and [NASM](https://www.nasm.us/), which assembles a few files of the runtime. This makes the launcher. No image of the game is needed for that.
 
 ### Linux
 
@@ -99,7 +116,7 @@ These steps were tested on Ubuntu 24.04, and the parts without SDL also with the
    sudo pacman -Syu --needed base-devel git cmake nasm sdl2-compat
    ```
 
-   Ubuntu 24.04 or later (22.04 ships one of the NASM versions that do not work):
+   Ubuntu 24.04 or later:
 
    ```sh
    sudo apt update
@@ -113,33 +130,33 @@ These steps were tested on Ubuntu 24.04, and the parts without SDL also with the
    cd F1-Manager-Professional-Recomp
    ```
 
-3. Build and test. Give the path to your ISO, here `F1_PRO.iso` in the folder above:
+3. Build and test:
 
    ```sh
-   cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DF1_ISO=../F1_PRO.iso
+   cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
    cmake --build build --parallel
    ctest --test-dir build --output-on-failure
    ```
 
-4. Play:
+4. Install the game and play:
 
    ```sh
-   ./build/f1
+   ./build/f1-launcher
    ```
 
-   You can move `build/f1` wherever you like; it needs no other file of the game.
+   You can move `build/f1-launcher` wherever you like; it needs no other file.
 
 ### Windows
 
 Run this in a Visual Studio developer prompt:
 
 ```sh
-cmake -S . -B build -A x64 -DF1_ISO=C:/path/to/F1_PRO.iso
+cmake -S . -B build -A x64
 cmake --build build --config Release --parallel
 ctest --test-dir build -C Release --output-on-failure
 ```
 
-The result is `f1.exe` in `build/Release`. Copy it wherever you like; it needs no other file.
+The result is `f1-launcher.exe` in `build/Release`. Copy it wherever you like; it needs no other file.
 
 ### Windows from Linux
 
@@ -163,17 +180,23 @@ MinGW-w64 builds the same Windows program without leaving Linux. These steps wer
 2. In the source directory, build into a directory of its own:
 
    ```sh
-   cmake -S . -B build-windows -DCMAKE_TOOLCHAIN_FILE=cmake/mingw-w64.cmake -DCMAKE_BUILD_TYPE=Release -DF1_ISO=../F1_PRO.iso
+   cmake -S . -B build-windows -DCMAKE_TOOLCHAIN_FILE=cmake/mingw-w64.cmake -DCMAKE_BUILD_TYPE=Release
    cmake --build build-windows --parallel
    ```
 
-The result is `build-windows/f1.exe`. Copy that one file to the Windows PC; it needs no DLL and no other file.
+The result is `build-windows/f1-launcher.exe`. Copy that one file to the Windows PC; it needs no DLL and no other file.
+
+### Without the launcher
+
+For development, `-DF1_ISO=/path/to/F1_PRO.iso` (or a CUE file) also makes the finished game, `f1`, in the build directory each time.
 
 ### Options and tools
 
+These are options of the game, `f1`.
+
 `--no-vulkan` draws without the graphics card, and `--slow-vulkan` accepts a Vulkan driver that is itself a program, such as Mesa's llvmpipe, for tests. `--trace` prints every DOS call. `--screenshot file.bmp` keeps saving the picture. `--record file.wav` saves the sound instead of playing it. With `--screenshot`, the game also runs where there is no desktop.
 
-With `-DF1_TOOLS_ONLY=ON`, only the tools, the runtime and the tests are built, without an ISO. The tests convert, assemble, link and run a tiny DOS program made for the purpose, so they need no game file.
+The tests convert and run a tiny DOS program and read a tiny CD, both made for the purpose, so they need no game file.
 
 `le-tool` inspects DOS LE executables: `le-tool inspect F1.EXE`.
 
@@ -185,9 +208,9 @@ The code of this project is free software under the [GNU General Public License,
 
 The license does not cover:
 
-- **The game.** *F1 Manager Professional*, its program, graphics, sound and trademarks belong to their owners. Nothing here gives you rights to them, so do not share the program you build, your ISO or `f1-hd.dat`.
+- **The game.** *F1 Manager Professional*, its program, graphics, sound and trademarks belong to their owners. Nothing here gives you rights to them, so do not share the installed game, your ISO or `f1-hd.dat`.
 - **Third-party code**, which keeps its own licenses, listed below.
 
 ## Third-party code
 
-See `third_party/sr/README.md` for the origin and licenses of SR and udis86, and `third_party/vulkan/README.md` for the Vulkan headers. The menu uses stb_truetype and the high-definition backgrounds use stb_image, both from [stb](https://github.com/nothings/stb) (public domain or MIT). The menu's font is [Barlow Condensed](https://github.com/jpt/barlow) (SIL Open Font License, in `third_party/barlow/OFL.txt`).
+See `third_party/sr/README.md` for the origin and licenses of SR and udis86, `third_party/nasm/README.md` for NASM, and `third_party/vulkan/README.md` for the Vulkan headers. The menu uses stb_truetype and the high-definition backgrounds use stb_image, both from [stb](https://github.com/nothings/stb) (public domain or MIT). The menu's font is [Barlow Condensed](https://github.com/jpt/barlow) (SIL Open Font License, in `third_party/barlow/OFL.txt`).

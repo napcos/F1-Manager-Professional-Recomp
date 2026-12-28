@@ -1,5 +1,5 @@
 #pragma once
-#include "recomp/attached_disc.hpp"
+#include "recomp/attachment.hpp"
 #include "recomp/disc.hpp"
 
 #include <cstdint>
@@ -54,7 +54,7 @@ private:
         std::uint32_t size = 0;
     };
     std::ifstream image_;
-    recomp::AttachedDisc attached_;
+    recomp::Attachment attached_;
     recomp::Disc disc_;
     std::filesystem::path user_;
     std::map<int, std::unique_ptr<Open>> open_;

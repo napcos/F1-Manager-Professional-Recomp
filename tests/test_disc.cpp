@@ -1,4 +1,4 @@
-#include "recomp/attached_disc.hpp"
+#include "recomp/attachment.hpp"
 #include "recomp/disc.hpp"
 #include <sstream>
 int main() {
@@ -22,9 +22,9 @@ int main() {
         // As the built program carries it.
         std::ostringstream program;
         program << "program" << bytes;
-        recomp::AttachedDisc::write_tail(program, bytes.size());
+        recomp::Attachment::write_tail(program, recomp::Attachment::disc, bytes.size());
         std::istringstream input(program.str());
-        const auto image=recomp::AttachedDisc::find(input);
+        const auto image=recomp::Attachment::find(input, recomp::Attachment::disc);
         if(image.offset!=7 || image.length!=bytes.size()) return false;
         recomp::Disc disc(input,image.offset,image.length);
         const auto* file=disc.find("movie\\won.mov");
@@ -34,7 +34,7 @@ int main() {
                disc.read(*file,2048,data,4)==0;
     };
     std::istringstream plain(bytes);
-    if(recomp::AttachedDisc::find(plain).length) return 1;
+    if(recomp::Attachment::find(plain, recomp::Attachment::disc).length) return 1;
     bytes[20*sector-2]='!';
     bytes[20*sector-1]='?';
     if(!load()) return 1;

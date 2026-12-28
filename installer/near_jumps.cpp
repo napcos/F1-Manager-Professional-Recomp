@@ -2,8 +2,10 @@
 // instructions are longer, so many short branches no longer reach. This
 // rewrites them all as near branches. LOOP and JECXZ only exist in the short
 // form, so they branch over a near JMP instead.
-#include <fstream>
-#include <iostream>
+#include "convert.hpp"
+
+#include <istream>
+#include <ostream>
 #include <string>
 
 namespace {
@@ -29,22 +31,10 @@ std::string rewrite(const std::string& line, unsigned& serial) {
 }
 }
 
-int main(int argc, char** argv) {
-    if (argc != 3) {
-        std::cerr << "Usage: near-jumps <input.inc> <output.inc>\n";
-        return 2;
-    }
-    std::ifstream in(argv[1]);
-    std::ofstream out(argv[2]);
-    if (!in || !out) {
-        std::cerr << "Cannot open " << (in ? argv[2] : argv[1]) << "\n";
-        return 1;
-    }
+void near_jumps(std::istream& in, std::ostream& out) {
     unsigned serial = 0;
     for (std::string line; std::getline(in, line);) {
         if (!line.empty() && line.back() == '\r') line.pop_back();
         out << rewrite(line, serial) << '\n';
     }
-    out.flush();
-    return in.bad() || !out ? 1 : 0;
 }

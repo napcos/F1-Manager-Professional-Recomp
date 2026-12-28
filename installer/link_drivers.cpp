@@ -1,14 +1,14 @@
 // The game loads the drivers of its 3D library, 32-bit Windows DLLs kept in
 // 3D.RSC, while it runs. SR converts DOS LE programs only, so this puts all
-// of them into one: link-drivers <3D.RSC> <drivers.exe>
+// of them into one.
 //
 // Object 1 holds the code of all drivers. Object 2 holds a table that the
 // runtime reads (see runtime/drivers.cpp), then the data.
+#include "convert.hpp"
+
 #include <algorithm>
 #include <cstdint>
 #include <cstring>
-#include <fstream>
-#include <iostream>
 #include <iterator>
 #include <map>
 #include <stdexcept>
@@ -16,7 +16,7 @@
 #include <vector>
 
 namespace {
-using Bytes = std::vector<std::uint8_t>;
+using recomp::Bytes;
 constexpr std::uint32_t page = 4096, code_base = 0x10000, data_base = 0x100000;
 
 std::uint32_t get(const Bytes& b, std::size_t at, unsigned size = 4) {
@@ -194,38 +194,21 @@ Bytes make_le(Program& program, std::uint32_t entry) {
 }
 }
 
-int main(int argc, char** argv) {
-    if (argc != 3) {
-        std::cerr << "Usage: link-drivers <3D.RSC> <drivers.exe>\n";
-        return 2;
-    }
-    try {
-        std::ifstream in(argv[1], std::ios::binary);
-        const Bytes file{std::istreambuf_iterator<char>(in), {}};
-        if (!in) throw std::runtime_error("Cannot read " + std::string(argv[1]));
-        Program program;
-        std::vector<Driver> drivers;
-        program.objects[1].resize(page); // for the table
-        const std::uint8_t signature[] = {'P', 'E', 0, 0, 0x4c, 1};
-        for (auto at = file.begin(); (at = std::search(at, file.end(), std::begin(signature), std::end(signature))) != file.end(); ++at)
-            drivers.push_back(add_driver(file, static_cast<std::size_t>(at - file.begin()), program));
-        if (drivers.empty()) throw std::runtime_error("No drivers found");
-        const auto table = make_table(drivers, program);
-        if (table.size() > page) throw std::runtime_error("Too many drivers");
-        std::copy(table.begin(), table.end(), program.objects[1].begin());
-        // SR needs an entry point: any function will do.
-        std::uint32_t entry = 0;
-        for (const auto& driver : drivers)
-            for (const auto address : driver.exports)
-                if (const auto place = driver.find(address); place.object == 0) entry = place.offset;
-        const auto out = make_le(program, entry);
-        std::ofstream file_out(argv[2], std::ios::binary);
-        file_out.write(reinterpret_cast<const char*>(out.data()), static_cast<std::streamsize>(out.size()));
-        if (!file_out.flush()) throw std::runtime_error("Cannot write " + std::string(argv[2]));
-        for (const auto& driver : drivers)
-            std::cout << driver.name << ": " << driver.exports.size() << " exports, " << driver.imports.size() << " imports\n";
-    } catch (const std::exception& e) {
-        std::cerr << e.what() << "\n";
-        return 1;
-    }
+Bytes link_drivers(const Bytes& resources) {
+    Program program;
+    std::vector<Driver> drivers;
+    program.objects[1].resize(page); // for the table
+    const std::uint8_t signature[] = {'P', 'E', 0, 0, 0x4c, 1};
+    for (auto at = resources.begin(); (at = std::search(at, resources.end(), std::begin(signature), std::end(signature))) != resources.end(); ++at)
+        drivers.push_back(add_driver(resources, static_cast<std::size_t>(at - resources.begin()), program));
+    if (drivers.empty()) throw std::runtime_error("No drivers found");
+    const auto table = make_table(drivers, program);
+    if (table.size() > page) throw std::runtime_error("Too many drivers");
+    std::copy(table.begin(), table.end(), program.objects[1].begin());
+    // SR needs an entry point: any function will do.
+    std::uint32_t entry = 0;
+    for (const auto& driver : drivers)
+        for (const auto address : driver.exports)
+            if (const auto place = driver.find(address); place.object == 0) entry = place.offset;
+    return make_le(program, entry);
 }

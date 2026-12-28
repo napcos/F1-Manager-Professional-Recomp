@@ -1,4 +1,5 @@
 #include "cheats.hpp"
+#include "game.hpp"
 
 #include <algorithm>
 #include <chrono>
@@ -6,8 +7,6 @@
 #include <cstring>
 #include <fstream>
 #include <string>
-
-extern "C" std::uint8_t guest_data[];
 
 namespace {
 // Addresses are those of F1.EXE, as in hints/f1. Its data starts here.
@@ -23,13 +22,13 @@ struct Table {
 
 int get(std::uint32_t address) {
     std::int32_t value;
-    std::memcpy(&value, guest_data + (address - data_start), sizeof value);
+    std::memcpy(&value, game::data + (address - data_start), sizeof value);
     return value;
 }
 
 void set(std::uint32_t address, int value) {
     const std::int32_t stored = value;
-    std::memcpy(guest_data + (address - data_start), &stored, sizeof stored);
+    std::memcpy(game::data + (address - data_start), &stored, sizeof stored);
 }
 
 // Up to four people play in turns.

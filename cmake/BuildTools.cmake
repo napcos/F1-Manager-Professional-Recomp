@@ -1,5 +1,5 @@
 # Makes the programs of tools/CMakeLists.txt available as targets.
-set(build_tools sr near-jumps attach-disc link-drivers make-sr-fixture)
+set(build_tools convert-game make-sr-fixture)
 if(NOT CMAKE_CROSSCOMPILING)
     add_subdirectory(tools)
     return()
