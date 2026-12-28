@@ -156,7 +156,10 @@ std::optional<Decoded> subset(const std::uint8_t* p,std::size_t n) {
     if(op==0xac) return Decoded{1,"lodsb"};
     if(op==0x06 || op==0x1e) return Decoded{1,"push"};
     if(op==0x07) return Decoded{1,"pop"};
-    if(op==0xff && n>=2 && (p[1]&0xf8)==0xd0) return Decoded{2,"call",Flow::call};
+    if(op==0xff && n>=2 && (p[1]&0x38)==0x10) {
+        const auto length=p[1]>=0xc0 ? 2u : memory_operand(p,n).length;
+        return Decoded{length,"call",Flow::call};
+    }
     if(op==0x1f) return Decoded{1,"pop"};
     if(op==0x0d && n>=5) return Decoded{5,"or"};
     if(op==0x3c && n>=2) return Decoded{2,"cmp"};
@@ -439,8 +442,17 @@ std::string translate(const Bytes& data,bool fragment) {
         }
         const auto& last=block.instructions.back();
         if(last.decoded.flow==Flow::stop && data[last.address]==0xff) {
-            out<<"    throw GuestIndirectCall(c.get("<<reg(data[last.address+1])<<"), "
-               <<last.address+2<<"u);\n";
+            const auto* p=data.data()+last.address;
+            out<<"    throw GuestIndirectCall(";
+            if(p[1]>=0xc0) out<<"c.get("<<reg(p[1])<<")";
+            else {
+                const auto operand=memory_operand(p,last.decoded.length);
+                out<<"mem.read32(";
+                if(operand.stack) out<<operand.address;
+                else out<<"c.ds_address("<<operand.address<<", 4u)";
+                out<<")";
+            }
+            out<<", "<<last.address+last.decoded.length<<"u);\n";
             continue;
         }
         if(last.decoded.flow==Flow::stop) {
