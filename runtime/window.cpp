@@ -72,6 +72,7 @@ bool window::has_scenery() { return scenery != nullptr; }
 
 #ifdef _WIN32
 #include "menu.hpp"
+#include "stretch.hpp"
 
 #define WIN32_LEAN_AND_MEAN
 #ifndef NOMINMAX
@@ -81,41 +82,61 @@ bool window::has_scenery() { return scenery != nullptr; }
 #include <windowsx.h>
 
 #include <algorithm>
+#include <condition_variable>
 #include <cstdlib>
+#include <mutex>
+#include <thread>
 #include <vector>
 
 namespace {
 HWND handle = nullptr;
-std::vector<std::uint8_t> picture;
-int picture_width = 0, picture_height = 0;
-std::vector<std::uint32_t> enlarged; // used instead when there is one
-int enlarged_width = 0, enlarged_height = 0, enlarged_wing = 0;
-std::vector<std::uint8_t> bright_picture; // while the panel is open, the originals
+
+// What the window shows.
+struct Picture {
+    std::vector<std::uint8_t> pixels; // as the game drew it
+    int width = 0, height = 0;
+    std::vector<std::uint32_t> enlarged; // used instead when there is one
+    int enlarged_width = 0, enlarged_height = 0, wing = 0;
+    std::vector<std::uint32_t> panel; // in front
+    int panel_width = 0, panel_height = 0;
+    window::Look look;
+};
+
+// What the game's thread hands to the one that paints. Only the game's thread
+// writes the picture, so it needs the lock for that alone.
+struct Shared {
+    std::mutex mutex;
+    std::condition_variable changed;
+    Picture picture;
+    bool repaint = false;
+};
+Shared& shared = *new Shared; // never destroyed: the painter runs until the program ends
+std::vector<std::uint8_t> bright_pixels; // while the panel is open, the originals
 std::vector<std::uint32_t> bright_enlarged;
-std::vector<std::uint32_t> panel;
-int panel_width = 0, panel_height = 0;
 WINDOWPLACEMENT placement{};
 
 // The picture normally keeps the 4:3 shape of the monitors of the time.
-RECT target() {
+RECT target(window::Shape shape) {
     RECT client;
     GetClientRect(handle, &client);
-    if (look.shape == window::Shape::stretched) return client;
+    if (shape == window::Shape::stretched) return client;
     const int width = std::min<int>(client.right, client.bottom * 4 / 3), height = width * 3 / 4;
     const int left = (client.right - width) / 2, top = (client.bottom - height) / 2;
     return {left, top, left + width, top + height};
 }
 
-void paint(HDC dc) {
+void paint(HDC dc, const Picture& picture) {
+    static Stretcher stretcher;
     RECT client;
     GetClientRect(handle, &client);
-    RECT to = target();
-    if (!enlarged.empty() && enlarged_wing) {
-        const int side = (to.right - to.left) * enlarged_wing / (enlarged_width - 2 * enlarged_wing);
+    RECT to = target(picture.look.shape);
+    if (!picture.enlarged.empty() && picture.wing) {
+        const int side = (to.right - to.left) * picture.wing / (picture.enlarged_width - 2 * picture.wing);
         to.left -= side, to.right += side;
     }
     const auto black = static_cast<HBRUSH>(GetStockObject(BLACK_BRUSH));
-    if (picture.empty()) {
+    const int width = to.right - to.left, height = to.bottom - to.top;
+    if (picture.pixels.empty() || width <= 0 || height <= 0) {
         FillRect(dc, &client, black);
         return;
     }
@@ -124,25 +145,34 @@ void paint(HDC dc) {
     for (const auto& bar : bars) FillRect(dc, &bar, black);
     BITMAPINFO info{};
     info.bmiHeader.biSize = sizeof info.bmiHeader;
-    info.bmiHeader.biWidth = picture_width;
-    info.bmiHeader.biHeight = picture_height;
+    info.bmiHeader.biWidth = width;
+    info.bmiHeader.biHeight = height;
     info.bmiHeader.biPlanes = 1;
-    info.bmiHeader.biBitCount = 24;
-    SetStretchBltMode(dc, look.filter == window::Filter::none ? COLORONCOLOR : HALFTONE);
-    SetBrushOrgEx(dc, 0, 0, nullptr);
-    if (!enlarged.empty()) {
-        info.bmiHeader.biWidth = enlarged_width;
-        info.bmiHeader.biHeight = enlarged_height;
-        info.bmiHeader.biBitCount = 32;
-        StretchDIBits(dc, to.left, to.top, to.right - to.left, to.bottom - to.top, 0, 0, enlarged_width, enlarged_height,
-                      enlarged.data(), &info, DIB_RGB_COLORS, SRCCOPY);
+    info.bmiHeader.biBitCount = 32;
+    if (!picture.enlarged.empty() || picture.look.filter == window::Filter::none) {
+        const bool small = picture.enlarged.empty();
+        info.bmiHeader.biWidth = small ? picture.width : picture.enlarged_width;
+        info.bmiHeader.biHeight = small ? picture.height : picture.enlarged_height;
+        info.bmiHeader.biBitCount = small ? 24 : 32;
+        const void* pixels = small ? static_cast<const void*>(picture.pixels.data()) : picture.enlarged.data();
+        if (width == info.bmiHeader.biWidth && height == info.bmiHeader.biHeight) {
+            SetDIBitsToDevice(dc, to.left, to.top, static_cast<DWORD>(width), static_cast<DWORD>(height), 0, 0, 0, static_cast<UINT>(height), pixels,
+                              &info, DIB_RGB_COLORS);
+            return;
+        }
+        SetStretchBltMode(dc, small ? COLORONCOLOR : HALFTONE);
+        SetBrushOrgEx(dc, 0, 0, nullptr);
+        StretchDIBits(dc, to.left, to.top, width, height, 0, 0, info.bmiHeader.biWidth, info.bmiHeader.biHeight, pixels, &info, DIB_RGB_COLORS, SRCCOPY);
         return;
     }
-    StretchDIBits(dc, to.left, to.top, to.right - to.left, to.bottom - to.top, 0, 0, picture_width, picture_height,
-                  picture.data(), &info, DIB_RGB_COLORS, SRCCOPY);
+    const auto& pixels = stretcher.run(picture.pixels.data(), picture.width, picture.height, width, height);
+    SetDIBitsToDevice(dc, to.left, to.top, static_cast<DWORD>(width), static_cast<DWORD>(height), 0, 0, 0, static_cast<UINT>(height),
+                      pixels.data(), &info, DIB_RGB_COLORS);
 }
 
-void paint_panel(HDC dc) {
+void paint_panel(HDC dc, const Picture& picture) {
+    const auto& panel = picture.panel;
+    const int panel_width = picture.panel_width, panel_height = picture.panel_height;
     if (panel.empty()) return;
     RECT client;
     GetClientRect(handle, &client);
@@ -156,27 +186,49 @@ void paint_panel(HDC dc) {
                       static_cast<DWORD>(panel_height), 0, 0, 0, static_cast<UINT>(panel_height), panel.data(), &info, DIB_RGB_COLORS);
 }
 
+// A thread of its own, so that a slow window system does not slow the game
+// down. It skips pictures that it has no time for.
+void paint_pictures() {
+    Picture picture;
+    for (;;) {
+        {
+            std::unique_lock lock(shared.mutex);
+            shared.changed.wait(lock, [] { return shared.repaint; });
+            shared.repaint = false;
+            picture = shared.picture;
+        }
+        const HDC dc = GetDC(handle);
+        paint(dc, picture);
+        paint_panel(dc, picture);
+        ReleaseDC(handle, dc);
+    }
+}
+
+void repaint() {
+    {
+        const std::lock_guard lock(shared.mutex);
+        shared.repaint = true;
+    }
+    shared.changed.notify_one();
+}
+
 LRESULT CALLBACK procedure(HWND w, UINT message, WPARAM wide, LPARAM value) {
     switch (message) {
     case WM_DESTROY:
         std::exit(0);
     case WM_ERASEBKGND:
         return 1;
-    case WM_PAINT: {
-        PAINTSTRUCT paint_area;
-        const HDC dc = BeginPaint(w, &paint_area);
-        paint(dc);
-        paint_panel(dc);
-        EndPaint(w, &paint_area);
+    case WM_PAINT:
+        ValidateRect(w, nullptr);
+        repaint();
         return 0;
-    }
     case WM_SETCURSOR:
         if (LOWORD(value) != HTCLIENT) break;
-        SetCursor(panel.empty() ? nullptr : LoadCursor(nullptr, IDC_ARROW)); // the game draws its own
+        SetCursor(shared.picture.panel.empty() ? nullptr : LoadCursor(nullptr, IDC_ARROW)); // the game draws its own
         return TRUE;
     case WM_MOUSEMOVE: {
         if (menu::take_mouse(GET_X_LPARAM(value), GET_Y_LPARAM(value))) return 0;
-        const RECT to = target();
+        const RECT to = target(look.shape);
         place_mouse(GET_X_LPARAM(value), GET_Y_LPARAM(value), to.left, to.top, to.right - to.left, to.bottom - to.top);
         return 0;
     }
@@ -203,6 +255,7 @@ LRESULT CALLBACK procedure(HWND w, UINT message, WPARAM wide, LPARAM value) {
 bool window::open() {
     SetProcessDPIAware(); // or Windows enlarges the finished picture and blurs it
     WNDCLASSW type{};
+    type.style = CS_HREDRAW | CS_VREDRAW; // a new size moves the whole picture
     type.lpfnWndProc = procedure;
     type.hInstance = GetModuleHandleW(nullptr);
     type.hCursor = LoadCursor(nullptr, IDC_ARROW);
@@ -212,6 +265,7 @@ bool window::open() {
     AdjustWindowRect(&size, WS_OVERLAPPEDWINDOW, FALSE);
     handle = CreateWindowW(type.lpszClassName, L"F1 Manager Professional (F10: menu)", WS_OVERLAPPEDWINDOW | WS_VISIBLE, CW_USEDEFAULT,
                            CW_USEDEFAULT, size.right - size.left, size.bottom - size.top, nullptr, nullptr, type.hInstance, nullptr);
+    if (handle) std::thread(paint_pictures).detach();
     return handle != nullptr;
 }
 
@@ -219,15 +273,19 @@ void window::change(const Look& wanted) {
     if (!handle) return;
     const bool was_fullscreen = look.fullscreen;
     look = wanted;
-    if (look.filter != Filter::hd) {
-        enlarged.clear();
-        bright_enlarged.clear();
-        upscaler.reset();
+    if (look.filter != Filter::hd) upscaler.reset();
+    {
+        const std::lock_guard lock(shared.mutex);
+        shared.picture.look = look;
+        if (look.filter != Filter::hd) {
+            shared.picture.enlarged.clear();
+            bright_enlarged.clear();
+        }
     }
     const HWND over = HWND_TOP;
     if (look.fullscreen) {
         if (was_fullscreen) {
-            InvalidateRect(handle, nullptr, FALSE);
+            repaint();
             return;
         }
         placement.length = sizeof placement;
@@ -252,7 +310,7 @@ void window::change(const Look& wanted) {
     const RECT& free = info.rcWork;
     SetWindowPos(handle, over, std::max(free.left, (free.left + free.right - width) / 2), std::max(free.top, (free.top + free.bottom - height) / 2),
                  width, height, SWP_FRAMECHANGED);
-    InvalidateRect(handle, nullptr, FALSE);
+    repaint();
 }
 
 window::Size window::size() {
@@ -270,45 +328,55 @@ window::Size window::monitor() {
 
 void window::show_panel(const std::uint32_t* pixels, int width, int height) {
     if (!handle) return;
-    if (pixels && panel.empty()) {
-        bright_picture = picture;
-        bright_enlarged = enlarged;
-        for (auto& value : picture) value /= 3;
-        for (auto& value : enlarged) value = (value >> 2 & 0x3f3f3f) + (value >> 4 & 0x0f0f0f);
-    } else if (!pixels && !panel.empty()) {
-        picture.swap(bright_picture);
-        enlarged.swap(bright_enlarged);
+    {
+        const std::lock_guard lock(shared.mutex);
+        auto& picture = shared.picture;
+        if (pixels && picture.panel.empty()) {
+            bright_pixels = picture.pixels;
+            bright_enlarged = picture.enlarged;
+            for (auto& value : picture.pixels) value /= 3;
+            for (auto& value : picture.enlarged) value = (value >> 2 & 0x3f3f3f) + (value >> 4 & 0x0f0f0f);
+        } else if (!pixels && !picture.panel.empty()) {
+            picture.pixels.swap(bright_pixels);
+            picture.enlarged.swap(bright_enlarged);
+        }
+        if (pixels) picture.panel.assign(pixels, pixels + static_cast<std::size_t>(width) * static_cast<std::size_t>(height));
+        else picture.panel.clear();
+        picture.panel_width = width;
+        picture.panel_height = height;
     }
-    if (pixels) panel.assign(pixels, pixels + static_cast<std::size_t>(width) * static_cast<std::size_t>(height));
-    else panel.clear();
-    panel_width = width;
-    panel_height = height;
     SetCursor(pixels ? LoadCursor(nullptr, IDC_ARROW) : nullptr);
-    InvalidateRect(handle, nullptr, FALSE);
+    repaint();
 }
 
 void window::show(const std::uint8_t* pixels, int width, int height, const std::uint8_t* numbers, const std::uint8_t* palette) {
     if (!handle) return;
-    picture.assign(pixels, pixels + ((width * 3 + 3) & ~3) * height);
-    picture_width = width;
-    picture_height = height;
+    const std::size_t size = static_cast<std::size_t>((width * 3 + 3) & ~3) * static_cast<std::size_t>(height);
+    auto& picture = shared.picture;
+    bool changed = false;
+    if (picture.width != width || picture.height != height || picture.pixels.size() != size || !std::equal(pixels, pixels + size, picture.pixels.begin())) {
+        const std::lock_guard lock(shared.mutex);
+        picture.pixels.assign(pixels, pixels + size);
+        picture.width = width;
+        picture.height = height;
+        changed = true;
+    }
     if (look.filter == Filter::hd) {
-        const RECT to = target();
+        // Finished pictures come later, and also change with the mouse.
+        const RECT to = target(look.shape);
         enlarge(pixels, width, height, to.right - to.left, to.bottom - to.top, to.left, numbers, palette);
-        const bool any = upscaler->collect([](const Upscaler::Result& r) {
+        changed = upscaler->collect([&picture](const Upscaler::Result& r) {
+            const std::lock_guard lock(shared.mutex);
             const auto row = static_cast<std::size_t>(r.width);
-            const bool all = enlarged_width != r.width || enlarged_height != r.height || enlarged.empty();
-            enlarged.resize(row * static_cast<std::size_t>(r.height));
-            enlarged_width = r.width, enlarged_height = r.height, enlarged_wing = r.wing;
+            const bool all = picture.enlarged_width != r.width || picture.enlarged_height != r.height || picture.enlarged.empty();
+            picture.enlarged.resize(row * static_cast<std::size_t>(r.height));
+            picture.enlarged_width = r.width, picture.enlarged_height = r.height, picture.wing = r.wing;
             const auto first = all ? 0 : row * static_cast<std::size_t>(r.first_row);
             const auto last = row * static_cast<std::size_t>(all ? r.height : r.last_row);
-            std::copy(r.pixels + first, r.pixels + last, enlarged.begin() + static_cast<std::ptrdiff_t>(first));
+            std::copy(r.pixels + first, r.pixels + last, picture.enlarged.begin() + static_cast<std::ptrdiff_t>(first));
         });
-        if (!any) return;
     }
-    const HDC dc = GetDC(handle);
-    paint(dc);
-    ReleaseDC(handle, dc);
+    if (changed) repaint();
 }
 
 void window::handle_events() {
