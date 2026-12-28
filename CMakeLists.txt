@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.20)
-project(F1ManagerRecomp LANGUAGES C CXX)
+project(F1ManagerRecomp VERSION 0.5.1 LANGUAGES C CXX)
 
 if(NOT CMAKE_SIZEOF_VOID_P EQUAL 8)
     message(FATAL_ERROR "A 64-bit x86 compiler is required.")
@@ -13,7 +13,13 @@ set(CMAKE_CXX_EXTENSIONS OFF)
 set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
 if(MINGW)
     add_link_options(-static) # so that the programs need no MinGW DLLs
+    # The same source and compiler give the same file, so that anyone can check
+    # a published program against the source.
+    add_link_options(-Wl,--no-insert-timestamp)
+    # Without this, most of the program is debug information of the MinGW libraries.
+    add_link_options($<$<CONFIG:Release>:-s>)
 endif()
+include(cmake/WindowsDetails.cmake)
 include(CTest)
 
 # DOS executable inspection
@@ -83,6 +89,7 @@ if(NOT WIN32)
     target_link_libraries(runtime PRIVATE SDL2::SDL2)
 else()
     target_sources(runtime PRIVATE runtime/stretch.cpp)
+    windows_details(runtime "F1 Manager Professional" f1.exe)
 endif()
 target_link_libraries(runtime PRIVATE guest_code)
 target_compile_features(runtime PRIVATE cxx_std_17)

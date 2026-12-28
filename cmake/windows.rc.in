@@ -1,0 +1,29 @@
+1 VERSIONINFO
+FILEVERSION @numbers@
+PRODUCTVERSION @numbers@
+FILEFLAGSMASK 0x3fL
+FILEFLAGS 0
+FILEOS 0x40004L
+FILETYPE 0x1L
+BEGIN
+    BLOCK "StringFileInfo"
+    BEGIN
+        BLOCK "041004b0"
+        BEGIN
+            VALUE "CompanyName", "Napcos"
+            VALUE "FileDescription", "@description@"
+            VALUE "FileVersion", "@PROJECT_VERSION@"
+            VALUE "InternalName", "@target@"
+            VALUE "LegalCopyright", "Copyright (C) 2026 Napcos, GNU GPL v3"
+            VALUE "OriginalFilename", "@file_name@"
+            VALUE "ProductName", "F1 Manager Professional Recomp"
+            VALUE "ProductVersion", "@PROJECT_VERSION@"
+            VALUE "Comments", "https://github.com/napcos/F1-Manager-Professional-Recomp"
+        END
+    END
+    BLOCK "VarFileInfo"
+    BEGIN
+        VALUE "Translation", 0x410, 1200
+    END
+END
+@manifest_line@

@@ -33,6 +33,8 @@ After that it starts the game, also the next time you open it. The launcher itse
 
 Each run of the *Native x64* workflow on GitHub keeps a launcher for Linux and one for Windows under *Artifacts*. On Linux, make the file executable; it needs SDL 2 (`sdl2-compat` on Arch Linux, `libsdl2-2.0-0` on Ubuntu) and a system at least as new as the one that built it. File dialogs come from `kdialog` or `zenity`; without them the launcher shows its own.
 
+Windows and some antivirus programs distrust programs that few people have and that nobody signed, so they may warn about the launcher. To check a published one against the source, build it yourself: with MinGW-w64, the same source and the same compiler version give exactly the same file.
+
 ## Menu
 
 Press **F10** at any time. The game stands still while the menu is open.
