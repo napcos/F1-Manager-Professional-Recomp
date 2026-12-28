@@ -152,6 +152,10 @@ std::optional<Decoded> subset(const std::uint8_t* p,std::size_t n) {
     if(op==0x3e && n>=6 && p[1]>=0xb8 && p[1]<=0xbf) return Decoded{6,"mov"};
     if(op==0xab) return Decoded{1,"stosd"};
     if(op==0xf3 && n>=2 && p[1]==0xab) return Decoded{2,"stosd"};
+    if(op==0xdb && n>=2 && p[1]==0xe3) return Decoded{2,"fninit"};
+    if(op==0xd9 && n>=2 && p[1]<0xc0 && (p[1]&0x38)==0x38)
+        return Decoded{memory_operand(p,n).length,"fnstcw"};
+    if(op==0x25 && n>=5) return Decoded{5,"and"};
     if(op==0x24 && n>=2) return Decoded{2,"and"};
     if(op==0xac) return Decoded{1,"lodsb"};
     if(op==0x06 || op==0x1e) return Decoded{1,"push"};
@@ -235,8 +239,21 @@ void emit_operation(std::ostream& out,const std::uint8_t* p,std::size_t length) 
         out<<"    c.set_selector(Segment::ds, static_cast<std::uint16_t>(pop32(c, mem)));\n";
         return;
     }
-    if(op==0x0d) {
-        out<<"    c.set(Register::eax, logic(c, Width::dword, Logic::bit_or, c.get(Register::eax), "
+    if(op==0xdb) {
+        out<<"    c.fpu.reset();\n";
+        return;
+    }
+    if(op==0xd9) {
+        const auto operand=memory_operand(p,length);
+        out<<"    mem.write16(";
+        if(operand.stack) out<<operand.address;
+        else out<<"c.ds_address("<<operand.address<<", 2u)";
+        out<<", c.fpu.control_word());\n";
+        return;
+    }
+    if(op==0x0d || op==0x25) {
+        out<<"    c.set(Register::eax, logic(c, Width::dword, Logic::"
+           <<(op==0x25?"bit_and":"bit_or")<<", c.get(Register::eax), "
            <<little32(p+1)<<"u));\n";
         return;
     }

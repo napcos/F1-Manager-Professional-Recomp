@@ -1,6 +1,7 @@
 #pragma once
 #include "recomp/host.hpp"
 #include "recomp/memory.hpp"
+#include "recomp/x87.hpp"
 #include <array>
 #include <optional>
 #include <cstdint>
@@ -62,6 +63,7 @@ constexpr std::uint32_t arithmetic=cf|pf|af|zf|sf|of;
 // Architectural data only; no instruction dispatch or game-specific logic.
 class CpuState {
 public:
+    recomp::x87::State fpu;
     std::uint16_t selector(Segment s) const {return selectors_.at(static_cast<unsigned>(s));}
     void set_selector(Segment s,std::uint16_t value) {selectors_.at(static_cast<unsigned>(s))=value;}
     struct Window {std::uint16_t selector; std::uint32_t base,limit;};

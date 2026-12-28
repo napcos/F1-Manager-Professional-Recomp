@@ -100,6 +100,7 @@ add_library(recomp_x87 STATIC src/x87.cpp src/x87_math.cpp)
 target_include_directories(recomp_x87 PUBLIC include)
 target_compile_features(recomp_x87 PUBLIC cxx_std_17)
 set_target_properties(recomp_x87 PROPERTIES CXX_EXTENSIONS OFF)
+target_link_libraries(recomp_cpu PUBLIC recomp_x87)
 if(BUILD_TESTING)
     add_executable(x87-tests tests/test_x87.cpp)
     target_link_libraries(x87-tests PRIVATE recomp_x87)
@@ -176,7 +177,9 @@ if(BUILD_TESTING AND NOT CMAKE_CROSSCOMPILING)
         "06 1e 07 c6 03 02 ff d1" --fragment)
     translated_fixture(translated-call-memory tests/test_call_memory.cpp
         "ff 54 8b fc" --fragment)
-    foreach(bad IN ITEMS "ff14" "ff548b" "ff15000000" "ff13c3" "8ec8c3" "8ed0c3" "8cf0c3" "668e04"
+    translated_fixture(translated-fpu-control tests/test_fpu_control.cpp
+        "d9 3b db e3 d9 3c 24 25 ff 00 00 00 c3")
+    foreach(bad IN ITEMS "db" "d93c" "d9ffc3" "25ff00" "ff14" "ff548b" "ff15000000" "ff13c3" "8ec8c3" "8ed0c3" "8cf0c3" "668e04"
         "cd" "66a30102" "a00000" "663d00" "3c" "3d000000"
         "0faf" "660faf04" "6b03" "69c00200" "c00b"
         "66" "66b801" "6681c001" "f6" "66f774" "c1e0" "d3f0c3" "66d1"
