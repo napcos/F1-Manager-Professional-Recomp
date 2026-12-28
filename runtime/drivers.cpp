@@ -1,16 +1,16 @@
 #include "drivers.hpp"
 
+#include "game.hpp"
+
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
-
-// Made by tools/link_drivers.cpp, which describes it.
-extern "C" const std::uint8_t driver_table[];
 
 namespace {
 struct Address {
     std::uint32_t loaded, converted; // from the start of the loaded driver; in this program
 };
+// The table is made by installer/link_drivers.cpp, which describes it.
 struct Driver {
     char name[16];
     std::uint32_t exports, imports, data, data_size;
@@ -24,7 +24,7 @@ std::uint32_t& value(std::uint32_t address) { return *guest_pointer<std::uint32_
 
 void drivers::loaded(std::uint32_t image, std::uint32_t base) {
     const char* name = guest_pointer<char>(value(image + 0x08));
-    const auto* driver = reinterpret_cast<const Driver*>(driver_table);
+    const auto* driver = reinterpret_cast<const Driver*>(game::drivers);
     std::size_t number = 0;
     for (; driver->name[0] && std::strcmp(driver->name, name) != 0; ++number) driver = driver->next();
     if (!driver->name[0]) {
@@ -54,7 +54,7 @@ void drivers::loaded(std::uint32_t image, std::uint32_t base) {
 const std::vector<drivers::Data>& drivers::data() {
     static const auto all = [] {
         std::vector<Data> found;
-        for (const auto* driver = reinterpret_cast<const Driver*>(driver_table); driver->name[0]; driver = driver->next()) {
+        for (const auto* driver = reinterpret_cast<const Driver*>(game::drivers); driver->name[0]; driver = driver->next()) {
             auto* memory = guest_pointer(driver->data);
             found.push_back({memory, {memory, memory + driver->data_size}});
         }

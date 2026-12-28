@@ -1,0 +1,51 @@
+#pragma once
+#include <cstdint>
+#include <filesystem>
+#include <string>
+#include <vector>
+
+// The launcher's window and what else it needs from the system, made with the
+// Windows API or, elsewhere, SDL 2.
+namespace desktop {
+enum class Key { up, down, enter, escape };
+
+// Places are in pixels of the window.
+class Listener {
+public:
+    virtual ~Listener() = default;
+    virtual void moved(int x, int y) = 0;
+    virtual void clicked(int x, int y) = 0;
+    virtual void turned(int steps) = 0; // the wheel, positive towards the user
+    virtual void pressed(Key key) = 0;
+    virtual void dropped(const std::filesystem::path& file) = 0;
+    virtual void closed() = 0;
+};
+
+struct Size {
+    int width, height;
+};
+void open(const char* title, Size units, Listener& listener); // throws when that is not possible
+Size size();
+// Top-down rows of 0xffRRGGBB, as large as the window.
+void show(const std::uint32_t* pixels, int width, int height);
+void handle_events(int wait_ms);
+
+// The system's own dialogs.
+enum class Answer { chosen, cancelled, unavailable };
+struct FileType {
+    const char* description;
+    std::vector<std::string> extensions; // without a dot, in lower case
+};
+Answer choose_file(const std::string& title, const FileType& type, const std::filesystem::path& start, std::filesystem::path& chosen);
+Answer choose_folder(const std::string& title, const std::filesystem::path& start, std::filesystem::path& chosen);
+
+std::filesystem::path home();
+std::filesystem::path usual_install_folder(); // for games of this user
+std::filesystem::path settings_folder();
+std::filesystem::path own_folder(); // where the launcher is
+void show_folder(const std::filesystem::path& folder);
+
+// Starts a program in its folder, with its messages in a file. Returns after
+// a moment: true when it still runs or ended well.
+bool start_program(const std::filesystem::path& program, const std::filesystem::path& log);
+}

@@ -13,7 +13,7 @@ __pycache__/
 *.BIN
 *.dll
 *.DLL
-original/
-assets/
-generated/
-output/
+/original/
+/assets/
+/generated/
+/output/

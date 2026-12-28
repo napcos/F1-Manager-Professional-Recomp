@@ -1,13 +1,13 @@
 #include "cheats.hpp"
+#include "game.hpp"
 
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
 
-extern "C" {
-std::uint8_t guest_data[0x14e9f0]; // stands in for the data of the game
-}
+static std::uint8_t memory[0x14e9f0]; // stands in for the data of the game
+std::uint8_t* game::data = memory;
 
 namespace {
 void check(bool ok, const char* what) {
@@ -16,7 +16,7 @@ void check(bool ok, const char* what) {
     std::exit(1);
 }
 
-std::int32_t& at(std::uint32_t address) { return *reinterpret_cast<std::int32_t*>(guest_data + (address - 0x180000)); }
+std::int32_t& at(std::uint32_t address) { return *reinterpret_cast<std::int32_t*>(memory + (address - 0x180000)); }
 std::int32_t& design(int number, std::uint32_t field) { return at(0x202c8c + static_cast<std::uint32_t>(number) * 0x94 + field); }
 std::int32_t& part(int number, std::uint32_t field) { return at(0x22d26c + static_cast<std::uint32_t>(number) * 0x7c + field); }
 std::int32_t& driver(int number, std::uint32_t field) { return at(0x224d4c + static_cast<std::uint32_t>(number) * 0x238 + field); }

@@ -3,6 +3,7 @@
 #include "dos.hpp"
 #include "drivers.hpp"
 #include "files.hpp"
+#include "game.hpp"
 #include "guest.hpp"
 #include "input.hpp"
 #include "interrupts.hpp"
@@ -17,7 +18,6 @@
 #include <stdexcept>
 
 extern "C" {
-extern std::uint8_t guest_code[], guest_code_end[], guest_data[], stack_start;
 extern std::uint8_t guest_call_return[], guest_interrupt_return[];
 void guest_default_interrupt();
 void save_fpu(void* state);
@@ -111,8 +111,8 @@ void processor_state(State& state) {
 
 void everything(State& state) {
     files->state(state); // first, as it is the only one that can fail
-    changes_state(state, guest_code, original_code); // the game keeps variables among its code
-    changes_state(state, guest_data, original_data); // with the stack at the end
+    changes_state(state, game::code, original_code); // the game keeps variables among its code
+    changes_state(state, game::data, original_data); // with the stack at the end
     for (const auto& driver : drivers::data()) changes_state(state, driver.memory, driver.original);
     memory::state(state);
     interrupts::state(state);
@@ -133,12 +133,12 @@ bool read_header(std::ifstream& in, Header& header, std::vector<std::uint8_t>& t
 
 void snapshot::start(Files& source) {
     files = &source;
-    original_code.assign(guest_code, guest_code_end);
-    original_data.assign(guest_data, &stack_start);
+    original_code.assign(game::code, game::code_end);
+    original_data.assign(game::data, game::stack);
     // Saved memory is full of addresses, so it only fits a build that has
     // everything the game can point to in the same place. The data has
     // pointers to most functions, so it changes when the code moves.
-    const std::uint32_t places[] = {guest_address(guest_code), guest_address(guest_code_end), guest_address(guest_data), guest_address(&stack_start),
+    const std::uint32_t places[] = {guest_address(game::code), guest_address(game::code_end), guest_address(game::data), guest_address(game::stack),
                                     memory::arena_address(), guest_address(guest_call_return), guest_address(guest_interrupt_return),
                                     guest_address(reinterpret_cast<const void*>(&guest_default_interrupt))};
     layout = hash(reinterpret_cast<const std::uint8_t*>(places), sizeof places);

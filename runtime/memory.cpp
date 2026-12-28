@@ -1,6 +1,7 @@
 #include "memory.hpp"
 
 #include "guest.hpp"
+#include "recomp/game_image.hpp"
 #include "state.hpp"
 
 #include <cstdio>
@@ -19,11 +20,9 @@
 #include <sys/mman.h>
 #endif
 
-// In entry.asm, inside the executable image, which has a low address.
-extern "C" std::uint8_t guest_arena[];
-
 namespace {
-constexpr std::uint32_t page = 4096, paragraph = 16, capacity = 64u << 20;
+constexpr std::uint32_t page = 4096, paragraph = 16, capacity = recomp::GameImage::arena_size;
+constexpr std::uint32_t arena = recomp::GameImage::end; // free space in the program, see entry.asm
 
 constexpr std::uint32_t low_start = 0x80000, low_end = 0xa0000, window_end = 0xb0000;
 constexpr std::size_t low_size = window_end - low_start;
@@ -95,7 +94,7 @@ private:
 };
 
 Heap& extended() {
-    static Heap heap(guest_address(guest_arena), capacity, page);
+    static Heap heap(arena, capacity, page);
     return heap;
 }
 Heap& conventional() {
@@ -147,7 +146,7 @@ std::uint32_t memory::largest_free() { return extended().largest_free(); }
 std::uint32_t memory::allocate_low(std::uint32_t size) { return conventional().allocate(size); }
 bool memory::release_low(std::uint32_t address) { return conventional().release(address); }
 
-std::uint32_t memory::arena_address() { return guest_address(guest_arena); }
+std::uint32_t memory::arena_address() { return arena; }
 
 void memory::state(State& state) {
     extended().state(state, true);
