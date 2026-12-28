@@ -778,7 +778,7 @@ struct Gpu::Work {
     void write_source(Frame& frame) {
         const auto width = static_cast<std::size_t>(layer_width), height = static_cast<std::size_t>(picture.height);
         const auto row = [](std::size_t pixels) { return (pixels * 3 + 3) & ~std::size_t{3}; };
-        need_buffer(frame.upload, width * height * 4 + Scenery::game_width * Scenery::game_height, VK_BUFFER_USAGE_TRANSFER_SRC_BIT);
+        need_buffer(frame.upload, width * height * 4 + 2 * Scenery::game_width * Scenery::game_height, VK_BUFFER_USAGE_TRANSFER_SRC_BIT);
         const auto* visible = found ? scenery->layers().visible : nullptr;
         const std::size_t own = found ? width : static_cast<std::size_t>(picture.width), side = (width - own) / 2;
         const auto& pixels = found ? layer : picture.pixels;
@@ -792,7 +792,11 @@ struct Gpu::Work {
                 for (std::size_t x = 0; x < width; ++x) to[x * 4 + 3] = visible[y * width + x];
             std::memcpy(frame.upload.bytes + y * width * 4, line.data(), line.size());
         }
-        if (found) std::memcpy(frame.upload.bytes + width * height * 4, scenery->layers().in_front, Scenery::game_width * Scenery::game_height);
+        if (!found) return;
+        const auto layers = scenery->layers();
+        std::vector<std::uint8_t> both(2 * Scenery::game_width * Scenery::game_height);
+        for (std::size_t i = 0; i < both.size() / 2; ++i) both[i * 2] = layers.in_front[i], both[i * 2 + 1] = layers.shift ? layers.shift[i] : Scenery::no_shift;
+        std::memcpy(frame.upload.bytes + width * height * 4, both.data(), both.size());
     }
 
     void write_settings(Frame& frame, const Loaded* const* art) {
@@ -887,7 +891,7 @@ struct Gpu::Work {
         }
         if (picture.width && new_source) {
             need(source, layer_width, picture.height, VK_FORMAT_R8G8B8A8_UNORM);
-            if (found) need(in_front, Scenery::game_width, Scenery::game_height, VK_FORMAT_R8_UNORM);
+            if (found) need(in_front, Scenery::game_width, Scenery::game_height, VK_FORMAT_R8G8_UNORM);
             need_target(smooth, layer_width, picture.height, VK_FORMAT_A2B10G10R10_UNORM_PACK32, colour_pass);
             need_target(edges, layer_width, picture.height, VK_FORMAT_R16G16B16A16_SFLOAT, edges_pass);
             enlarge = true;

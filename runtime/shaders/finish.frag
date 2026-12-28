@@ -19,7 +19,7 @@ layout(binding = 0, std140) uniform Settings {
 const int scenery = 1, front = 2, film = 4, icons = 8, behind_team = 16, front_team = 32, film_team = 64;
 
 layout(binding = 1) uniform sampler2D source; // alpha: whether the game drew something here
-layout(binding = 2) uniform sampler2D in_front;
+layout(binding = 2) uniform sampler2D in_front; // where "front" shows, and Layers::shift
 layout(binding = 5) uniform sampler2D large;
 layout(binding = 6) uniform sampler2D art[3]; // behind, front, film
 layout(binding = 7) uniform sampler2D team_art[3];
@@ -60,13 +60,14 @@ vec4 scaled(sampler2D image, vec2 at, vec2 size) {
     return sum / weights;
 }
 
-// One of the pictures, "at" from 0 to 1. "size" is that of a pixel of the window.
-vec3 colour_of(sampler2D image, sampler2D image_team, int has_team, vec2 at, vec2 size) {
+// One of the pictures, "at" from 0 to 1. "size" is that of a pixel of the window,
+// "shift" how much darker the team's colours are.
+vec3 colour_of(sampler2D image, sampler2D image_team, int has_team, vec2 at, vec2 size, float shift) {
     const vec2 count = vec2(textureSize(image, 0));
     const vec3 colour = scaled(image, at * count, size * count).rgb * brightness;
     if ((shows & has_team) == 0) return colour;
     const vec2 mask = scaled(image_team, at * count, size * count).rg;
-    return mix(colour, team[int(mask.g * 255 + 0.5)].rgb, mask.r);
+    return mix(colour, team[int(clamp(mask.g * 255 + shift, 0, 255) + 0.5)].rgb, mask.r);
 }
 
 vec3 with_scenery(vec2 at) {
@@ -77,19 +78,18 @@ vec3 with_scenery(vec2 at) {
     const vec2 unit = game / vec2(picture.z - 2 * wing, picture.w); // pixels of the game for one of the window
     const vec2 place = (at - vec2(wing, 0)) * unit;
     const vec2 art_size = game + vec2(2 * art_wing, 0), art_at = (place + vec2(art_wing, 0)) / art_size;
+    const vec2 column = at * vec2(game.x + 2 * wing_units, game.y) / whole - vec2(wing_units, 0);
+    const bool in_game = column.x >= 0.5 && column.x < game.x + 0.5;
+    const vec2 maps = textureLod(in_front, column / game, 0).rg;
     vec3 colour;
     if ((shows & film) != 0 && all(greaterThanEqual(place, vec2(film_box.xy))) && all(lessThan(place, vec2(film_box.zw)))) {
         const vec2 size = vec2(film_box.zw - film_box.xy);
-        colour = colour_of(art[2], team_art[2], film_team, (place - vec2(film_box.xy)) / size, unit / size);
+        colour = colour_of(art[2], team_art[2], film_team, (place - vec2(film_box.xy)) / size, unit / size, 0);
     } else {
-        colour = colour_of(art[0], team_art[0], behind_team, art_at, unit / art_size);
+        colour = colour_of(art[0], team_art[0], behind_team, art_at, unit / art_size, in_game ? maps.g * 255 - 128 : 0);
     }
-    if ((shows & front) != 0) {
-        const vec2 column = at * vec2(game.x + 2 * wing_units, game.y) / whole - vec2(wing_units, 0);
-        if (column.x >= 0.5 && column.x < game.x + 0.5) {
-            const float much = textureLod(in_front, column / game, 0).r;
-            if (much > 0) colour = mix(colour, colour_of(art[1], team_art[1], front_team, art_at, unit / art_size), much);
-        }
+    if ((shows & front) != 0 && in_game && maps.r > 0) {
+        colour = mix(colour, colour_of(art[1], team_art[1], front_team, art_at, unit / art_size, 0), maps.r);
     }
     if ((shows & icons) != 0) {
         const vec2 count = vec2(textureSize(icon_art, 0)), size = icon_scale * unit.xx;
