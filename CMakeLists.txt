@@ -96,6 +96,17 @@ else()
     endif()
 endif()
 
+# Changes the data and pictures of an installed game.
+add_library(editor STATIC editor/backgrounds.cpp editor/editor.cpp editor/game_files.cpp editor/graphics.cpp editor/picture.cpp)
+target_include_directories(editor PUBLIC include editor PRIVATE third_party/stb)
+target_compile_features(editor PUBLIC cxx_std_17)
+if(MSVC)
+    target_compile_definitions(editor PRIVATE _CRT_SECURE_NO_WARNINGS)
+    target_compile_options(editor PRIVATE /utf-8)
+else()
+    target_compile_options(editor PRIVATE -Wall -Wextra)
+endif()
+
 include(launcher/launcher.cmake)
 
 # The game itself, for development; players use the launcher. The disc image
@@ -126,15 +137,22 @@ if(BUILD_TESTING)
     add_test(NAME memory-tests COMMAND memory-tests)
 
     add_executable(upscale-tests tests/test_upscale.cpp runtime/upscale.cpp runtime/scenery.cpp)
-    target_include_directories(upscale-tests PRIVATE runtime third_party/stb)
+    target_include_directories(upscale-tests PRIVATE include runtime third_party/stb)
     target_compile_features(upscale-tests PRIVATE cxx_std_17)
     target_link_libraries(upscale-tests PRIVATE Threads::Threads)
     add_test(NAME upscale-tests COMMAND upscale-tests)
 
     add_executable(scenery-tests tests/test_scenery.cpp runtime/scenery.cpp)
-    target_include_directories(scenery-tests PRIVATE runtime third_party/stb)
+    target_include_directories(scenery-tests PRIVATE include runtime third_party/stb)
     target_compile_features(scenery-tests PRIVATE cxx_std_17)
     add_test(NAME scenery-tests COMMAND scenery-tests)
+
+    add_executable(editor-tests tests/test_editor.cpp)
+    target_link_libraries(editor-tests PRIVATE editor)
+    if(MSVC)
+        target_compile_options(editor-tests PRIVATE /utf-8)
+    endif()
+    add_test(NAME editor-tests COMMAND editor-tests)
 
     add_executable(divide-tests tests/test_divide.cpp runtime/divide.cpp)
     target_include_directories(divide-tests PRIVATE runtime)

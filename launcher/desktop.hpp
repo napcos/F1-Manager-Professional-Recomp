@@ -7,7 +7,7 @@
 // The launcher's window and what else it needs from the system, made with the
 // Windows API or, elsewhere, SDL 2.
 namespace desktop {
-enum class Key { up, down, enter, escape };
+enum class Key { up, down, left, right, home, end, tab, enter, escape, backspace, erase };
 
 // Places are in pixels of the window.
 class Listener {
@@ -15,8 +15,10 @@ public:
     virtual ~Listener() = default;
     virtual void moved(int x, int y) = 0;
     virtual void clicked(int x, int y) = 0;
+    virtual void released() = 0; // the mouse button
     virtual void turned(int steps) = 0; // the wheel, positive towards the user
     virtual void pressed(Key key) = 0;
+    virtual void typed(const std::string& text) = 0; // UTF-8, also a space
     virtual void dropped(const std::filesystem::path& file) = 0;
     virtual void closed() = 0;
 };

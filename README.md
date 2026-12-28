@@ -19,6 +19,7 @@ The converted game starts, plays its films with sound and plays a whole race wee
 | Sound of films and effects | Working |
 | Menu with screen settings and saved games (F10) | Working, also during a race weekend and in the 3D view |
 | Launcher | Working on Linux, and on Windows under Wine |
+| Editor for people, teams, engines, sponsors, circuits and backgrounds | Working |
 | Music | To do. It is on audio tracks of the CD, which an ISO file cannot hold; the launcher copies them from a BIN/CUE image |
 
 ## Launcher
@@ -52,6 +53,26 @@ The cheats stay on until you turn them off, also after a restart. Development, e
 The page **Schermo** also says what draws the window: Vulkan with the name of the graphics card, or the processor.
 
 Saves and settings are in `f1-data/menu` next to the program. A save holds the memory of the running program, so it only fits the same conversion of the game: a build with different hints in `hints/f1`, and on Windows any other build, may refuse it. Linux and Windows saves cannot be exchanged.
+
+## Editor
+
+*Editor* on the launcher's first page changes the installed game, further than the game's own editor does:
+
+| Page | What |
+|---|---|
+| **Piloti** | Photo, name, contract, abilities and career of all 59 drivers |
+| **Ingegneri** | The same for the 76 engineers |
+| **Squadre** | Logo, name, colour, engine, drivers, engineers, buildings and mechanics. Choosing somebody who works for another team makes the two change places |
+| **Motori** | Picture, name, top speed, power, reliability, price and technical data. The top speed changes the whole curve of the engine |
+| **Sponsor** | Name and logo, which also goes on the car, the helmet and the clothes |
+| **Circuiti** | Country, description and the podium of the year before. The game finds its races by the names of the circuits, so those cannot change |
+| **Sfondi** | The [high-definition backgrounds](#high-definition-backgrounds), each with a picture of your own |
+
+Pictures can be PNG, JPEG or BMP files of any size, also dropped on the window; the editor fits them to the game's sizes and colours. *Esporta* writes the present one to a file, to start from. *Rimetti l'originale* takes one entry back to what is on the disc, *Ripristina tutto* all of them.
+
+Data and logos are read when a new game starts, so saved games keep most of what they had. Backgrounds change in all games, but only in one installed with this launcher or a newer one: use *Reinstalla o aggiorna* once. Keep the buttons of a background where they are, because the game only draws some of them itself. A changed copy of an exported background with the same size keeps its areas in the team's colour.
+
+The changes are in `f1-data` next to the program: the game's own files `DATA97_I/*.DAT`, `USER_I.RSC` and `F1_I.RSC`, and `sfondi` with the backgrounds, named after the checksum of the picture they replace (`include/recomp/backgrounds.hpp`). `editor` has the code for them, `launcher/editor_page.cpp` the page. Files with the game's graphics must not be published.
 
 ## High-definition backgrounds
 

@@ -1,0 +1,481 @@
+#include "editor.hpp"
+
+#include <algorithm>
+#include <array>
+#include <cmath>
+#include <iterator>
+#include <stdexcept>
+
+namespace editor {
+namespace {
+// Where things are in a record of each file. All numbers have 4 bytes; people,
+// teams and engines count from 1, and 0 is none.
+namespace driver {
+constexpr int surname = 0x28, races = 0x4c, finished = 0x50, team = 0x5c, height = 0x68, country = 0x6c, age = 0x70, weight = 0x74, points = 0x78, poles = 0x7c,
+              fastest = 0x80, wins = 0x84, titles = 0x88, crashes = 0x8c, contract = 0x90, salary = 0x94, point_bonus = 0x9c, title_bonus = 0xa0, intelligence = 0xa4,
+              talent = 0xa8, character = 0xac, experience = 0xb0, form = 0xb8, concentration = 0xbc, motivation = 0xc0, aggression = 0xc4;
+}
+namespace engineer {
+constexpr int character = 0x3c, team = 0x44, country = 0x4c, age = 0x50, contract = 0x54, salary = 0x58, point_bonus = 0x60, title_bonus = 0x64, motivation = 0x68,
+              stars = 0x70, years = 0x74, years_here = 0x78, job = 0x7c;
+}
+namespace team {
+constexpr int name = 4, short_name = 0x2c, town = 0x30, engine = 0x44, first_driver = 0x48, circuit = 0xd8, colour = 0xdc, building = 0x174, building_size = 0x14,
+              buildings = 15, staff = 0x348, department = 0x48, star = 0xc;
+}
+namespace engine {
+constexpr int maker = 0x20, price = 0x34, length = 0x38, width = 0x3c, height = 0x40, weight = 0x44, power = 0x48, stars = 0x4c, cylinders = 0x50, valves = 0x54,
+              revolutions = 0x58, displacement = 0x60, angle = 0x68, curves = 0x70, curve_size = 800, points = 22, rank = 0xcec;
+}
+constexpr int sponsor_pictures = 0xc0;
+namespace circuit {
+constexpr int country = 0x50, podium = 0x78, podium_size = 44, podium_team = 40, notes = 0xfc, note_size = 60;
+}
+
+const std::vector<std::string> countries{"Germania", "Austria",   "Francia",   "Inghilterra", "Giappone",   "Finlandia", "Brasile", "Italia",
+                                         "Olanda",   "Belgio",    "Svizzera",  "Portogallo",  "Canada",     "Scozia",    "Irlanda", "Australia",
+                                         "Argentina", "San Marino", "Monaco",  "Spagna",      "Ungheria",   "Danimarca", "Svezia"};
+const std::vector<std::string> characters{"Sfrenato", "Determinato", "Bilanciato", "Cortese", "Mite"};
+const std::vector<std::string> jobs{"Progettista capo", "Ingegnere dello sviluppo", "Capo aerodinamico", "Capo meccanico", "Direttore tecnico"};
+const std::vector<std::string> colours{"Giallo", "Blu scuro", "Blu chiaro", "Rosso scuro", "Rosso chiaro", "Verde scuro", "Verde chiaro", "Oro",
+                                       "Porpora scuro", "Porpora chiaro", "Ciano", "Marrone", "Arancio", "Nero", "Bianco", "Giallo e rosso"};
+const std::vector<std::string> departments{"Progettazione", "Fabbrica", "Galleria del vento", "Centro assemblaggio", "Rampa e gara"};
+constexpr int most_buildings = 3, most_staff = 30, most_money = 99'999'999;
+
+// Code page 850, from 80h on, as far as it has letters.
+constexpr char32_t code_page[] = U"ÇüéâäàåçêëèïîìÄÅÉæÆôöòûùÿÖÜø£Ø×ƒáíóúñÑªº¿®¬½¼¡«»░▒▓│┤ÁÂÀ©╣║╗╝¢¥┐└┴┬├─┼ãÃ╚╔╩╦╠═╬¤ðÐÊËÈıÍÎÏ┘┌█▄¦Ì▀ÓßÔÒõÕµþÞÚÛÙýÝ¯´";
+std::string to_utf8(char32_t c) {
+    std::string out;
+    if (c < 0x80) out += static_cast<char>(c);
+    else if (c < 0x800) out += static_cast<char>(0xc0 | c >> 6), out += static_cast<char>(0x80 | (c & 63));
+    else out += static_cast<char>(0xe0 | c >> 12), out += static_cast<char>(0x80 | (c >> 6 & 63)), out += static_cast<char>(0x80 | (c & 63));
+    return out;
+}
+std::string from_game(const std::uint8_t* text, int room) {
+    std::string out;
+    for (int i = 0; i < room && text[i]; ++i) {
+        const auto c = text[i];
+        out += c < 0x80 ? std::string(1, static_cast<char>(c)) : c - 0x80u < std::size(code_page) - 1 ? to_utf8(code_page[c - 0x80]) : "?";
+    }
+    return out;
+}
+// Characters that the game does not have are left out.
+std::string to_game(const std::string& text) {
+    std::string out;
+    for (std::size_t i = 0; i < text.size();) {
+        const auto first = static_cast<unsigned char>(text[i]);
+        const std::size_t length = first < 0x80 ? 1 : first < 0xe0 ? 2 : first < 0xf0 ? 3 : 4;
+        const auto one = text.substr(i, length);
+        i += length;
+        if (length == 1) {
+            if (first >= 32) out += one;
+            continue;
+        }
+        for (std::size_t k = 0; k + 1 < std::size(code_page); ++k)
+            if (to_utf8(code_page[k]) == one) out += static_cast<char>(0x80 + k);
+    }
+    return out;
+}
+
+// The game goes by the last word, in capitals.
+std::string surname_of(const std::string& name) {
+    const auto end = name.find_last_not_of(' ');
+    if (end == std::string::npos) return "";
+    const auto space = name.find_last_of(' ', end);
+    auto out = name.substr(space == std::string::npos ? 0 : space + 1, end - (space == std::string::npos ? 0 : space + 1) + 1);
+    constexpr struct {
+        const char *small, *large;
+    } others[] = {{"à", "À"}, {"á", "Á"}, {"â", "Â"}, {"ã", "Ã"}, {"ä", "Ä"}, {"å", "Å"}, {"æ", "Æ"}, {"ç", "Ç"}, {"è", "È"}, {"é", "É"}, {"ê", "Ê"},
+                  {"ë", "Ë"}, {"ì", "Ì"}, {"í", "Í"}, {"î", "Î"}, {"ï", "Ï"}, {"ñ", "Ñ"}, {"ò", "Ò"}, {"ó", "Ó"}, {"ô", "Ô"}, {"õ", "Õ"}, {"ö", "Ö"},
+                  {"ø", "Ø"}, {"ù", "Ù"}, {"ú", "Ú"}, {"û", "Û"}, {"ü", "Ü"}, {"ý", "Ý"}};
+    for (auto& c : out)
+        if (c >= 'a' && c <= 'z') c = static_cast<char>(c - 32);
+    for (const auto& other : others)
+        for (std::size_t at = 0; (at = out.find(other.small, at)) != std::string::npos;) out.replace(at, std::string(other.small).size(), other.large);
+    return out;
+}
+
+std::uint32_t word(const Bytes& bytes, std::size_t at) {
+    return bytes[at] | std::uint32_t{bytes[at + 1]} << 8 | std::uint32_t{bytes[at + 2]} << 16 | std::uint32_t{bytes[at + 3]} << 24;
+}
+std::size_t place(int size, int number, int offset) { return static_cast<std::size_t>(size) * static_cast<std::size_t>(number) + static_cast<std::size_t>(offset); }
+}
+
+Editor::Editor(const std::filesystem::path& program)
+    : files_(program), tables_{{{"DATA97_I/FAHRER.DAT", 568, Graphics::drivers, {}, {}},
+                                {"DATA97_I/INGS.DAT", 148, Graphics::engineers, {}, {}},
+                                {"DATA97_I/TEAMS.DAT", 1212, Graphics::teams, {}, {}},
+                                {"DATA97_I/MOTOREN.DAT", 3324, Graphics::engines, {}, {}},
+                                {"DATA97_I/SPONSOR.DAT", 432, Graphics::sponsors, {}, {}},
+                                {"DATA97_I/STRINFO.DAT", 508, 17, {}, {}}}} {
+    for (auto& table : tables_) {
+        table.original = files_.original(table.file);
+        if (table.original.size() != place(table.size, table.count, 0)) throw std::runtime_error("I dati del gioco non sono quelli che conosco");
+    }
+    load();
+    backgrounds_ = std::make_unique<Backgrounds>(files_.folder() / "f1-hd.dat", files_.backgrounds());
+}
+
+void Editor::load() {
+    for (auto& table : tables_) {
+        table.contents = files_.read(table.file);
+        if (table.contents.size() != table.original.size()) throw std::runtime_error(std::string("Il file ") + table.file + " modificato è danneggiato");
+        table.changed = false;
+    }
+    graphics_.reset();
+    changed_ = false;
+}
+Graphics& Editor::graphics() {
+    if (!graphics_) graphics_ = std::make_unique<Graphics>(files_);
+    return *graphics_;
+}
+
+const char* Editor::title(Section section) {
+    constexpr const char* titles[] = {"Piloti", "Ingegneri", "Squadre", "Motori", "Sponsor", "Circuiti", "Sfondi"};
+    return titles[section];
+}
+int Editor::count(Section section) const { return section == backgrounds ? backgrounds_->count() : tables_[section].count; }
+std::string Editor::name(Section section, int number) const {
+    if (section == backgrounds) return backgrounds_->name(number);
+    return text(section, number, section == teams ? team::name : 0, section == engines ? 32 : 40);
+}
+
+void Editor::touch(Section section) { tables_[section].changed = changed_ = true; }
+int Editor::get(Section section, int number, int offset) const {
+    const auto& table = tables_[section];
+    return static_cast<int>(word(table.contents, place(table.size, number, offset)));
+}
+void Editor::set(Section section, int number, int offset, int value) {
+    auto& table = tables_[section];
+    const auto at = place(table.size, number, offset);
+    for (std::size_t i = 0; i < 4; ++i) table.contents[at + i] = static_cast<std::uint8_t>(static_cast<std::uint32_t>(value) >> 8 * i);
+    touch(section);
+}
+std::string Editor::text(Section section, int number, int offset, int room) const {
+    const auto& table = tables_[section];
+    return from_game(&table.contents[place(table.size, number, offset)], room);
+}
+void Editor::set_text(Section section, int number, int offset, int room, const std::string& value) {
+    auto& table = tables_[section];
+    const auto text = to_game(value).substr(0, static_cast<std::size_t>(room - 1));
+    const auto start = table.contents.begin() + static_cast<std::ptrdiff_t>(place(table.size, number, offset));
+    std::fill_n(start, room, std::uint8_t{0});
+    std::copy(text.begin(), text.end(), start);
+    touch(section);
+}
+
+// Fields
+Field Editor::number_field(const char* label, Section section, int number, int offset, int least, int most, const char* unit) {
+    Field field{label, Field::Kind::number};
+    field.least = least, field.most = most, field.unit = unit;
+    field.number = [=] { return get(section, number, offset); };
+    field.set_number = [=](int value) { set(section, number, offset, std::clamp(value, least, most)); };
+    return field;
+}
+Field Editor::bar_field(const char* label, Section section, int number, int offset) {
+    auto field = number_field(label, section, number, offset, 0, 100);
+    field.kind = Field::Kind::bar;
+    return field;
+}
+Field Editor::text_field(const char* label, Section section, int number, int offset, int room, int most, bool digits) {
+    Field field{label, Field::Kind::text};
+    field.most = most, field.digits = digits;
+    field.text = [=] { return text(section, number, offset, room); };
+    field.set_text = [=](const std::string& value) { set_text(section, number, offset, room, value); };
+    return field;
+}
+Field Editor::choice_field(const char* label, Section section, int number, int offset, const std::vector<std::string>& names) {
+    auto field = number_field(label, section, number, offset, 1, static_cast<int>(names.size()));
+    field.kind = Field::Kind::choice;
+    for (std::size_t i = 0; i < names.size(); ++i) field.options.emplace_back(static_cast<int>(i + 1), names[i]);
+    return field;
+}
+Field Editor::name_field(Section section, int number) {
+    auto field = text_field("Nome", section, number, 0, 40, 24);
+    field.set_text = [=](const std::string& value) {
+        if (surname_of(value).empty()) return; // the game needs one
+        set_text(section, number, 0, 40, value);
+        set_text(section, number, driver::surname, 20, surname_of(value));
+    };
+    return field;
+}
+
+std::vector<std::pair<int, std::string>> Editor::people(Section section, int job) const {
+    std::vector<std::pair<int, std::string>> all;
+    for (int i = 0; i < count(section); ++i) {
+        if (job && get(section, i, engineer::job) != job) continue;
+        const int team = get(section, i, section == drivers ? driver::team : engineer::team);
+        all.emplace_back(i + 1, name(section, i) + " (" + (team > 0 && team <= count(teams) ? text(teams, team - 1, team::short_name, 4) : "libero") + ")");
+    }
+    return all;
+}
+
+// The other team gets the driver that this one had, as in the game's own editor.
+void Editor::sign_driver(int team, int seat, int driver) {
+    const int offset = team::first_driver + seat * 4, old = get(teams, team, offset);
+    if (driver == old || driver < 1 || driver > count(drivers)) return;
+    const int from = get(drivers, driver - 1, driver::team);
+    if (from > 0 && from <= count(teams)) {
+        for (int other = 0; other < 2; ++other)
+            if (get(teams, from - 1, team::first_driver + other * 4) == driver) set(teams, from - 1, team::first_driver + other * 4, old);
+    }
+    if (old > 0) set(drivers, old - 1, driver::team, from);
+    set(drivers, driver - 1, driver::team, team + 1);
+    set(teams, team, offset, driver);
+}
+int Editor::engineer_of(int team, int job) const {
+    for (int i = 0; i < count(engineers); ++i)
+        if (get(engineers, i, engineer::team) == team + 1 && get(engineers, i, engineer::job) == job) return i + 1;
+    return 0;
+}
+void Editor::sign_engineer(int team, int job, int engineer) {
+    const int old = engineer_of(team, job);
+    if (engineer == old || engineer < 1 || engineer > count(engineers)) return;
+    if (old) set(engineers, old - 1, engineer::team, get(engineers, engineer - 1, engineer::team));
+    set(engineers, engineer - 1, engineer::team, team + 1);
+}
+
+// A list with the kind of each building, in order.
+int Editor::buildings(int team, int kind) const {
+    int count = 0;
+    for (int i = 0; i < team::buildings; ++i) count += get(teams, team, team::building + i * team::building_size) == kind;
+    return count;
+}
+void Editor::set_buildings(int team, int kind, int count) {
+    int counts[6] = {};
+    for (int k = 1; k <= 5; ++k) counts[k] = std::min(k == kind ? count : buildings(team, k), most_buildings);
+    int at = 0;
+    for (int k = 1; k <= 5; ++k)
+        for (int i = 0; i < counts[k]; ++i) set(teams, team, team::building + at++ * team::building_size, k);
+    while (at < team::buildings) set(teams, team, team::building + at++ * team::building_size, 0);
+}
+
+// An engine has four lists of speeds, for the setup of the car, each followed
+// by how long it takes to get there. The last speed is the highest.
+int Editor::top_speed(int engine) const { return get(engines, engine, engine::curves + (engine::points - 1) * 4); }
+void Editor::set_top_speed(int engine, int speed) {
+    // From the original, so that rounding does not add up.
+    const auto& table = tables_[engines];
+    const auto original = [&](int offset) { return static_cast<int>(word(table.original, place(table.size, engine, offset))); };
+    const double factor = static_cast<double>(speed) / original(engine::curves + (engine::points - 1) * 4);
+    const auto scaled = [&](int offset) { set(engines, engine, offset, static_cast<int>(std::lround(original(offset) * factor))); };
+    for (int list = 0; list < 4; ++list)
+        for (int i = 0; i < engine::points; ++i) scaled(engine::curves + list * engine::curve_size + i * 4);
+    scaled(engine::rank); // the game sorts the engines by this
+}
+
+Graphics::Offsets Editor::sponsor_offsets(int sponsor) const {
+    Graphics::Offsets offsets;
+    for (int i = 0; i < Graphics::sponsor_offsets; ++i) offsets.push_back(static_cast<std::uint32_t>(get(sponsors, sponsor, sponsor_pictures + i * 4)));
+    return offsets;
+}
+void Editor::set_sponsor_offsets(int sponsor, const Graphics::Offsets& offsets) {
+    for (int i = 0; i < Graphics::sponsor_offsets; ++i) set(sponsors, sponsor, sponsor_pictures + i * 4, static_cast<int>(offsets[static_cast<std::size_t>(i)]));
+}
+
+std::vector<Group> Editor::groups(Section section, int n) {
+    const auto stat = [&](const char* label, int offset) { return number_field(label, section, n, offset, 0, 9999); };
+    switch (section) {
+    case drivers: {
+        Field employer{"Squadra", Field::Kind::text};
+        employer.text = [=] {
+            const int team = get(drivers, n, driver::team);
+            return team > 0 && team <= count(teams) ? name(teams, team - 1) : std::string("Libero");
+        };
+        employer.note = "si sceglie in Squadre";
+        return {{"Dati e contratto",
+                 {name_field(section, n), choice_field("Nazionalità", section, n, driver::country, countries), number_field("Età", section, n, driver::age, 16, 70, "anni"),
+                  number_field("Altezza", section, n, driver::height, 140, 210, "cm"), number_field("Peso", section, n, driver::weight, 40, 120, "kg"), employer,
+                  number_field("Stipendio di base", section, n, driver::salary, 0, most_money, "$"), number_field("Sotto contratto", section, n, driver::contract, 0, 60, "mesi"),
+                  number_field("Bonus per punto", section, n, driver::point_bonus, 0, most_money, "$"),
+                  number_field("Bonus per titolo mondiale", section, n, driver::title_bonus, 0, most_money, "$")}},
+                {"Abilità",
+                 {choice_field("Carattere", section, n, driver::character, characters), bar_field("Motivazione", section, n, driver::motivation),
+                  bar_field("Esperienza", section, n, driver::experience), bar_field("Talento", section, n, driver::talent), bar_field("Forma", section, n, driver::form),
+                  bar_field("Intelligenza", section, n, driver::intelligence), bar_field("Concentrazione", section, n, driver::concentration),
+                  bar_field("Aggressività", section, n, driver::aggression)}},
+                {"Carriera",
+                 {stat("Titoli mondiali", driver::titles), stat("Punti", driver::points), stat("Gare corse", driver::races), stat("Vittorie", driver::wins),
+                  stat("Pole", driver::poles), stat("Giri veloci", driver::fastest), stat("Gare finite", driver::finished), stat("Incidenti", driver::crashes)}}};
+    }
+    case engineers: {
+        Field employer{"Squadra", Field::Kind::text};
+        employer.text = [=] {
+            const int team = get(engineers, n, engineer::team);
+            return team > 0 && team <= count(teams) ? name(teams, team - 1) : std::string("Libero");
+        };
+        employer.note = "si sceglie in Squadre";
+        Field job{"Lavoro", Field::Kind::text};
+        job.text = [=] {
+            const int number = get(engineers, n, engineer::job);
+            return number > 0 && number <= static_cast<int>(jobs.size()) ? jobs[static_cast<std::size_t>(number - 1)] : std::string("-");
+        };
+        return {{"Dati e contratto",
+                 {name_field(section, n), choice_field("Nazionalità", section, n, engineer::country, countries), number_field("Età", section, n, engineer::age, 18, 80, "anni"),
+                  job, employer, number_field("Qualificazione", section, n, engineer::stars, 1, 5, "stelle"),
+                  number_field("Stipendio di base", section, n, engineer::salary, 0, most_money, "$"),
+                  number_field("Sotto contratto", section, n, engineer::contract, 0, 60, "mesi"),
+                  number_field("Bonus per punto", section, n, engineer::point_bonus, 0, most_money, "$"),
+                  number_field("Bonus per titolo mondiale", section, n, engineer::title_bonus, 0, most_money, "$")}},
+                {"Abilità",
+                 {choice_field("Carattere", section, n, engineer::character, characters), bar_field("Motivazione", section, n, engineer::motivation),
+                  number_field("Esperienza professionale", section, n, engineer::years, 0, 60, "anni"),
+                  number_field("Esperienza in F1", section, n, engineer::years_here, 0, 60, "anni")}}};
+    }
+    case teams: {
+        std::vector<std::string> circuit_names, engine_names;
+        for (int i = 0; i < count(circuits); ++i) circuit_names.push_back(name(circuits, i));
+        for (int i = 0; i < count(engines); ++i) engine_names.push_back(name(engines, i));
+        auto colour = choice_field("Colore", section, n, team::colour, colours);
+        colour.number = [=] {
+            const auto offset = static_cast<std::uint32_t>(get(teams, n, team::colour));
+            for (int i = 1; i <= Graphics::team_colours; ++i)
+                if (Graphics::team_colour_offset(i) == offset) return i;
+            return 0;
+        };
+        colour.set_number = [=](int value) {
+            const auto offset = static_cast<int>(Graphics::team_colour_offset(value));
+            set(teams, n, team::colour, offset);
+            set(teams, n, team::colour + 4, offset + 772); // the same for another palette
+        };
+        colour.colour = [=](int value) { return graphics().team_colour(value); };
+        std::vector<Field> staff;
+        for (int seat = 0; seat < 2; ++seat) {
+            auto field = choice_field(seat ? "Secondo pilota" : "Primo pilota", section, n, team::first_driver + seat * 4, {});
+            field.options = people(drivers, 0);
+            field.set_number = [=](int value) { sign_driver(n, seat, value); };
+            staff.push_back(std::move(field));
+        }
+        for (int job = 1; job <= static_cast<int>(jobs.size()); ++job) {
+            auto field = choice_field(jobs[static_cast<std::size_t>(job - 1)].c_str(), section, n, 0, {});
+            field.options = people(engineers, job);
+            field.number = [=] { return engineer_of(n, job); };
+            field.set_number = [=](int value) { sign_engineer(n, job, value); };
+            staff.push_back(std::move(field));
+        }
+        std::vector<Field> houses;
+        for (int kind = 1; kind <= 5; ++kind) {
+            auto field = number_field(departments[static_cast<std::size_t>(kind - 1)].c_str(), section, n, 0, 0, most_buildings, ("su " + std::to_string(most_buildings)).c_str());
+            field.number = [=] { return buildings(n, kind); };
+            field.set_number = [=](int value) { set_buildings(n, kind, std::clamp(value, 0, most_buildings)); };
+            houses.push_back(std::move(field));
+        }
+        std::vector<Field> mechanics;
+        for (int stars = 5; stars >= 1; --stars)
+            for (int kind = 0; kind < 5; ++kind) mechanics.push_back(number_field("", section, n, team::staff + kind * team::department + (stars - 1) * team::star, 0, most_staff));
+        return {{"Squadra",
+                 {text_field("Nome", section, n, team::name, 40, 10), text_field("Abbreviazione", section, n, team::short_name, 4, 3),
+                  text_field("Città", section, n, team::town, 20, 15), choice_field("Circuito di base", section, n, team::circuit, circuit_names), colour,
+                  choice_field("Motore", section, n, team::engine, engine_names)}},
+                {"Persone", std::move(staff)},
+                {"Edifici", std::move(houses)},
+                {"Meccanici", std::move(mechanics), Group::Shape::table, {"Progetti", "Fabbrica", "Galleria", "Assembl.", "Rampa"}, {"5 stelle", "4 stelle", "3 stelle", "2 stelle", "1 stella"}}};
+    }
+    case engines: {
+        auto speed = number_field("Velocità massima", section, n, 0, 200, 400, "km/h");
+        speed.number = [=] { return top_speed(n); };
+        speed.set_number = [=](int value) { set_top_speed(n, std::clamp(value, 200, 400)); };
+        return {{"Motore",
+                 {text_field("Nome", section, n, 0, 32, 20), text_field("Costruttore", section, n, engine::maker, 20, 12), speed,
+                  number_field("Potenza", section, n, engine::power, 100, 1500, "CV"), number_field("Affidabilità", section, n, engine::stars, 1, 5, "stelle"),
+                  number_field("Prezzo", section, n, engine::price, 0, most_money, "$")}},
+                {"Dati tecnici",
+                 {text_field("Cilindri", section, n, engine::cylinders, 4, 3), text_field("Valvole", section, n, engine::valves, 4, 2, true),
+                  text_field("Giri al minuto", section, n, engine::revolutions, 8, 5, true), text_field("Cilindrata (cc)", section, n, engine::displacement, 8, 4, true),
+                  text_field("Angolo dei cilindri (gradi)", section, n, engine::angle, 8, 3, true), number_field("Peso", section, n, engine::weight, 50'000, 300'000, "g"),
+                  number_field("Lunghezza", section, n, engine::length, 100, 2000, "mm"), number_field("Larghezza", section, n, engine::width, 100, 2000, "mm"),
+                  number_field("Altezza", section, n, engine::height, 100, 2000, "mm")}}};
+    }
+    case sponsors: return {{"Sponsor", {text_field("Nome", section, n, 0, 40, 18)}}};
+    case circuits: {
+        std::vector<Field> podium, notes;
+        for (int i = 0; i < 3; ++i) {
+            const int at = circuit::podium + i * circuit::podium_size;
+            podium.push_back(text_field((std::to_string(i + 1) + "° classificato").c_str(), section, n, at, circuit::podium_team, 14));
+            podium.push_back(text_field("Squadra", section, n, at + circuit::podium_team, 4, 3));
+        }
+        for (int i = 0; i < 4; ++i) notes.push_back(text_field(("Riga " + std::to_string(i + 1)).c_str(), section, n, circuit::notes + i * circuit::note_size, circuit::note_size, 59));
+        // The game finds its races by the names, so these must stay.
+        Field fixed{"Nome", Field::Kind::text};
+        fixed.text = [=] { return name(section, n); };
+        fixed.note = "non si cambia";
+        return {{"Circuito", {fixed, text_field("Paese", section, n, circuit::country, 40, 14)}},
+                {"Ultimo podio", std::move(podium)},
+                {"Descrizione", std::move(notes), Group::Shape::lines}};
+    }
+    case backgrounds: break;
+    }
+    return {};
+}
+
+std::optional<Image> Editor::image(Section section, int n) {
+    const auto of = [&](const char* name, const char* hint, std::function<Picture()> show, std::function<void(const Picture&)> replace) {
+        return Image{name, hint, show,
+                     [this, replace](const std::filesystem::path& file) {
+                         replace(decode_picture(read_file(file)));
+                         changed_ = true;
+                     },
+                     [show](const std::filesystem::path& file) { write_file(file, encode_png(show())); }, "png"};
+    };
+    switch (section) {
+    case drivers:
+        return of("Foto", "Quadrata, almeno 75 x 75", [=] { return graphics().driver(n); }, [=](const Picture& p) { graphics().set_driver(n, p); });
+    case engineers:
+        return of("Foto", "Quadrata, almeno 75 x 75", [=] { return graphics().engineer(n); }, [=](const Picture& p) { graphics().set_engineer(n, p); });
+    case teams:
+        return of("Logo", "Almeno 86 x 62, anche con sfondo trasparente", [=] { return graphics().logo(n); }, [=](const Picture& p) { graphics().set_logo(n, p); });
+    case engines:
+        return of("Immagine", "Orizzontale, almeno 298 x 194", [=] { return graphics().engine(n); }, [=](const Picture& p) { graphics().set_engine(n, p); });
+    case sponsors:
+        return of("Logo", "Orizzontale, meglio PNG trasparente", [=] { return graphics().sponsor(sponsor_offsets(n)); },
+                  [=](const Picture& p) {
+                      auto offsets = sponsor_offsets(n);
+                      graphics().set_sponsor(offsets, p);
+                      set_sponsor_offsets(n, offsets);
+                  });
+    case circuits: return {};
+    case backgrounds:
+        return Image{"Sfondo", "Meglio 2568 x 1440. I pulsanti devono restare al loro posto", [=] { return backgrounds_->picture(n); }, [=](const std::filesystem::path& file) { backgrounds_->replace(n, file); },
+                     [=](const std::filesystem::path& file) { backgrounds_->export_to(n, file); }, backgrounds_->extension(n)};
+    }
+    return {};
+}
+
+void Editor::save() {
+    // Pictures first: the table of the sponsors points to them.
+    if (graphics_) graphics_->save();
+    for (auto& table : tables_) {
+        if (table.changed) files_.write(table.file, table.contents);
+        table.changed = false;
+    }
+    changed_ = false;
+}
+void Editor::discard() { load(); }
+
+void Editor::restore(Section section, int n) {
+    if (section == backgrounds) return backgrounds_->restore(n);
+    auto& table = tables_[section];
+    // Who works where is a matter of several teams, so that stays.
+    std::vector<std::pair<int, int>> kept;
+    const auto keep = [&](int offset) { kept.emplace_back(offset, get(section, n, offset)); };
+    if (section == drivers) keep(driver::team);
+    if (section == engineers) keep(engineer::team);
+    if (section == teams) keep(team::first_driver), keep(team::first_driver + 4);
+    const auto start = static_cast<std::ptrdiff_t>(place(table.size, n, 0));
+    std::copy_n(table.original.begin() + start, table.size, table.contents.begin() + start);
+    touch(section);
+    for (const auto& [offset, value] : kept) set(section, n, offset, value);
+    if (!graphics_ && !files_.changed("USER_I.RSC") && !files_.changed("F1_I.RSC")) return;
+    if (section == drivers) graphics().restore_driver(n);
+    if (section == engineers) graphics().restore_engineer(n);
+    if (section == teams) graphics().restore_logo(n);
+    if (section == engines) graphics().restore_engine(n);
+}
+
+void Editor::restore_all() {
+    for (const auto& table : tables_) files_.restore(table.file);
+    for (const char* name : {"USER_I.RSC", "F1_I.RSC"}) files_.restore(name);
+    for (int i = 0; i < backgrounds_->count(); ++i) backgrounds_->restore(i);
+    load();
+}
+}
