@@ -16,7 +16,7 @@ You need an image of your own copy of the game's CD, in Italian or in English. T
 - **[Editor](#editor)** for drivers, engineers, teams, engines, sponsors, circuits and backgrounds, with photos, logos and pictures of your own.
 - **[Drawing through Vulkan](#drawing)**, so that the large picture stays smooth.
 
-The English edition, the editor and the choice of language came after version 0.6.
+The English edition, the editor and the choice of language are new in version 0.7.
 
 ## Status
 
@@ -48,7 +48,7 @@ The converted game starts, plays its films with sound and plays a whole race wee
 
 After that it starts the game, also the next time you open it. The launcher itself has nothing of the game inside, so it can be shared.
 
-Launchers for Linux and Windows are on the [releases page](https://github.com/napcos/F1-Manager-Professional-Recomp/releases). English discs and the editor need a version after 0.6. For the newest state of the code, each run of the *Native x64* workflow on GitHub also keeps both launchers under *Artifacts*. On Linux, make the file executable; it needs SDL 2 (`sdl2-compat` on Arch Linux, `libsdl2-2.0-0` on Ubuntu) and a system at least as new as the one that built it. File dialogs come from `kdialog` or `zenity`; without them the launcher shows its own.
+Launchers for Linux and Windows are on the [releases page](https://github.com/napcos/F1-Manager-Professional-Recomp/releases). English discs and the editor need version 0.7 or newer. For the newest state of the code, each run of the *Native x64* workflow on GitHub also keeps both launchers under *Artifacts*. On Linux, make the file executable; it needs SDL 2 (`sdl2-compat` on Arch Linux, `libsdl2-2.0-0` on Ubuntu) and a system at least as new as the one that built it. File dialogs come from `kdialog` or `zenity`; without them the launcher shows its own.
 
 The launcher, its editor and the game's F10 menu speak Italian and English: Italian on an Italian system, otherwise English. The button at the top right of the launcher changes that, also for the installed game. The game itself keeps the language of its disc.
 
