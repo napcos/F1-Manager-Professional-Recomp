@@ -13,6 +13,4 @@ bool real_bios_call(std::uint32_t& eax, std::uint32_t& ebx, std::uint32_t& ecx, 
                     std::uint32_t buffer);
 bool read_port(std::uint32_t port, std::uint32_t& value);
 bool write_port(std::uint32_t port, std::uint32_t value);
-void refresh(); // shows the current picture; cheap when called too often
-void flush();   // shows it regardless of when the last one was
 }

@@ -85,6 +85,7 @@ class Tracer:
         found, stack, tables, pointers, calls = {}, [seed], [], [], []
         while stack:
             at = stack.pop()
+            keys = None  # case values that a "repne scasd" switch searches
             while at not in found and (at >= len(code) or self.owner[at] != self.START):
                 if at >= len(code) or self.owner[at] == self.INSIDE or code[at:at + 6] == bytes(6):
                     return
@@ -107,8 +108,12 @@ class Tracer:
                     elif operand.type == X86_OP_MEM and fixups and fixups[0] in internal and (
                             operand.mem.index or operand.mem.base):
                         tables.append(internal[fixups[0]])
+                    elif operand.type == X86_OP_MEM and keys is not None and ins.reg_name(operand.mem.base) == "edi":
+                        tables.append(keys + 4 + operand.mem.disp)
                     if name == "jmp":
                         break
+                if name == "mov" and ins.op_str.startswith("edi, ") and fixups and fixups[0] in internal:
+                    keys = internal[fixups[0]]
                 for source in fixups:
                     if source in internal and name[0] != "j" and name != "call":
                         memory = ins.disp_offset and source - at == ins.disp_offset
@@ -129,6 +134,8 @@ class Tracer:
         for table in tables:
             if table not in self.tables:
                 self.tables.add(table)
+                # Some switches index from before the first entry.
+                table = next((t for t in range(table, table + 17) if t in internal), table)
                 while table in internal:
                     self.queue.append(internal[table])
                     table += 4

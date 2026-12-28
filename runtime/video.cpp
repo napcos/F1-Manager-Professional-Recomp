@@ -1,5 +1,7 @@
 #include "video.hpp"
 
+#include "interrupts.hpp"
+
 #include <algorithm>
 #include <chrono>
 #include <cstdio>
@@ -23,6 +25,7 @@ const Mode* mode = nullptr; // null in text mode
 std::uint32_t bank = 0, pitch = 0, first_byte = 0;
 std::uint8_t palette[768] = {};
 unsigned palette_read = 0, palette_write = 0;
+bool blank = false;
 std::string screenshot_path;
 bool tracing = false;
 using Clock = std::chrono::steady_clock;
@@ -113,6 +116,7 @@ std::vector<std::uint8_t> picture() {
     save_window();
     const std::uint32_t row = (mode->width * 3u + 3) & ~3u;
     std::vector<std::uint8_t> out(row * mode->height);
+    if (blank) return out;
     const auto size = bytes_per_pixel(*mode);
     for (std::uint32_t y = 0; y < mode->height; ++y) {
         auto* to = &out[(mode->height - 1 - y) * row];
@@ -149,11 +153,21 @@ void write_screenshot() {
         std::fclose(f);
     }
 }
+
+void refresh() {
+    if (!mode || Clock::now() - last_refresh < std::chrono::milliseconds(500)) return;
+    last_refresh = Clock::now();
+    if (!screenshot_path.empty()) write_screenshot();
+}
 }
 
 void video::start(const std::string& screenshot, bool trace) {
     screenshot_path = screenshot;
     tracing = trace;
+    interrupts::add_source([](interrupts::Call&) {
+        refresh();
+        return false;
+    });
 }
 
 bool video::real_bios_call(std::uint32_t& eax, std::uint32_t& ebx, std::uint32_t& ecx, std::uint32_t& edx, std::uint32_t buffer) {
@@ -167,6 +181,11 @@ bool video::real_bios_call(std::uint32_t& eax, std::uint32_t& ebx, std::uint32_t
             if (const auto* m = find_mode(low(eax) & 0x7f)) set_mode(m, !(low(eax) & 0x80));
             else if ((low(eax) & 0x7f) == 3) set_mode(nullptr, true);
             else return false;
+            return true;
+        case 0x12:
+            if (low(ebx) != 0x36) return false;
+            blank = low(eax) & 1; // stop or resume showing the picture
+            eax = (eax & ~0xffu) | 0x12;
             return true;
         case 0x0f:
             set_word(eax, 80 << 8 | (mode && mode->number == 0x13 ? 0x13 : 3));
@@ -212,7 +231,6 @@ bool video::real_bios_call(std::uint32_t& eax, std::uint32_t& ebx, std::uint32_t
             set_word(edx, first_byte / pitch);
         } else {
             first_byte = word(edx) * pitch + word(ecx) * bytes_per_pixel(*mode);
-            refresh();
         }
         return done();
     }
@@ -230,7 +248,6 @@ bool video::read_port(std::uint32_t port, std::uint32_t& value) {
     case 0x3da: { // vertical retrace: the last 1.2 ms of every 70 Hz frame
         const auto us = std::chrono::duration_cast<std::chrono::microseconds>(Clock::now().time_since_epoch()).count() % 14286;
         value = us > 13000 ? 9 : 0;
-        if (value) refresh();
         return true;
     }
     }
@@ -248,13 +265,4 @@ bool video::write_port(std::uint32_t port, std::uint32_t value) {
         return true;
     }
     return false;
-}
-
-void video::flush() {
-    last_refresh = Clock::now();
-    if (mode && !screenshot_path.empty()) write_screenshot();
-}
-
-void video::refresh() {
-    if (Clock::now() - last_refresh >= std::chrono::milliseconds(500)) flush();
 }
