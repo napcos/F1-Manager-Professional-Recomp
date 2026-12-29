@@ -86,6 +86,7 @@ void EditorPage::refresh(bool picture) {
     if (which_ >= images_.size()) which_ = 0;
     drawn_picture_.clear();
     picture_ = {};
+    small_picture_ = {};
     if (!images_.empty()) attempt([&] { picture_ = images_[which_].show(); });
     can_keep_team_ = false;
     if (section_ == Editor::backgrounds) attempt([&] { can_keep_team_ = editor_.scenes().can_keep_team(number_); });
@@ -105,7 +106,9 @@ void EditorPage::replace_picture(const fs::path& file) {
     attempt([&] {
         images_[which_].replace(file);
         refresh(true);
-        tell(section_ == Editor::backgrounds ? tr("Sfondo cambiato", "Background changed") : tr("Immagine cambiata: premi Salva per tenerla", "Picture changed: press Save to keep it"));
+        tell(section_ == Editor::backgrounds ? tr("Sfondo cambiato", "Background changed")
+             : section_ == Editor::cars     ? tr("Livrea cambiata: premi Salva per tenerla", "Livery changed: press Save to keep it")
+                                            : tr("Immagine cambiata: premi Salva per tenerla", "Picture changed: press Save to keep it"));
     });
 }
 void EditorPage::export_picture() {
@@ -249,6 +252,18 @@ void EditorPage::draw_entries(Canvas& canvas) {
     });
 }
 
+// Makes the picture that is on the screen, with the box behind it.
+void EditorPage::paint(const editor::Picture& picture) {
+    drawn_picture_.clear();
+    for (int y = 0; y < picture.height; ++y)
+        for (int x = 0; x < picture.width; ++x) {
+            const auto* p = picture.at(x, y);
+            const int shade = 28 * y / picture.height;
+            const int behind[] = {0x92 - shade, 0x7f - shade, 0x7b - shade};
+            for (int c = 0; c < 3; ++c) drawn_picture_.push_back(static_cast<std::uint8_t>((p[2 - c] * p[3] + behind[c] * (255 - p[3])) / 255));
+        }
+    drawn_width_ = picture.width, drawn_height_ = picture.height;
+}
 void EditorPage::draw_picture(Canvas& canvas, const Box& box, float scale) {
     canvas.fill(box, 0x7b7f92, 0x5f6376, 6); // neither black nor white logos vanish on it
     if (!picture_.width) return;
@@ -256,16 +271,7 @@ void EditorPage::draw_picture(Canvas& canvas, const Box& box, float scale) {
     const float w = static_cast<float>(picture_.width) * fit, h = static_cast<float>(picture_.height) * fit;
     const int pixels_w = std::max(1, static_cast<int>(w * scale)), pixels_h = std::max(1, static_cast<int>(h * scale));
     if (drawn_picture_.empty() || drawn_width_ != pixels_w || drawn_height_ != pixels_h) {
-        const auto small = editor::resized(picture_, pixels_w, pixels_h);
-        drawn_picture_.clear();
-        for (int y = 0; y < pixels_h; ++y)
-            for (int x = 0; x < pixels_w; ++x) {
-                const auto* p = small.at(x, y);
-                const int shade = 28 * y / pixels_h; // the box shows through
-                const int behind[] = {0x92 - shade, 0x7f - shade, 0x7b - shade};
-                for (int c = 0; c < 3; ++c) drawn_picture_.push_back(static_cast<std::uint8_t>((p[2 - c] * p[3] + behind[c] * (255 - p[3])) / 255));
-            }
-        drawn_width_ = pixels_w, drawn_height_ = pixels_h;
+        paint(editor::resized(picture_, pixels_w, pixels_h));
     }
     canvas.picture(drawn_picture_, pixels_w, pixels_h, {box.x + (box.w - w) / 2, box.y + (box.h - h) / 2, w, h});
 }
@@ -455,6 +461,49 @@ void EditorPage::draw_background(Canvas& canvas, float scale) {
     }
 }
 
+void EditorPage::draw_car(Canvas& canvas, float scale) {
+    const Box box{left, list_top - 4, right - left, 340};
+    if (flat_) {
+        draw_picture(canvas, box, scale);
+    } else {
+        canvas.fill(box, 0x7b7f92, 0x5f6376, 6);
+        const int pixels_w = static_cast<int>(box.w * scale), pixels_h = static_cast<int>(box.h * scale);
+        if (picture_.width && (drawn_picture_.empty() || drawn_width_ != pixels_w || drawn_height_ != pixels_h)) {
+            if (!small_picture_.width) // turning it stays smooth
+                for (small_picture_ = picture_; small_picture_.width > 1024;) small_picture_ = editor::halved(small_picture_);
+            attempt([&] { paint(editor_.liveries().car(small_picture_, turn_, above_, pixels_w, pixels_h)); });
+        }
+        if (!drawn_picture_.empty()) canvas.picture(drawn_picture_, drawn_width_, drawn_height_, box);
+        area(box, [this] {
+            drag_ = [this, x = x_, y = y_, turn = turn_, above = above_](float) {
+                turn_ = turn + (x_ - x) * 0.01;
+                above_ = std::clamp(above + (y_ - y) * 0.01, -0.2, 1.5);
+                drawn_picture_.clear();
+            };
+        });
+    }
+    float x = box.x + 10;
+    for (const bool flat : {false, true}) {
+        const std::string name = flat ? tr("Disegno", "Artwork") : tr("Auto in 3D", "Car in 3D");
+        const Box tab{x, box.y + 10, Canvas::text_width(name, 16) + 24, 26};
+        const bool here = flat == flat_;
+        canvas.fill(tab, here ? 0xffb53c : hovers(tab) ? 0x5a2bb8 : panel, here ? 0xf08a00 : hovers(tab) ? violet : panel_end, 8);
+        canvas.text(name, tab.x + 12, tab.y + 13, 16, here ? 0x1a1236 : lilac);
+        area(tab, [this, flat] { flat_ = flat, drawn_picture_.clear(); });
+        x += tab.w + 6;
+    }
+    float y = box.y + box.h + 24;
+    canvas.text(shorten(editor_.name(section_, number_), 22, 300), left, y, 22, white);
+    button(canvas, {right - 285, y - 14, 165, 32}, images_[which_].change, [this] { host_.choose(tr("Scegli la nuova livrea", "Choose the new livery"), &image_type, [this](const fs::path& file) { replace_picture(file); }); });
+    button(canvas, {right - 110, y - 14, 110, 32}, tr("Esporta…", "Export…"), [this] { export_picture(); });
+    y += 30;
+    const auto note = [&](const std::string& text) {
+        for (const auto& line : wrap(text, 15, right - left, 3)) canvas.text(line, left, y, 15, grey), y += 19;
+    };
+    note(images_[which_].hint + std::string(". ") + (flat_ ? tr("Va bene anche a 2048 x 2048.", "2048 x 2048 is fine too.") : tr("Trascina l'auto per girarla.", "Drag the car to turn it.")));
+    if (number_ >= editor::Liveries::teams) note(tr("La usano le squadre senza una livrea propria che hanno questo colore.", "Teams of this colour without a livery of their own have it."));
+}
+
 void EditorPage::draw_list(Canvas& canvas) {
     const auto& options = list_->field.options;
     const int now = list_->field.number();
@@ -515,12 +564,14 @@ void EditorPage::draw(Canvas& canvas, float scale) {
         colour = editor_.changed() ? orange : lilac;
         status = editor_.changed()                        ? tr("Editor: modifiche non salvate", "Editor: unsaved changes")
                  : section_ == Editor::backgrounds ? tr("Editor: gli sfondi cambiano subito, anche nelle partite salvate", "Editor: backgrounds change at once, also in saved games")
-                                                          : tr("Editor: le modifiche valgono per le nuove partite", "Editor: changes apply to new games");
+                 : section_ == Editor::cars        ? tr("Editor: le livree cambiano dalla prossima volta in pista", "Editor: liveries change the next time on the track")
+                                                   : tr("Editor: le modifiche valgono per le nuove partite", "Editor: changes apply to new games");
     }
     canvas.text(shorten(status, 18, 760), 40, 84, 18, colour);
     draw_tabs(canvas);
     if (editor_.count(section_)) draw_entries(canvas);
     if (section_ == Editor::backgrounds) draw_background(canvas, scale);
+    else if (section_ == Editor::cars) draw_car(canvas, scale);
     else draw_entry(canvas, scale);
 
     button(canvas, {40, 614, 100, 34}, tr("Indietro", "Back"), [this] { leave(false); });

@@ -130,6 +130,7 @@ void SceneArt::run() {
         Levels levels;
         try {
             auto pixels = art_->read(order.art);
+            for (std::size_t i = 0; i < pixels.team.size() / 2; ++i) pixels.colours[i * 4 + 3] = pixels.team[i * 2 + 1];
             if (pixels.width) levels = all_sizes(std::move(pixels.colours), pixels.width, pixels.height, order.most);
         } catch (const std::exception&) { // no memory
             levels = {};

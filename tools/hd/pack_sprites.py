@@ -1,13 +1,14 @@
 #!/usr/bin/env python3
 """Adds the high-definition letters, buttons and other small images to f1-hd.dat.
 
-    pack_sprites.py f1-hd.dat FOLDER [FOLDER...]
+    pack_sprites.py [--add] f1-hd.dat FOLDER [FOLDER...]
 
 runtime/sprites.cpp shows them, and include/recomp/large_images.hpp describes
-this part of the file. They go to the end of the file, in place of any
-that it already has: run this after pack.py. The pictures of pack.py stay as
-they are, and programs that know nothing of small images ignore them. The
-folders and the finished file hold graphics of the game: keep them out of Git.
+this part of the file. They go to the end of the file, in place of any that it
+already has, or with "--add" after those: run this after pack.py. The pictures
+of pack.py stay as they are, and programs that know nothing of small images
+ignore them. The folders and the finished file hold graphics of the game: keep
+them out of Git.
 
 Each folder has a file sprites.json, a list with one entry for each image:
 
@@ -29,6 +30,13 @@ Each folder has a file sprites.json, a list with one entry for each image:
 With "colours" the large image is only shown while the palette has these, or
 darker ones in the same proportion, as when the game fades in. An image can have
 several entries, with a large one for each palette.
+
+The textures of the 3D view, from 3D.RSC, have other entries. The game's image
+is the whole texture as it is there, and only one entry of it counts:
+
+    {"game": "NAME.png", "texture": true, "art": "NAME.jpg",
+     "cover": "NAME.png",   optional, with cover, for the holes of the texture
+     "colours": {...}}
 """
 import json
 import struct
@@ -51,19 +59,34 @@ def checksum(pixels, solid):
 
 
 def main():
-    if len(sys.argv) < 3:
+    arguments = sys.argv[1:]
+    add = arguments[:1] == ["--add"]
+    if add:
+        del arguments[0]
+    if len(arguments) < 2:
         sys.exit(__doc__)
-    file = Path(sys.argv[1])
+    file = Path(arguments[0])
     data = file.read_bytes()
+    numbers, parts, looks, known = {}, [], {}, {}
     if data[-8:] == MARK:
-        data = data[: struct.unpack("<I", data[-12:-8])[0]]
-    numbers, parts, looks = {}, [], {}
-    for folder in map(Path, sys.argv[2:]):
+        start = struct.unpack("<I", data[-12:-8])[0]
+        if add:
+            count, look_count = struct.unpack_from("<II", data, start)
+            for i in range(count):
+                at = struct.unpack_from("<4I", data, start + 8 + 16 * i)
+                parts.append(tuple(data[at[k] : at[k] + at[k + 1]] for k in (0, 2)))
+                numbers[parts[-1]] = i
+            for i in range(look_count):
+                at = start + 8 + 16 * count + 32 * i
+                known[struct.unpack_from("<Q", data, at)[0], data[at + 8 : at + 32]] = None
+        data = data[:start]
+    for folder in map(Path, arguments[1:]):
         for entry in json.loads((folder / "sprites.json").read_text()):
             game = np.array(Image.open(folder / entry["game"]))
-            frames, solid = entry["frames"], entry.get("solid", False)
+            texture = entry.get("texture", False)
+            frames, solid = entry.get("frames", 1), entry.get("solid", texture)
             height = game.shape[0] // frames
-            names = tuple(folder / entry[n] if entry.get(n) else None for n in ("art", "team"))
+            names = tuple(folder / entry[n] if entry.get(n) else None for n in ("art", "cover" if texture else "team"))
             for name, mode in zip(names, ("RGBA", "LA")):
                 if not name:
                     continue
@@ -75,7 +98,7 @@ def main():
             if art == len(parts):
                 parts.append(pictures)
             mono = entry.get("mono")
-            kind = 2 if mono is not None else 1 if names[1] else 0
+            kind = 3 if texture else 2 if mono is not None else 1 if names[1] else 0
             colours = [(int(n), c) for n, c in entry.get("colours", {}).items()]
             for frame in range(frames):
                 pixels = game[frame * height : (frame + 1) * height]
@@ -85,6 +108,9 @@ def main():
                 look += bytes(n for n, _ in colours).ljust(4, b"\0") + bytes(v for _, c in colours for v in c).ljust(12, b"\0")
                 looks.setdefault((checksum(pixels, solid), look), None)
 
+    # New ones take the place of those for the same image.
+    new = {number for number, _ in looks}
+    looks.update((key, None) for key in known if key[0] not in new)
     start = len(data)
     offset = start + 8 + 16 * len(parts) + 32 * len(looks)
     head, body = struct.pack("<II", len(parts), len(looks)), b""

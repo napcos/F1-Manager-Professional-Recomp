@@ -109,6 +109,20 @@ Picture resized(const Picture& picture, int width, int height) {
     return out;
 }
 
+Picture halved(const Picture& picture) {
+    Picture out(picture.width / 2, picture.height / 2);
+    for (int y = 0; y < out.height; ++y)
+        for (int x = 0; x < out.width; ++x) {
+            const auto *above = picture.at(x * 2, y * 2), *below = picture.at(x * 2, y * 2 + 1);
+            auto* to = out.at(x, y);
+            const int opaque = above[3] + above[7] + below[3] + below[7];
+            for (int c = 0; c < 3 && opaque; ++c)
+                to[c] = static_cast<std::uint8_t>((above[c] * above[3] + above[c + 4] * above[7] + below[c] * below[3] + below[c + 4] * below[7] + opaque / 2) / opaque);
+            to[3] = static_cast<std::uint8_t>((opaque + 2) / 4);
+        }
+    return out;
+}
+
 namespace {
 Picture part(const Picture& picture, int left, int top, int width, int height) {
     Picture out(width, height);
@@ -141,6 +155,25 @@ Picture flattened(const Picture& picture) {
         out.pixels[i + 3] = 255;
     }
     return out;
+}
+
+Picture filled(const Picture& picture) {
+    if (picture.pixels.empty()) return {};
+    // From very coarse to fine, each behind the next.
+    auto behind = flattened(resized(picture, 1, 1));
+    const auto add = [&](const Picture& finer) {
+        auto out = resized(behind, finer.width, finer.height);
+        for (std::size_t i = 0; i < out.pixels.size(); i += 4) {
+            const int opaque = finer.pixels[i + 3];
+            for (std::size_t c = 0; c < 3; ++c) out.pixels[i + c] = static_cast<std::uint8_t>((finer.pixels[i + c] * opaque + out.pixels[i + c] * (255 - opaque)) / 255);
+            out.pixels[i + 3] = 255;
+        }
+        behind = std::move(out);
+    };
+    for (int part = 256; part > 1; part /= 4)
+        if (picture.width > part && picture.height > part) add(resized(picture, picture.width / part, picture.height / part));
+    add(picture);
+    return behind;
 }
 
 Picture padded(const Picture& picture, double narrowest, double widest) {

@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.20)
-project(F1ManagerRecomp VERSION 0.8.1 LANGUAGES C CXX)
+project(F1ManagerRecomp VERSION 0.9.0 LANGUAGES C CXX)
 
 if(NOT CMAKE_SIZEOF_VOID_P EQUAL 8)
     message(FATAL_ERROR "A 64-bit x86 compiler is required.")
@@ -110,7 +110,7 @@ else()
 endif()
 
 # Changes the data and pictures of an installed game.
-add_library(editor STATIC editor/backgrounds.cpp editor/editor.cpp editor/game_files.cpp editor/graphics.cpp editor/large_pictures.cpp editor/picture.cpp)
+add_library(editor STATIC editor/backgrounds.cpp editor/editor.cpp editor/game_files.cpp editor/graphics.cpp editor/liveries.cpp editor/large_pictures.cpp editor/picture.cpp)
 target_include_directories(editor PUBLIC include editor PRIVATE third_party/stb)
 target_compile_features(editor PUBLIC cxx_std_17)
 if(MSVC)

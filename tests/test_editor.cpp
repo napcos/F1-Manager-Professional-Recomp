@@ -18,7 +18,7 @@ void word(std::string& bytes, std::size_t at, int value) {
 }
 int word(const editor::Bytes& bytes, std::size_t at) { return bytes[at] | bytes[at + 1] << 8 | bytes[at + 2] << 16 | bytes[at + 3] << 24; }
 
-// A disc with files in one folder.
+// A disc with files in one folder, and next to it those whose names begin with a slash.
 std::string disc(const std::map<std::string, std::string>& files, const std::string& folder) {
     constexpr std::size_t sector = 2048;
     std::string bytes(19 * sector, '\0');
@@ -35,11 +35,12 @@ std::string disc(const std::map<std::string, std::string>& files, const std::str
         return at + length;
     };
     record(16 * sector + 156, 17, sector, std::string(1, '\0'), true);
-    record(17 * sector, 18, sector, folder, true);
+    auto top = record(17 * sector, 18, sector, folder, true);
     auto at = 18 * sector;
     for (const auto& [name, contents] : files) {
         const auto block = bytes.size() / sector;
-        at = record(at, block, contents.size(), name + ";1", false);
+        if (name[0] == '/') top = record(top, block, contents.size(), name.substr(1) + ";1", false);
+        else at = record(at, block, contents.size(), name + ";1", false);
         bytes += contents;
         bytes.resize((bytes.size() + sector - 1) / sector * sector);
     }
@@ -150,6 +151,80 @@ void test_data(const fs::path& program, const std::string& folder) {
     fs::remove(data / "FAHRER.DAT");
 }
 
+// 3D.RSC with the liveries, each in one colour with a hole, and a car of one triangle.
+std::string track_file() {
+    constexpr std::size_t side = 512;
+    const auto part = [](int kind, const std::string& contents) {
+        std::string out;
+        for (const int value : {kind, static_cast<int>(contents.size())})
+            for (int shift = 24; shift >= 0; shift -= 8) out += static_cast<char>(value >> shift);
+        return out + contents;
+    };
+    std::vector<std::pair<std::string, std::string>> files;
+    const char* teams[] = {"BENE", "WILL", "FERR", "MCLA", "JORD", "SAUB", "LIGI", "TYRR", "ARRO", "MINA", "STEW", "LOLA"};
+    for (int i = 0; i < 28; ++i) {
+        std::string pixels(8 + side * side, static_cast<char>(1 + i % 3));
+        for (std::size_t y = 0; y < side; ++y)
+            for (std::size_t x = 0; x < side / 4; ++x) pixels[8 + y * side + x] = 0;
+        files.emplace_back(i < 12 ? std::string("CAR_") + teams[i] + ".8" : (i < 21 ? "TC0" : "TC") + std::to_string(i - 11) + ".8", std::string(16, '\0') + part(3, "\3") + part(33, pixels));
+    }
+    const auto reals = [](std::initializer_list<int> values, int each) {
+        std::string out{0, 0, 0, static_cast<char>(static_cast<int>(values.size()) / each)};
+        for (const int value : values) out += value == 0 ? std::string(4, '\0') : value == 1 ? std::string("\x3f\x80\0\0", 4) : std::string("\xbf\x80\0\0", 4);
+        return out;
+    };
+    files.emplace_back("MONACO.MOD", "something Wagen01-fill" + std::string(1, '\0') + part(23, reals({-1, -1, 0, 1, -1, 0, 0, 1, 0}, 3)) + part(24, reals({0, 0, 0, 0, 0, 0}, 2)) +
+                                         part(53, std::string("\0\0\0\1\0\0\0\1\0\2\0\0\0", 13)));
+    std::string out(8 + files.size() * 24, '\0');
+    word(out, 0, static_cast<int>(files.size()));
+    for (std::size_t i = 0; i < files.size(); ++i) {
+        word(out, 8 + i * 24, static_cast<int>(out.size())), word(out, 12 + i * 24, static_cast<int>(files[i].second.size()));
+        out.replace(18 + i * 24, files[i].first.size(), files[i].first);
+        out += files[i].second;
+    }
+    return out;
+}
+// With the colours 1 red, 2 green and 3 blue on the track.
+std::string colour_file(std::size_t at) {
+    std::string out(at + 768, '\0');
+    for (std::size_t i = 0; i < 3; ++i) out[at + 3 + i * 4] = 63;
+    return out;
+}
+
+void test_liveries(const fs::path& program) {
+    const auto data = program.parent_path() / "f1-data";
+    const auto file = program.parent_path() / "livery.png";
+    Editor game(program);
+    check(game.count(Editor::cars) == 28 && game.name(Editor::cars, 1) == "Squadra 2" && game.name(Editor::cars, 12) == "Altre: Giallo", "the names of liveries");
+    auto image = game.images(Editor::cars, 1).at(0);
+    auto seen = image.show();
+    check(seen.width == 512 && seen.at(10, 10)[1] == 255 && seen.at(10, 10)[3] == 255 && seen.at(500, 10)[3] == 0, "a livery, the right way round");
+    // From above and from the side, where the triangle is only a line.
+    auto car = game.liveries().car(plain(64, 64, 9, 8, 7), 0, 0, 60, 40);
+    check(car.at(30, 24)[0] == 9 && car.at(30, 24)[3] == 255 && car.at(2, 2)[3] == 0, "the car");
+    car = game.liveries().car(plain(64, 64, 9, 8, 7), 1.5707963, 0, 60, 40);
+    check(car.at(20, 24)[3] == 0, "the car from the side");
+
+    auto drawn = plain(2048, 2048, 0, 0, 255);
+    for (int y = 0; y < 2048; ++y)
+        for (int x = 0; x < 512; ++x) drawn.at(x, y)[0] = 255, drawn.at(x, y)[2] = 0;
+    editor::write_file(file, encode_png(drawn));
+    image.replace(file);
+    check(game.changed() && !fs::exists(data / "3D.RSC"), "a livery is not written before saving");
+    game.save();
+    seen = Editor(program).images(Editor::cars, 1).at(0).show();
+    check(seen.width == 2048 && seen.at(10, 10)[0] == 255 && seen.at(1000, 10)[2] == 255 && seen.at(2000, 10)[3] == 0, "the large livery");
+    fs::remove_all(data / "immagini");
+    seen = Editor(program).images(Editor::cars, 1).at(0).show();
+    check(seen.width == 512 && seen.at(3, 3)[0] == 255 && seen.at(300, 3)[2] == 255 && seen.at(500, 3)[3] == 0, "the livery in the game's file");
+    check(Editor(program).images(Editor::cars, 2).at(0).show().at(3, 3)[2] == 255, "the others stay");
+    editor::write_file(file, encode_png(plain(200, 100, 1, 2, 3)));
+    check(fails([&] { image.replace(file); }), "a livery that is not square");
+    game.restore(Editor::cars, 1);
+    game.save();
+    check(!fs::exists(data / "3D.RSC") && image.show().at(3, 3)[1] == 255, "the original livery");
+}
+
 void test_backgrounds(const fs::path& folder) {
     // One background with the team's colour on its right half.
     const auto art = encode_png(plain(107, 60, 200, 100, 50));
@@ -240,6 +315,8 @@ int main() {
     fs::remove_all(folder);
     fs::create_directories(folder);
     for (const char* data : {"DATA97_I", "DATA97_E"}) { // the Italian and the English game
+        files["/3D.RSC"] = track_file();
+        files["/F1_I.RSC"] = colour_file(10348394), files["/F1_E.RSC"] = colour_file(10245479);
         const auto image = disc(files, data);
         fs::create_directories(folder / data);
         std::ofstream program(folder / data / "game", std::ios::binary);
@@ -249,7 +326,7 @@ int main() {
     std::ofstream(folder / "nothing") << "program";
     check(fails([&] { Editor none(folder / "nothing"); }), "a program without the game");
     try {
-        for (const char* data : {"DATA97_I", "DATA97_E"}) test_data(folder / data / "game", data);
+        for (const char* data : {"DATA97_I", "DATA97_E"}) test_data(folder / data / "game", data), test_liveries(folder / data / "game");
         test_backgrounds(folder);
         test_pictures();
     } catch (const std::exception& e) {

@@ -139,6 +139,7 @@ void Editor::load() {
         table.changed = false;
     }
     graphics_.reset();
+    liveries_.reset();
     changed_ = false;
 }
 Graphics& Editor::graphics() {
@@ -146,14 +147,20 @@ Graphics& Editor::graphics() {
     return *graphics_;
 }
 
+Liveries& Editor::liveries() {
+    if (!liveries_) liveries_ = std::make_unique<Liveries>(files_, files_.folder() / "f1-hd.dat");
+    return *liveries_;
+}
+
 const char* Editor::title(Section section) {
     constexpr Text titles[] = {{"Piloti", "Drivers"},   {"Ingegneri", "Engineers"}, {"Squadre", "Teams"}, {"Motori", "Engines"},
-                               {"Sponsor", "Sponsors"}, {"Circuiti", "Circuits"},   {"Sfondi", "Backgrounds"}};
+                               {"Sponsor", "Sponsors"}, {"Circuiti", "Circuits"},   {"Auto 3D", "3D cars"}, {"Sfondi", "Backgrounds"}};
     return titles[section].get();
 }
-int Editor::count(Section section) const { return section == backgrounds ? backgrounds_->count() : tables_[section].count; }
+int Editor::count(Section section) const { return section == backgrounds ? backgrounds_->count() : section == cars ? Liveries::count : tables_[section].count; }
 std::string Editor::name(Section section, int number) const {
     if (section == backgrounds) return backgrounds_->name(number);
+    if (section == cars) return number < Liveries::teams ? name(teams, number) : tr("Altre: ", "Others: ") + std::string(colours[static_cast<std::size_t>(number - Liveries::teams)].get());
     return text(section, number, section == teams ? team::name : 0, section == engines ? 32 : 40);
 }
 
@@ -421,6 +428,7 @@ std::vector<Group> Editor::groups(Section section, int n) {
                 {tr("Ultimo podio", "Last podium"), std::move(podium)},
                 {tr("Descrizione", "Description"), std::move(notes), Group::Shape::lines}};
     }
+    case cars:
     case backgrounds: break;
     }
     return {};
@@ -458,6 +466,8 @@ std::vector<Image> Editor::images(Section section, int n) {
                        set_sponsor_offsets(n, offsets);
                    })};
     case circuits: return {};
+    case cars:
+        return {of(tr("Cambia livrea…", "Change livery…"), tr("Esporta questa, modificala senza spostare le parti e rimettila", "Export this one, edit it without moving the parts and put it back"), [=] { return liveries().picture(n); }, [=](const Picture& p) { liveries().set(n, p); })};
     case backgrounds:
         return {Image{{}, tr("Cambia sfondo…", "Change picture…"), tr("Meglio 2568 x 1440. I pulsanti devono restare al loro posto", "Best 2568 x 1440. Buttons must stay in place"), [=] { return backgrounds_->picture(n); }, [=](const std::filesystem::path& file) { backgrounds_->replace(n, file); },
                      [=](const std::filesystem::path& file) { backgrounds_->export_to(n, file); }, backgrounds_->extension(n)}};
@@ -468,6 +478,7 @@ std::vector<Image> Editor::images(Section section, int n) {
 void Editor::save() {
     // Pictures first: the table of the sponsors points to them.
     if (graphics_) graphics_->save();
+    if (liveries_) liveries_->save();
     for (auto& table : tables_) {
         if (table.changed) files_.write(table.file, table.contents);
         table.changed = false;
@@ -478,6 +489,11 @@ void Editor::discard() { load(); }
 
 void Editor::restore(Section section, int n) {
     if (section == backgrounds) return backgrounds_->restore(n);
+    if (section == cars) {
+        liveries().restore(n);
+        changed_ = true;
+        return;
+    }
     auto& table = tables_[section];
     // Who works where is a matter of several teams, so that stays.
     std::vector<std::pair<int, int>> kept;
@@ -499,7 +515,7 @@ void Editor::restore(Section section, int n) {
 
 void Editor::restore_all() {
     for (const auto& table : tables_) files_.restore(table.file);
-    for (const char* name : {"USER_I.RSC", "F1_I.RSC"}) files_.restore(name);
+    for (const char* name : {"USER_I.RSC", "F1_I.RSC", "3D.RSC"}) files_.restore(name);
     LargePictures(files_.large_pictures()).remove_all();
     for (int i = 0; i < backgrounds_->count(); ++i) backgrounds_->restore(i);
     load();
