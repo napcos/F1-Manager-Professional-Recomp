@@ -4,6 +4,7 @@
 #include <cmath>
 #include <cstring>
 #include <fstream>
+#include <optional>
 
 #ifdef __GNUC__
 #pragma GCC diagnostic push
@@ -105,6 +106,48 @@ SpriteArt::Pixels SpriteArt::read(std::uint16_t art) const {
 
 // Finding them in the picture
 
+namespace {
+// The game also moves its mouse pointer by itself, without a function that we
+// know, so it can be elsewhere than where it was last drawn. Looks for it at the
+// mouse. What is behind it is unknown: that becomes like what is next to it.
+std::optional<DrawnSprite> find_pointer(const std::vector<std::uint8_t>& numbers, const Scenery::Pointer& pointer, const std::vector<DrawnSprite>& drawn) {
+    const auto last = std::find_if(drawn.rbegin(), drawn.rend(), [](const DrawnSprite& d) { return d.sprite->looks->front().flags & recomp::LargeImages::pointer; });
+    if (last == drawn.rend() || last->colour >= 0) return std::nullopt;
+    const auto& s = *last->sprite;
+    const auto is_at = [&](int x, int y) {
+        if (x < 0 || y < 0 || x >= screen_width || y >= screen_height) return false;
+        for (int v = 0; v < std::min(s.height, screen_height - y); ++v)
+            for (int u = 0; u < std::min(s.width, screen_width - x); ++u)
+                if (const auto pixel = s.pixels[static_cast<std::size_t>(v * s.width + u)]; pixel && numbers[static_cast<std::size_t>((y + v) * screen_width + x + u)] != pixel) return false;
+        return true;
+    };
+    if (is_at(last->x, last->y)) return std::nullopt; // no need to
+    constexpr int far = 12;
+    for (int y = pointer.y - far; y <= pointer.y + far; ++y)
+        for (int x = pointer.x - far; x <= pointer.x + far; ++x) {
+            if (!is_at(x, y)) continue;
+            auto found = *last;
+            found.x = x, found.y = y;
+            auto behind = std::make_shared<std::vector<std::uint8_t>>(s.pixels.size());
+            const int columns = std::min(s.width, screen_width - x);
+            for (int v = 0; v < std::min(s.height, screen_height - y); ++v) {
+                const auto* const line = &numbers[static_cast<std::size_t>((y + v) * screen_width)];
+                const auto* const image = &s.pixels[static_cast<std::size_t>(v * s.width)];
+                for (int u = 0; u < columns; ++u) {
+                    int left = u, right = u;
+                    while (left >= 0 && image[left]) --left;
+                    while (right < columns && image[right]) ++right;
+                    const bool to_left = x + left >= 0 && (u - left <= right - u || x + right >= screen_width);
+                    (*behind)[static_cast<std::size_t>(v * s.width + u)] = line[x + (to_left ? left : std::min(right, screen_width - 1 - x))];
+                }
+            }
+            found.behind = std::move(behind);
+            return found;
+        }
+    return std::nullopt;
+}
+}
+
 void SpriteLayer::look(std::vector<std::uint8_t>& numbers, const std::uint8_t* palette, const Scenery::Pointer& pointer,
                        const std::shared_ptr<const std::vector<DrawnSprite>>& drawn) {
     std::vector<Shown> shown;
@@ -113,8 +156,13 @@ void SpriteLayer::look(std::vector<std::uint8_t>& numbers, const std::uint8_t* p
     busy_.assign(static_cast<std::size_t>(screen_width / Scenery::cell * (screen_height / Scenery::cell)), 0);
 
     // From the newest to the oldest, because newer ones hide the others.
-    for (auto it = drawn ? drawn->rbegin() : decltype(drawn->rbegin()){}; drawn && it != drawn->rend(); ++it) {
-        const auto& d = *it;
+    std::vector<const DrawnSprite*> all;
+    const auto moved_pointer = drawn ? find_pointer(numbers, pointer, *drawn) : std::nullopt;
+    if (moved_pointer) all.push_back(&*moved_pointer);
+    if (drawn)
+        for (auto it = drawn->rbegin(); it != drawn->rend(); ++it) all.push_back(&*it);
+    for (const auto* next : all) {
+        const auto& d = *next;
         const auto& s = *d.sprite;
         const int columns = std::min(s.width, screen_width - d.x), rows = std::min(s.height, screen_height - d.y);
         const auto wanted = [&](std::size_t at) { return d.colour < 0 ? s.pixels[at] : static_cast<std::uint8_t>(d.colour); };
@@ -170,8 +218,21 @@ void SpriteLayer::look(std::vector<std::uint8_t>& numbers, const std::uint8_t* p
         }
         if (!look) continue;
 
+        // During a race white is 255 and black is 192, and the game has another
+        // set of pointers for that. The file has them in wrong colours, but they
+        // are the same as those of the first set.
+        int frame = look->frame;
+        if (look->flags & recomp::LargeImages::pointer) {
+            const auto shade = [&](std::size_t number) { return std::max({palette_[number][0], palette_[number][1], palette_[number][2]}); };
+            if (shade(255) > shade(192)) {
+                light = shade(255) / 255;
+                const auto frames = art_->pixels(look->art).height / (s.height * scale);
+                if (frame >= frames / 2) frame -= frames / 2;
+            }
+        }
+
         std::uint64_t signature = mix(mix(empty_hash, s.checksum), static_cast<std::uint64_t>(look - s.looks->data()));
-        Shown item{&d, look, {}, d.x, d.y, light, 0};
+        Shown item{&d, look, {}, d.x, d.y, frame, light, 0};
         if (look->flags & recomp::LargeImages::pointer) {
             item.x += pointer.right, item.y += pointer.down;
         } else {
@@ -253,8 +314,8 @@ void SpriteLayer::draw(const Shown& shown, const std::vector<std::uint8_t>& tile
     const auto& look = *shown.look;
     const auto& art = art_->pixels(look.art);
     const int large_width = sprite.width * scale, large_height = sprite.height * scale;
-    if (art.width != large_width || art.height < (look.frame + 1) * large_height) return;
-    const auto first = static_cast<std::size_t>(look.frame) * static_cast<std::size_t>(large_height) * static_cast<std::size_t>(large_width);
+    if (art.width != large_width || art.height < (shown.frame + 1) * large_height) return;
+    const auto first = static_cast<std::size_t>(shown.frame) * static_cast<std::size_t>(large_height) * static_cast<std::size_t>(large_width);
     std::array<std::array<float, 3>, 256> ramp;
     const bool has_team = look.kind == recomp::LargeImages::team && !art.team.empty();
     if (has_team)

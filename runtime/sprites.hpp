@@ -115,7 +115,7 @@ private:
         const DrawnSprite* drawn;
         const SpriteArt::Look* look;
         std::vector<std::uint8_t> visible; // for each pixel of the image
-        int x, y;
+        int x, y, frame;
         float light;
         std::uint64_t signature;
     };
