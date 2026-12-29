@@ -8,6 +8,7 @@
 #include <memory>
 #include <new>
 #include <stdexcept>
+#include <utility>
 
 #ifdef __GNUC__
 #pragma GCC diagnostic push
@@ -145,6 +146,120 @@ Picture trimmed(const Picture& picture) {
         for (int x = 0; x < picture.width; ++x)
             if (picture.at(x, y)[3] >= 16) left = std::min(left, x), right = std::max(right, x + 1), top = std::min(top, y), bottom = std::max(bottom, y + 1);
     return right > left ? part(picture, left, top, right - left, bottom - top) : picture;
+}
+
+Picture without_background(const Picture& picture) {
+    const int width = picture.width, height = picture.height;
+    if (width < 3 || height < 3) return picture;
+    for (std::size_t i = 3; i < picture.pixels.size(); i += 4)
+        if (picture.pixels[i] < 250) return picture;
+    const auto darkest = [](const std::uint8_t* p) { return static_cast<int>(std::min({p[0], p[1], p[2]})); };
+    const auto light_grey = [&](const std::uint8_t* p) { return darkest(p) >= 180 && std::max({p[0], p[1], p[2]}) - darkest(p) <= 12; };
+    int all = 0, light = 0, limit = 255;
+    std::vector<std::pair<int, int>> next;
+    for (int y = 0; y < height; ++y)
+        for (int x = 0; x < width; x += y % (height - 1) ? width - 1 : 1) {
+            ++all;
+            if (!light_grey(picture.at(x, y))) continue;
+            ++light, limit = std::min(limit, darkest(picture.at(x, y)));
+            next.emplace_back(x, y);
+        }
+    // Logos may touch the edge, those with round corners almost everywhere.
+    const bool corners = light_grey(picture.at(0, 0)) && light_grey(picture.at(width - 1, 0)) && light_grey(picture.at(0, height - 1)) && light_grey(picture.at(width - 1, height - 1));
+    if (!corners && light < all / 2) return picture;
+    limit = std::max(180, limit - 8);
+
+    // From the edge through everything that looks like it.
+    Picture out = picture;
+    const auto place = [&](int x, int y) { return static_cast<std::size_t>(y) * static_cast<std::size_t>(width) + static_cast<std::size_t>(x); };
+    std::vector<bool> outside(place(0, height));
+    for (const auto& [x, y] : next) outside[place(x, y)] = true;
+    while (!next.empty()) {
+        const auto [x, y] = next.back();
+        next.pop_back();
+        out.at(x, y)[3] = 0;
+        for (const auto& [dx, dy] : {std::pair{1, 0}, {-1, 0}, {0, 1}, {0, -1}}) {
+            const int to_x = x + dx, to_y = y + dy;
+            if (to_x < 0 || to_y < 0 || to_x >= width || to_y >= height || outside[place(to_x, to_y)]) continue;
+            const auto* p = picture.at(to_x, to_y);
+            if (!light_grey(p) || darkest(p) < limit) continue;
+            outside[place(to_x, to_y)] = true;
+            next.emplace_back(to_x, to_y);
+        }
+    }
+    if (std::find(outside.begin(), outside.end(), false) == outside.end()) return picture;
+    // The holes of letters are empty too. White in something as large as a sign,
+    // in a box or in many places is a part of the logo.
+    struct Part {
+        int left, top, right, bottom, area = 0, neighbour = -1;
+        std::vector<int> holes;
+    };
+    std::vector<Part> parts;
+    std::vector<int> part_at(outside.size(), -1);
+    const auto white = [&](int x, int y) { return light_grey(picture.at(x, y)) && darkest(picture.at(x, y)) >= limit; };
+    int shown[4] = {width, height, 0, 0};
+    for (int y = 0; y < height; ++y)
+        for (int x = 0; x < width; ++x) {
+            if (outside[place(x, y)] || part_at[place(x, y)] >= 0) continue;
+            const int number = static_cast<int>(parts.size());
+            const bool hole = white(x, y);
+            Part part{x, y, x, y, 0, -1, {}};
+            next.assign(1, {x, y});
+            part_at[place(x, y)] = number;
+            while (!next.empty()) {
+                const auto [px, py] = next.back();
+                next.pop_back();
+                ++part.area;
+                part.left = std::min(part.left, px), part.top = std::min(part.top, py), part.right = std::max(part.right, px), part.bottom = std::max(part.bottom, py);
+                for (int dy = -1; dy <= 1; ++dy)
+                    for (int dx = -1; dx <= 1; ++dx) {
+                        const int to_x = px + dx, to_y = py + dy;
+                        if (to_x < 0 || to_y < 0 || to_x >= width || to_y >= height || outside[place(to_x, to_y)] || (hole && dx && dy)) continue;
+                        auto& there = part_at[place(to_x, to_y)];
+                        if (white(to_x, to_y) != hole) {
+                            if (hole && there >= 0) part.neighbour = there; // it was found first, being further up
+                        } else if (there < 0) {
+                            there = number;
+                            next.emplace_back(to_x, to_y);
+                        }
+                    }
+            }
+            if (hole && part.neighbour >= 0) parts[static_cast<std::size_t>(part.neighbour)].holes.push_back(number);
+            shown[0] = std::min(shown[0], part.left), shown[1] = std::min(shown[1], part.top), shown[2] = std::max(shown[2], part.right), shown[3] = std::max(shown[3], part.bottom);
+            parts.push_back(std::move(part));
+        }
+    const double shown_area = (shown[2] - shown[0] + 1.0) * (shown[3] - shown[1] + 1.0);
+    std::vector<bool> empty(parts.size());
+    for (const auto& part : parts) {
+        const double room = (part.right - part.left + 1.0) * (part.bottom - part.top + 1.0);
+        double area = part.area;
+        for (const int hole : part.holes) area += parts[static_cast<std::size_t>(hole)].area;
+        if (part.holes.size() > 2 || room > shown_area * 0.35 || area > room * 0.92) continue;
+        for (const int hole : part.holes) empty[static_cast<std::size_t>(hole)] = true;
+    }
+    for (int y = 0; y < height; ++y)
+        for (int x = 0; x < width; ++x)
+            if (const int part = part_at[place(x, y)]; part >= 0 && empty[static_cast<std::size_t>(part)]) outside[place(x, y)] = true, out.at(x, y)[3] = 0;
+
+    // At its edge the picture is mixed with white, which must not stay as a rim.
+    constexpr int around = 2;
+    for (int y = 0; y < height; ++y)
+        for (int x = 0; x < width; ++x) {
+            if (outside[place(x, y)]) continue;
+            bool edge = false;
+            int full = 255;
+            for (int j = std::max(0, y - around); j <= std::min(height - 1, y + around); ++j)
+                for (int i = std::max(0, x - around); i <= std::min(width - 1, x + around); ++i) {
+                    if (outside[place(i, j)]) edge = true;
+                    else full = std::min(full, darkest(picture.at(i, j)));
+                }
+            if (!edge || full >= 250) continue;
+            auto* to = out.at(x, y);
+            const double opaque = std::clamp((255.0 - darkest(to)) / (255 - full), 0.02, 1.0);
+            for (int c = 0; c < 3; ++c) to[c] = static_cast<std::uint8_t>(std::clamp(255 - (255 - to[c]) / opaque, 0.0, 255.0));
+            to[3] = static_cast<std::uint8_t>(opaque * 255 + 0.5);
+        }
+    return out;
 }
 
 Picture flattened(const Picture& picture) {

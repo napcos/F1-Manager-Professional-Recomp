@@ -89,7 +89,7 @@ Saves and settings are in `f1-data/menu` next to the program. A save holds the m
 | **Engineers** | The same for the 76 engineers |
 | **Teams** | Logo, name, colour, engine, drivers, engineers, buildings and mechanics. Choosing somebody who works for another team makes the two change places |
 | **Engines** | Photo and logo, name, top speed, power, reliability, price and technical data. The top speed changes the whole curve of the engine. Some engines share a maker and its logo; the page says which |
-| **Sponsors** | Name and logo, which also goes on the car, the helmet and the clothes; these can have their own, for example a wide one |
+| **Sponsors** | Name and logo, which also goes on the car, the helmet and the clothes; these can have their own, for example a wide one. White around a logo is left out, also when the picture has no transparency |
 | **Circuits** | Country, description and the podium of the year before. The game finds its races by the names of the circuits, so those cannot change |
 | **3D cars** | The livery of the cars on the track: one for each of the twelve teams, and sixteen for teams without their own, by their colour. Drag the car to turn it |
 | **Backgrounds** | The [high-definition backgrounds](#high-definition-graphics), each with a picture of your own |

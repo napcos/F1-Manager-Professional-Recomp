@@ -29,6 +29,9 @@ Picture halved(const Picture& picture);
 Picture cropped(const Picture& picture, double shape, double up = 0.5);
 // Without empty edges.
 Picture trimmed(const Picture& picture);
+// Without the white, or the grey squares that stand for "nothing", around what
+// a picture shows. Those with empty places or something else at the edge stay.
+Picture without_background(const Picture& picture);
 // With white behind it.
 Picture flattened(const Picture& picture);
 // Each empty place with the colours nearby.

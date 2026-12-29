@@ -630,7 +630,7 @@ Picture Graphics::sponsor_on_car(int number, const Offsets& offsets) const {
 
 void Graphics::set_sponsor(int number, Offsets& offsets, const Picture& picture) {
     Entries large_ones;
-    const auto logo = trimmed(picture);
+    const auto logo = trimmed(without_background(picture));
     // From the front, on what is behind most of the logos.
     const Palette* palettes[flat_sponsors] = {&office_, &talk_, &office_, &start_};
     for (std::size_t kind = 0; kind < flat_sponsors; ++kind) {
@@ -674,7 +674,7 @@ void Graphics::set_sponsor(int number, Offsets& offsets, const Picture& picture)
 }
 void Graphics::set_sponsor_on_car(int number, Offsets& offsets, const Picture& picture) {
     Entries large_ones;
-    add_stickers(offsets, trimmed(picture), large_ones);
+    add_stickers(offsets, trimmed(without_background(picture)), large_ones);
     large_.set(car_sponsor_owner(number), std::move(large_ones));
 }
 

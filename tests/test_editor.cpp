@@ -267,6 +267,36 @@ void test_backgrounds(const fs::path& folder) {
     check(editor::Backgrounds(folder / "none.dat", folder).count() == 0, "no backgrounds");
 }
 
+void test_background_of_logos() {
+    using namespace editor;
+    Picture logo(40, 30);
+    std::fill(logo.pixels.begin(), logo.pixels.end(), std::uint8_t{255});
+    const auto paint = [&](int left, int top, int right, int bottom, int red, int others) {
+        for (int y = top; y < bottom; ++y)
+            for (int x = left; x < right; ++x) logo.at(x, y)[0] = static_cast<std::uint8_t>(red), logo.at(x, y)[1] = logo.at(x, y)[2] = static_cast<std::uint8_t>(others);
+    };
+    check(without_background(logo).pixels == logo.pixels, "a white picture stays");
+    paint(9, 9, 31, 21, 255, 128); // half red, as at the edge of what is drawn
+    paint(10, 10, 30, 20, 255, 0);
+    paint(15, 13, 20, 17, 255, 255);
+    const auto seen = without_background(logo);
+    check(seen.at(2, 2)[3] == 0 && seen.at(12, 12)[3] == 255, "white around a logo is left out");
+    check(seen.at(17, 15)[3] == 255, "white inside a logo stays");
+    check(seen.at(9, 14)[3] > 120 && seen.at(9, 14)[3] < 135 && seen.at(9, 14)[1] < 5, "no white rim");
+    paint(1, 1, 6, 7, 0, 0), paint(3, 3, 4, 5, 255, 255), paint(5, 5, 6, 7, 255, 255), paint(1, 1, 2, 2, 255, 255); // like a letter
+    check(without_background(logo).at(3, 3)[3] == 0, "holes of letters are empty");
+    paint(1, 1, 6, 7, 255, 255);
+    for (int y = 0; y < 30; ++y)
+        for (int x = 0; x < 40; ++x)
+            if (logo.at(x, y)[1] == 255 && (x / 4 + y / 4) % 2 && (x < 9 || x > 30 || y < 9 || y > 20)) std::fill_n(logo.at(x, y), 3, std::uint8_t{204});
+    check(without_background(logo).at(5, 1)[3] == 0 && without_background(logo).at(1, 1)[3] == 0, "grey squares too");
+    logo.at(0, 0)[3] = 0;
+    check(without_background(logo).pixels == logo.pixels, "a picture with empty places stays");
+    paint(0, 0, 40, 30, 200, 20);
+    logo.at(0, 0)[3] = 255;
+    check(without_background(logo).pixels == logo.pixels, "a coloured one too");
+}
+
 void test_pictures() {
     auto picture = plain(40, 20, 255, 0, 0);
     for (int y = 0; y < 20; ++y) picture.at(0, y)[3] = 0;
@@ -328,7 +358,7 @@ int main() {
     try {
         for (const char* data : {"DATA97_I", "DATA97_E"}) test_data(folder / data / "game", data), test_liveries(folder / data / "game");
         test_backgrounds(folder);
-        test_pictures();
+        test_pictures(), test_background_of_logos();
     } catch (const std::exception& e) {
         check(false, e.what());
     }
