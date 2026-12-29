@@ -10,6 +10,8 @@
 #include <condition_variable>
 #include <cstdio>
 #include <cstring>
+#include <fstream>
+#include <iterator>
 #include <mutex>
 #include <stdexcept>
 #include <thread>
@@ -31,7 +33,7 @@ namespace {
     each(CreateRenderPass) each(DestroyRenderPass) each(CreateFramebuffer) each(DestroyFramebuffer)                                    \
     each(CreateDescriptorSetLayout) each(DestroyDescriptorSetLayout) each(CreateDescriptorPool) each(DestroyDescriptorPool)            \
     each(AllocateDescriptorSets) each(UpdateDescriptorSets) each(CreatePipelineLayout) each(DestroyPipelineLayout)                     \
-    each(CreateGraphicsPipelines) each(DestroyPipeline) each(CreateCommandPool) each(DestroyCommandPool) each(AllocateCommandBuffers)  \
+    each(CreatePipelineCache) each(DestroyPipelineCache) each(GetPipelineCacheData) each(CreateGraphicsPipelines) each(DestroyPipeline) each(CreateCommandPool) each(DestroyCommandPool) each(AllocateCommandBuffers)  \
     each(BeginCommandBuffer) each(EndCommandBuffer) each(CmdPipelineBarrier) each(CmdCopyBufferToImage) each(CmdBeginRenderPass)       \
     each(CmdEndRenderPass) each(CmdBindPipeline) each(CmdBindDescriptorSets) each(CmdPushConstants) each(CmdSetViewport)               \
     each(CmdSetScissor) each(CmdDraw) each(CreateFence) each(DestroyFence) each(WaitForFences) each(ResetFences)                       \
@@ -122,6 +124,7 @@ struct Gpu::Work {
     VkPipelineLayout pipeline_layout = VK_NULL_HANDLE;
     VkCommandPool commands = VK_NULL_HANDLE;
     VkRenderPass edges_pass = VK_NULL_HANDLE, colour_pass = VK_NULL_HANDLE, window_pass = VK_NULL_HANDLE;
+    VkPipelineCache shaders = VK_NULL_HANDLE; // only while the pipelines are made
     VkPipeline smooth_pipeline = VK_NULL_HANDLE, edges_pipeline = VK_NULL_HANDLE, enlarge_pipeline = VK_NULL_HANDLE, finish_pipeline = VK_NULL_HANDLE;
 
     VkSurfaceFormatKHR format{};
@@ -187,7 +190,9 @@ struct Gpu::Work {
         if (!surface) throw std::runtime_error("the window does not support Vulkan");
         choose_card(slow);
         open_card();
+        const auto known = open_shaders(system.shaders);
         make_passes_and_pipelines();
+        keep_shaders(system.shaders, known);
         make_frames();
         for (auto* texture : {&source, &in_front, &icons, &panel, &sprite_art, &nothing}) *texture = make(1, 1, VK_FORMAT_R8G8B8A8_UNORM, false);
         const std::uint8_t black[4] = {};
@@ -370,8 +375,63 @@ struct Gpu::Work {
         info.layout = pipeline_layout;
         info.renderPass = pass;
         VkPipeline pipeline;
-        check(CreateGraphicsPipelines(device, VK_NULL_HANDLE, 1, &info, nullptr, &pipeline), "vkCreateGraphicsPipelines");
+        check(CreateGraphicsPipelines(device, shaders, 1, &info, nullptr, &pipeline), "vkCreateGraphicsPipelines");
         return pipeline;
+    }
+
+    // Drivers compile the shaders for their card, which takes a moment. The
+    // result is kept in a file, after a checksum, because not every driver
+    // copes with a damaged one. It is of use to the same driver and card only.
+    static std::uint64_t checksum(const std::vector<char>& bytes) {
+        std::uint64_t sum = 0xcbf29ce484222325; // FNV-1a
+        for (const char c : bytes) sum = (sum ^ static_cast<unsigned char>(c)) * 0x100000001b3;
+        return sum;
+    }
+    std::vector<char> open_shaders(const std::filesystem::path& file) {
+        std::vector<char> known;
+        if (std::ifstream in(file, std::ios::binary); in) {
+            std::uint64_t sum = 0;
+            in.read(reinterpret_cast<char*>(&sum), sizeof sum);
+            known.assign(std::istreambuf_iterator<char>(in), {});
+            VkPhysicalDeviceProperties about;
+            GetPhysicalDeviceProperties(card, &about);
+            // Length, version, maker, card and driver.
+            std::uint32_t head[4]{};
+            constexpr std::size_t size = sizeof head + VK_UUID_SIZE;
+            if (known.size() >= size) std::memcpy(head, known.data(), sizeof head);
+            if (known.size() < size || checksum(known) != sum || head[0] != size || head[1] != VK_PIPELINE_CACHE_HEADER_VERSION_ONE || head[2] != about.vendorID ||
+                head[3] != about.deviceID || std::memcmp(known.data() + sizeof head, about.pipelineCacheUUID, VK_UUID_SIZE) != 0)
+                known.clear();
+        }
+        VkPipelineCacheCreateInfo info{};
+        info.sType = VK_STRUCTURE_TYPE_PIPELINE_CACHE_CREATE_INFO;
+        info.initialDataSize = known.size();
+        info.pInitialData = known.data();
+        if (CreatePipelineCache(device, &info, nullptr, &shaders) != VK_SUCCESS) shaders = VK_NULL_HANDLE; // works without
+        return known;
+    }
+    void keep_shaders(const std::filesystem::path& file, const std::vector<char>& known) {
+        if (!shaders) return;
+        std::size_t size = 0;
+        std::vector<char> bytes;
+        if (GetPipelineCacheData(device, shaders, &size, nullptr) == VK_SUCCESS && size) {
+            bytes.resize(size);
+            if (GetPipelineCacheData(device, shaders, &size, bytes.data()) != VK_SUCCESS) size = 0;
+            bytes.resize(size);
+        }
+        DestroyPipelineCache(device, shaders, nullptr);
+        shaders = VK_NULL_HANDLE;
+        if (file.empty() || bytes.empty() || bytes == known) return;
+        std::error_code error;
+        std::filesystem::create_directories(file.parent_path(), error);
+        auto unfinished = file;
+        unfinished += ".new";
+        const auto sum = checksum(bytes);
+        std::ofstream out(unfinished, std::ios::binary);
+        out.write(reinterpret_cast<const char*>(&sum), sizeof sum).write(bytes.data(), static_cast<std::streamsize>(bytes.size()));
+        out.close();
+        if (out) std::filesystem::rename(unfinished, file, error);
+        if (!out || error) std::filesystem::remove(unfinished, error);
     }
 
     void make_passes_and_pipelines() {
@@ -1111,6 +1171,7 @@ struct Gpu::Work {
     }
     void destroy_everything() {
         if (!DestroySemaphore) return; // the last one: not all functions were found
+        if (shaders) DestroyPipelineCache(device, shaders, nullptr);
         destroy_screens();
         if (swapchain) DestroySwapchainKHR(device, swapchain, nullptr);
         for (auto* texture : {&source, &in_front, &smooth, &edges, &large, &icons, &panel, &sprite_art, &nothing}) destroy(*texture);

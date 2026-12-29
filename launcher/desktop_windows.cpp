@@ -186,7 +186,9 @@ fs::path desktop::own_folder() {
 
 void desktop::show_folder(const fs::path& folder) { ShellExecuteW(window, L"open", folder.c_str(), nullptr, nullptr, SW_SHOWNORMAL); }
 
-bool desktop::start_program(const fs::path& program, const fs::path& log) {
+namespace {
+// Starts a program with its messages in a file. Returns null when it cannot.
+HANDLE start(const fs::path& program, const std::wstring& arguments, const fs::path& log) {
     SECURITY_ATTRIBUTES inherit{sizeof inherit, nullptr, TRUE};
     const HANDLE out = CreateFileW(log.c_str(), GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE, &inherit, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
     STARTUPINFOW startup{};
@@ -195,15 +197,46 @@ bool desktop::start_program(const fs::path& program, const fs::path& log) {
         startup.dwFlags = STARTF_USESTDHANDLES;
         startup.hStdOutput = startup.hStdError = out;
     }
-    std::wstring line = L"\"" + program.wstring() + L"\"";
+    std::wstring line = L"\"" + program.wstring() + L"\"" + arguments;
     PROCESS_INFORMATION process{};
     const BOOL started = CreateProcessW(program.c_str(), line.data(), nullptr, nullptr, TRUE, CREATE_NO_WINDOW, nullptr, program.parent_path().c_str(), &startup, &process);
     if (out != INVALID_HANDLE_VALUE) CloseHandle(out);
-    if (!started) return false;
+    if (!started) return nullptr;
     CloseHandle(process.hThread);
     AllowSetForegroundWindow(ASFW_ANY); // the game's window comes to the front
+    return process.hProcess;
+}
+
+// As CommandLineToArgvW reads it.
+std::wstring quoted(const std::wstring& word) {
+    std::wstring out = L" \"";
+    std::size_t slashes = 0;
+    for (const auto c : word) {
+        if (c == L'"') out.append(slashes + 1, L'\\');
+        slashes = c == L'\\' ? slashes + 1 : 0;
+        out += c;
+    }
+    return out.append(slashes, L'\\') + L"\"";
+}
+}
+
+bool desktop::start_program(const fs::path& program, const fs::path& log) {
+    const HANDLE process = start(program, L"", log);
+    if (!process) return false;
     DWORD code = 0;
-    if (WaitForSingleObject(process.hProcess, 2000) == WAIT_OBJECT_0) GetExitCodeProcess(process.hProcess, &code);
-    CloseHandle(process.hProcess);
+    if (WaitForSingleObject(process, 2000) == WAIT_OBJECT_0) GetExitCodeProcess(process, &code);
+    CloseHandle(process);
     return code == 0;
+}
+
+int desktop::run_program(const fs::path& program, const std::vector<std::string>& arguments, const fs::path& log) {
+    std::wstring line;
+    for (const auto& argument : arguments) line += quoted(fs::u8path(argument).wstring());
+    const HANDLE process = start(program, line, log);
+    if (!process) throw std::runtime_error("Cannot start " + program.u8string());
+    WaitForSingleObject(process, INFINITE);
+    DWORD code = 1;
+    GetExitCodeProcess(process, &code);
+    CloseHandle(process);
+    return static_cast<int>(code);
 }

@@ -37,6 +37,10 @@ bool has_scenery();
 enum class Vulkan { on, off, slow };
 void use_vulkan(Vulkan wanted); // before open
 std::string graphics_card();    // that draws, or empty
+// Where Vulkan keeps the shaders compiled for this graphics card.
+void keep_shaders(const std::filesystem::path& file); // before open
+// Only compiles them, with a window that stays hidden. False without Vulkan.
+bool prepare_shaders();
 bool open(); // false when that is not possible
 void change(const Look& look);
 Size size();    // of the area to draw on

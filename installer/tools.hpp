@@ -1,5 +1,6 @@
 #pragma once
 #include <atomic>
+#include <chrono>
 #include <filesystem>
 #include <stdexcept>
 #include <string>
@@ -12,6 +13,8 @@ namespace tools {
 // Returns false otherwise, or the tool's result in "code".
 bool run_as_tool(int argc, char** argv, int& code);
 
+std::filesystem::path own_program();
+
 struct Cancelled : std::runtime_error {
     Cancelled() : std::runtime_error("Cancelled") {}
 };
@@ -20,4 +23,9 @@ struct Cancelled : std::runtime_error {
 // relative to it, so they need no particular character set. Throws with the
 // tool's messages when it fails.
 void run(const std::string& tool, const std::vector<std::string>& arguments, const std::filesystem::path& folder, const std::atomic<bool>& cancel);
+
+// Runs another program in its folder, with its messages in a file, for at most
+// this long. Returns its exit code, or a negative number without one.
+int run_program(const std::filesystem::path& program, const std::vector<std::string>& arguments, const std::filesystem::path& log, std::chrono::seconds limit,
+                const std::atomic<bool>& cancel);
 }

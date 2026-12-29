@@ -12,6 +12,9 @@ struct EmbeddedFile {
     std::uint64_t size;
 };
 
+// One of the launcher's own (launcher.cmake).
+const EmbeddedFile& embedded(const char* name);
+
 namespace payload {
 TextFiles hints(const std::string& program); // for SR: a folder in "hints"
 TextFiles includes();                        // for NASM

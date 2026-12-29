@@ -1,0 +1,100 @@
+{
+  "$schema": "https://recomplauncher.com/schema/recomplauncher.json",
+  "format": 1,
+  "name": "F1 Manager Professional Recomp",
+  "repo": "napcos/F1-Manager-Professional-Recomp",
+  "inputs": [
+    {
+      "id": "game",
+      "label": "Your CD image of F1 Manager Professional, Italian or English (.iso, or .cue with its .bin)",
+      "help": "The PC CD-ROM of 1997. Other languages are not supported.",
+      "role": "game",
+      "formats": [{ "type": "file", "extensions": ["iso", "cue", "bin"] }],
+      "check": { "iso9660": "3D.RSC" }
+    },
+    {
+      "id": "hd",
+      "label": "High-definition graphics (f1-hd.dat, or f1-hd-english.dat for the English game)",
+      "help": "Optional, if you already have the file. Otherwise tick the download below. Without either, the game uses its original graphics.",
+      "role": "other",
+      "optional": true,
+      "formats": [{ "type": "file", "extensions": ["dat"] }]
+    }
+  ],
+  "prepare": {
+    "program": ["f1-launcher.exe", "F1-Manager-Professional-Recomp-Linux-x64.AppImage"],
+    "args": ["--prepare", "--folder={data}/game", "--game={input:game}", "--backgrounds={input:hd}"],
+    "label": "Converting the game for your computer",
+    "options": [
+      {
+        "id": "hd_download",
+        "label": "High-definition graphics",
+        "note": "Downloads the file for your disc's language, about 240 MB, unless you chose one above.",
+        "default": false,
+        "args": ["--download-backgrounds"]
+      }
+    ],
+    "done": ["{data}/game/f1-build.txt"],
+    "keeps_copy": true
+  },
+  "start": {
+    "program": ["f1-launcher.exe", "F1-Manager-Professional-Recomp-Linux-x64.AppImage"],
+    "args": ["--play", "--folder={data}/game"],
+    "opens": "game"
+  },
+  "saves": ["{data}/game/f1-data/SAVE", "{data}/game/f1-data/menu"],
+  "folders": {
+    "game": [{ "path": "{data}/game" }],
+    "logs": [{ "path": "{data}/game" }]
+  },
+  "actions": [
+    { "id": "game", "label": "Open Game Folder", "help": "The converted game and its saves. It contains the whole game, so don't share it.", "open": "game" }
+  ],
+  "settings": [
+    {
+      "id": "window", "label": "Window", "in": "args",
+      "help": "The game's own option is in its F10 menu, under Screen.",
+      "choices": [
+        { "label": "Game's option", "args": [] },
+        { "label": "Full screen", "args": ["--full-screen"] },
+        { "label": "Window", "args": ["--window"] }
+      ]
+    },
+    {
+      "id": "shape", "label": "Picture", "in": "args",
+      "help": "Widescreen shows the high-definition backgrounds to the left and right of the 4:3 picture.",
+      "choices": [
+        { "label": "Game's option", "args": [] },
+        { "label": "Widescreen", "args": ["--shape=wide"] },
+        { "label": "Original 4:3", "args": ["--shape=original"] },
+        { "label": "Stretched", "args": ["--shape=stretched"] }
+      ]
+    },
+    {
+      "id": "filter", "label": "Filter", "in": "args",
+      "help": "HD removes the dots of the 256-colour palette and keeps edges sharp. Soft only blends pixels.",
+      "choices": [
+        { "label": "Game's option", "args": [] },
+        { "label": "HD", "args": ["--filter=hd"] },
+        { "label": "Soft", "args": ["--filter=soft"] },
+        { "label": "None", "args": ["--filter=none"] }
+      ]
+    },
+    {
+      "id": "vulkan", "label": "Draw With", "in": "args",
+      "help": "The processor is much slower with the HD filter in a large window. Choose it only if the graphics card gives problems.",
+      "choices": [
+        { "label": "Graphics card (Vulkan)", "args": [] },
+        { "label": "Processor", "args": ["--no-vulkan"] }
+      ]
+    }
+  ],
+  "exit_codes": {
+    "20": "The game is not set up yet. Run Easy Setup on the game's page and choose your CD image."
+  },
+  "system": {
+    "linux": { "glibc": "2.35" },
+    "minimum": { "storage": "About 500 MB" },
+    "notes": "The window is drawn through Vulkan. Without it the processor makes the same picture, which is much slower with the HD filter in a large window."
+  }
+}

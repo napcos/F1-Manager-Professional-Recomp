@@ -52,4 +52,7 @@ void show_folder(const std::filesystem::path& folder);
 // Starts a program in its folder, with its messages in a file. Returns after
 // a moment: true when it still runs or ended well.
 bool start_program(const std::filesystem::path& program, const std::filesystem::path& log);
+// The same with arguments in UTF-8, for as long as the program runs. Returns
+// its exit code. On Linux it takes the place of this process.
+int run_program(const std::filesystem::path& program, const std::vector<std::string>& arguments, const std::filesystem::path& log);
 }

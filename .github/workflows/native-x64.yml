@@ -37,7 +37,7 @@ jobs:
           choco install nasm -y --no-progress
           "C:\Program Files\NASM" | Out-File -FilePath $env:GITHUB_PATH -Append
       - name: Configure
-        run: cmake -S . -B build ${{ matrix.args }} -DBUILD_TESTING=ON
+        run: cmake -C packaging/hd-links.cmake -S . -B build ${{ matrix.args }} -DBUILD_TESTING=ON
       - name: Build
         run: cmake --build build --config Release --parallel
       - name: Test
@@ -63,8 +63,8 @@ jobs:
         run: pacman -Syu --noconfirm --needed base-devel git cmake nasm sdl2-compat mingw-w64-gcc
       - uses: actions/checkout@v4
       - name: Build for Linux
-        run: cmake -S . -B build -DCMAKE_BUILD_TYPE=Release && cmake --build build --parallel
+        run: cmake -C packaging/hd-links.cmake -S . -B build -DCMAKE_BUILD_TYPE=Release && cmake --build build --parallel
       - name: Test
         run: ctest --test-dir build --output-on-failure --no-tests=error
       - name: Build for Windows
-        run: cmake -S . -B build-windows -DCMAKE_TOOLCHAIN_FILE=cmake/mingw-w64.cmake -DCMAKE_BUILD_TYPE=Release && cmake --build build-windows --parallel
+        run: cmake -C packaging/hd-links.cmake -S . -B build-windows -DCMAKE_TOOLCHAIN_FILE=cmake/mingw-w64.cmake -DCMAKE_BUILD_TYPE=Release && cmake --build build-windows --parallel

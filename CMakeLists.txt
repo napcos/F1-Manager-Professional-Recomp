@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.20)
-project(F1ManagerRecomp LANGUAGES C CXX)
+project(F1ManagerRecomp VERSION 0.8.1 LANGUAGES C CXX)
 
 if(NOT CMAKE_SIZEOF_VOID_P EQUAL 8)
     message(FATAL_ERROR "A 64-bit x86 compiler is required.")
@@ -15,6 +15,19 @@ if(MINGW)
     add_link_options(-static) # so that the programs need no MinGW DLLs
 endif()
 include(CTest)
+
+# Where the launcher's download button finds the graphics. Without a link it has
+# no such button for that edition.
+set(F1_HD_ITALIAN_URL "" CACHE STRING "Link to f1-hd.dat for the Italian game, for the launcher's download button")
+set(F1_HD_ENGLISH_URL "" CACHE STRING "Link to f1-hd-english.dat for the English game")
+foreach(link IN ITEMS F1_HD_ITALIAN_URL F1_HD_ENGLISH_URL)
+    if(NOT "${${link}}" STREQUAL "" AND NOT "${${link}}" MATCHES "^https://[^/ \"\\]+/[^ \"\\]+$")
+        message(FATAL_ERROR "${link} is not an https link: ${${link}}")
+    endif()
+endforeach()
+if(NOT F1_HD_ITALIAN_URL OR NOT F1_HD_ENGLISH_URL)
+    message(STATUS "The launcher will have no download button for the HD graphics of an edition without a link (F1_HD_ITALIAN_URL, F1_HD_ENGLISH_URL)")
+endif()
 
 # DOS executable inspection
 add_library(recomp_le STATIC src/le.cpp src/sha256.cpp src/fixups.cpp)
@@ -42,7 +55,7 @@ target_link_libraries(guest_link INTERFACE Threads::Threads)
 if(WIN32)
     target_link_libraries(guest_link INTERFACE gdi32 user32 winmm)
 else()
-    find_package(SDL2 REQUIRED) # window, input and sound
+    include(cmake/Sdl.cmake) # window, input and sound
 endif()
 if(MSVC)
     # The stack is larger than the space below the program, so Windows cannot
@@ -80,7 +93,7 @@ target_include_directories(runtime PRIVATE include runtime ${sr_asm} third_party
 set_source_files_properties(runtime/font.asm PROPERTIES
     OBJECT_DEPENDS "${PROJECT_SOURCE_DIR}/third_party/barlow/BarlowCondensed-SemiBold.ttf")
 if(NOT WIN32)
-    target_link_libraries(runtime PRIVATE SDL2::SDL2)
+    target_link_libraries(runtime PRIVATE ${sdl})
 else()
     target_sources(runtime PRIVATE runtime/stretch.cpp)
 endif()

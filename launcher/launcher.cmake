@@ -1,14 +1,16 @@
 # The program that players use. It holds the installer and the runtime.
-add_executable(launcher WIN32 launcher/main.cpp launcher/drawing.cpp launcher/editor_page.cpp runtime/canvas.cpp runtime/font.asm)
+add_executable(launcher WIN32 launcher/main.cpp launcher/command_line.cpp launcher/download.cpp launcher/installation.cpp launcher/drawing.cpp launcher/editor_page.cpp runtime/canvas.cpp runtime/font.asm)
 set_target_properties(launcher PROPERTIES OUTPUT_NAME f1-launcher)
+target_compile_definitions(launcher PRIVATE F1_VERSION="${PROJECT_VERSION}"
+    F1_HD_ITALIAN_URL="${F1_HD_ITALIAN_URL}" F1_HD_ENGLISH_URL="${F1_HD_ENGLISH_URL}")
 target_include_directories(launcher PRIVATE launcher runtime third_party/stb third_party/barlow)
 target_link_libraries(launcher PRIVATE installer editor)
 if(WIN32)
     target_sources(launcher PRIVATE launcher/desktop_windows.cpp)
-    target_link_libraries(launcher PRIVATE gdi32 ole32 shell32 user32 uuid)
+    target_link_libraries(launcher PRIVATE gdi32 ole32 shell32 user32 uuid winhttp)
 else()
     target_sources(launcher PRIVATE launcher/desktop_linux.cpp)
-    target_link_libraries(launcher PRIVATE SDL2::SDL2)
+    target_link_libraries(launcher PRIVATE ${sdl} ${CMAKE_DL_LIBS})
     target_link_options(launcher PRIVATE -static-libgcc -static-libstdc++) # it also runs on other computers
 endif()
 if(MSVC)
@@ -27,6 +29,10 @@ foreach(file IN ITEMS LICENSE third_party/sr/LICENSE third_party/sr/udis86-1.6/L
     string(APPEND licenses "======== ${file} ========\n\n${text}\n\n")
     set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${PROJECT_SOURCE_DIR}/${file}")
 endforeach()
+if(F1_STATIC_SDL AND NOT WIN32)
+    file(READ "${sdl2_SOURCE_DIR}/LICENSE.txt" text)
+    string(APPEND licenses "======== SDL 2 ========\n\n${text}\n\n")
+endif()
 set(licenses_file "${CMAKE_CURRENT_BINARY_DIR}/LICENZE.txt")
 file(CONFIGURE OUTPUT "${licenses_file}" CONTENT "@licenses@" @ONLY)
 

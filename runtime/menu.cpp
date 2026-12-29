@@ -432,10 +432,13 @@ int item_at(int x, int y) {
 }
 }
 
-void menu::start(const fs::path& where) {
+void menu::start(const fs::path& where, const Wanted& wanted) {
     folder = where;
     cheats::start(folder / "trucchi.txt");
     read_settings();
+    look.fullscreen = wanted.fullscreen.value_or(look.fullscreen);
+    look.shape = wanted.shape.value_or(look.shape);
+    look.filter = wanted.filter.value_or(look.filter);
     recomp::read_language(folder.parent_path());
     window::change(look);
 }
