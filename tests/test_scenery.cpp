@@ -69,9 +69,10 @@ int main() {
         for (std::size_t c = 0; c < 3; ++c) palette[i * 3 + c] = static_cast<std::uint8_t>((i * 3 + c * 17) % 64);
     // A background, and a panel with a colour around it that is not part of it.
     // Then one that the game gives the team's colour, one that only the file
-    // does, and one where the game paints in other shades of it.
-    constexpr std::size_t count = 5;
-    Numbers pictures[count] = {Numbers(width * height), Numbers(width * height, 255), Numbers(width * height), Numbers(width * height), Numbers(width * height)};
+    // does, and one where the game paints in other shades of it. The last has a
+    // large dark part, and white in the colour that the game makes black.
+    constexpr std::size_t count = 6;
+    Numbers pictures[count] = {Numbers(width * height), Numbers(width * height, 255), Numbers(width * height), Numbers(width * height), Numbers(width * height), Numbers(width * height)};
     std::string frames;
     for (int y = 0; y < height; ++y)
         for (int x = 0; x < width; ++x) {
@@ -80,11 +81,12 @@ int main() {
             pictures[2][at] = y < 40 ? 220 : noise(11, x + 3, y);
             pictures[3][at] = in_panel(x, y) ? 20 : noise(17, x, y + 6);
             pictures[4][at] = in_panel(x, y) ? 220 : noise(23, x + 1, y);
+            pictures[5][at] = y < 200 ? 0 : y < 300 ? 255 : noise(29, x + 2, y);
             if (in_panel(x, y)) pictures[1][at] = noise(2, x + 5, y);
         }
     const auto frame = [](int number, int x, int y) { return noise(3 + number, x, y + 9); };
 
-    const std::uint32_t arts[] = {0x204060, 0x902010, 0x10a030, 0xb0b000, 0x303030, 0x404040, 0x505050};
+    const std::uint32_t arts[] = {0x204060, 0x902010, 0x10a030, 0xb0b000, 0x303030, 0x404040, 0x505050, 0x606060};
     std::string head, blobs;
     const std::size_t start = 8 + 4 + 8 + count * (8 + 8 + 4 + 8 + 16 + 256 + 768 + width * height) + 4 + 32 + 2 * 16;
     const auto add = [&](const std::string& blob) {
@@ -101,12 +103,12 @@ int main() {
     for (std::size_t i = 0; i < count; ++i) {
         add(plain(arts[i < 2 ? i : i + 2]));
         // All of it in the team's darkest colour, or one between.
-        if (i < 2) none(2);
+        if (i < 2 || i == 5) none(2);
         else add(png(107 * 2, 60, 1, [i](int x, int, int) { return static_cast<std::uint8_t>(i == 4 && x >= 107 ? 128 : 255); }));
         word(head, i == 3 ? 2 * 60 : 0); // a slightly different background may be around things
         none(2);
         for (const std::uint32_t edge : {i ? 0u : 500u, i ? 0u : 400u, i ? 0u : 540u, i ? 0u : 440u}) word(head, edge);
-        for (int k = 0; k < 256; ++k) head += k == 255 ? '\0' : i % 2 == 0 && i && k >= 193 && k <= 250 ? static_cast<char>(i == 2 ? 2 : 3) : '\1';
+        for (int k = 0; k < 256; ++k) head += k == 255 && i != 5 ? '\0' : i % 2 == 0 && i && k >= 193 && k <= 250 ? static_cast<char>(i == 2 ? 2 : 3) : '\1';
         for (const auto v : palette) head += static_cast<char>(v * 255 / 63);
         head.append(pictures[i].begin(), pictures[i].end());
     }
@@ -221,6 +223,16 @@ int main() {
     std::fill(now.begin(), now.end(), std::uint8_t{17});
     look(now);
     if (scenery.found()) return 9;
+
+    // Nor is an empty screen, whatever is dark in them.
+    std::fill(now.begin(), now.end(), std::uint8_t{0});
+    look(now);
+    if (scenery.found()) return 25;
+    palette = before;
+    std::fill(palette.end() - 3, palette.end(), std::uint8_t{0});
+    look(pictures[5]);
+    if (!scenery.found() || shown(300, 100) != arts[7] || shown(-100, 250) != arts[7]) return 26;
+    palette = before;
 
     // One that shares its middle with a picture, but not the sides.
     for (int y = 0; y < height; ++y)

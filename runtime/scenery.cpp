@@ -177,6 +177,11 @@ std::array<int, 2> Scenery::find(const std::uint8_t* pixels) const {
     auto* to = now;
     for (int y = step / 2; y < game_height; y += step)
         for (int x = step / 2; x < game_width; x += step) *to++ = pixels[y * game_width + x];
+    // An empty screen has the same pixels as the dark or bright parts of some
+    // pictures. No picture is that much of one colour.
+    std::array<int, 256> uses{};
+    for (const auto pixel : now) ++uses[pixel];
+    if (*std::max_element(uses.begin(), uses.end()) > samples * 95 / 100) return {-1, -1};
     // "where" has 1 for the samples that count. Adding up each column in bytes
     // lets the compiler compare many samples at once.
     const auto best = [&](int most, int skip, const std::uint8_t* where) {
@@ -230,6 +235,7 @@ bool Scenery::light(const Picture& picture, const std::uint8_t* pixels, const st
     std::array<int, 256> uses{};
     for (std::size_t i = 0; i < picture.pixels.size(); i += 7)
         if (pixels[i] == picture.pixels[i] && picture.kinds[pixels[i]] == plain) ++uses[pixels[i]];
+    uses[255] = 0; // the game makes this one black, whatever the picture says
     double both = 0, own = 0, count = 0;
     for (std::size_t i = 0; i < 256; ++i) {
         for (std::size_t c = 0; c < 3; ++c) {
