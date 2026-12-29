@@ -28,11 +28,13 @@ The converted game starts, plays its films with sound and plays a whole race wee
 
 ## Launcher
 
-`f1-launcher` is one file with everything needed to make the game: no compiler, no terminal, no other download. It asks for three things:
+`f1-launcher` is one file with everything needed to make the game: no compiler and no terminal. It asks for three things:
 
 1. **The disc**: an ISO file, or a BIN file with its CUE sheet. A BIN/CUE image also has the music, which goes to the folder `music` as WAV files. The game does not play them yet.
-2. **`f1-hd.dat`**, optional: the [high-definition backgrounds, letters and buttons](#high-definition-graphics).
+2. **The HD graphics**, optional: the [high-definition backgrounds, letters and buttons](#high-definition-graphics). *Download* gets the file for the language of your disc, about 240 MB, and puts it into the game's folder. *Choose file* takes an `f1-hd.dat` that you already have.
 3. **The folder** to install to. Saved games in it stay when you install again, for example with a newer launcher.
+
+At the end it lets the graphics driver compile the game's shaders, which are kept in `f1-data/shaders.bin`. The game renews them by itself after a change of driver or graphics card.
 
 After that it starts the game, also the next time you open it. The launcher itself has nothing of the game inside, so it can be shared.
 
@@ -47,11 +49,11 @@ The launcher, its editor and the game's F10 menu speak Italian and English: Ital
 It uses these options of `f1-launcher`, which any script can use too:
 
 ```sh
-f1-launcher --prepare --folder=FOLDER --game=DISC [--backgrounds=f1-hd.dat]
+f1-launcher --prepare --folder=FOLDER --game=DISC [--backgrounds=f1-hd.dat | --download-backgrounds]
 f1-launcher --play --folder=FOLDER [options of the game]
 ```
 
-`--prepare` installs without a window and prints its progress. Without `--game` it makes the game again from the installed one, which has the disc inside, for example after an update. When nothing changed it does nothing. `--play` ends with code 20 when there is no game in the folder.
+`--prepare` installs without a window and prints its progress. Without `--game` it makes the game again from the installed one, which has the disc inside, for example after an update. When nothing changed it does nothing. `--download-backgrounds` gets the HD graphics like the button *Download*; in RecompLauncher it is a tick that starts off. `--play` ends with code 20 when there is no game in the folder.
 
 When a release is published on GitHub, the workflow *Release files* builds a zip for Windows and an AppImage for Linux with `packaging/package.sh` and attaches them. Both have `recomplauncher.json` inside, which RecompLauncher needs, so do not replace them with files packed by hand.
 
@@ -102,7 +104,7 @@ With a file `f1-hd.dat` next to the program, the backgrounds appear in high defi
 
 The same file can hold letters, buttons and other small images four times as large as the game's. The program keeps a list of what the game draws and where (`runtime/draw.cpp`), and shows the large image for as long as the small one is still in the game's picture (`runtime/sprites.cpp`). Without `f1-hd.dat`, only the photos and logos of the editor are large.
 
-The file holds graphics made from those of the game, so it is not in this repository and must not be published. `tools/hd/pack.py` makes it from a folder of pictures and describes that folder; `tools/hd/pack_sprites.py` then adds the small images in the same way. A file made for one language also works with the other, but leaves faint traces of the other texts in some panels.
+The file holds graphics made from those of the game, so it is not in this repository; the releases have it as a separate download. `tools/hd/pack.py` makes it from a folder of pictures and describes that folder; `tools/hd/pack_sprites.py` then adds the small images in the same way. A file made for one language also works with the other, but leaves faint traces of the other texts in some panels.
 
 ## Drawing
 
@@ -231,6 +233,17 @@ MinGW-w64 builds the same Windows program without leaving Linux. These steps wer
 
 The result is `build-windows/f1-launcher.exe`. Copy that one file to the Windows PC; it needs no DLL and no other file.
 
+### Link to the HD graphics
+
+The launcher only has the button *Download* when it is compiled with links to the files. Without them everything else works, and *Choose file* stays. Give your own links, which must start with `https://`:
+
+```sh
+cmake -S . -B build -DCMAKE_BUILD_TYPE=Release \
+    -DF1_HD_ITALIAN_URL=https://example.com/f1-hd.dat -DF1_HD_ENGLISH_URL=https://example.com/f1-hd-english.dat
+```
+
+or put `-C packaging/hd-links.cmake` right after `cmake` for the links of our own releases. For a new release with new graphics, upload the files first, then change the links in that file and the version in `CMakeLists.txt`. On Linux the download uses the system's libcurl, on Windows WinHTTP.
+
 ### Without the launcher
 
 For development, `-DF1_ISO=/path/to/F1_PRO.iso` (or a CUE file) also makes the finished game, `f1`, in the build directory each time.
@@ -243,7 +256,7 @@ On Linux, `-DF1_STATIC_SDL=ON` downloads SDL 2 and builds it into the launcher a
 
 These are options of the game, `f1`.
 
-`--full-screen` or `--window`, `--shape=wide`, `original` or `stretched`, and `--filter=hd`, `soft` or `none` take the place of the settings in the F10 menu. `--no-vulkan` draws without the graphics card, and `--slow-vulkan` accepts a Vulkan driver that is itself a program, such as Mesa's llvmpipe, for tests. `--trace` prints every DOS call. `--screenshot file.bmp` keeps saving the picture. `--record file.wav` saves the sound instead of playing it. With `--screenshot`, the game also runs where there is no desktop.
+`--full-screen` or `--window`, `--shape=wide`, `original` or `stretched`, and `--filter=hd`, `soft` or `none` take the place of the settings in the F10 menu. `--prepare-shaders` only compiles the shaders and ends. `--no-vulkan` draws without the graphics card, and `--slow-vulkan` accepts a Vulkan driver that is itself a program, such as Mesa's llvmpipe, for tests. `--trace` prints every DOS call. `--screenshot file.bmp` keeps saving the picture. `--record file.wav` saves the sound instead of playing it. With `--screenshot`, the game also runs where there is no desktop.
 
 The tests convert and run a tiny DOS program and read a tiny CD, both made for the purpose, so they need no game file.
 
@@ -257,7 +270,7 @@ The code of this project is free software under the [GNU General Public License,
 
 The license does not cover:
 
-- **The game.** *F1 Manager Professional*, its program, graphics, sound and trademarks belong to their owners. Nothing here gives you rights to them, so do not share the installed game, your ISO or `f1-hd.dat`.
+- **The game.** *F1 Manager Professional*, its program, graphics, sound and trademarks belong to their owners. Nothing here gives you rights to them, so do not share the installed game, or your ISO. The graphics in `f1-hd.dat` are made from those of the game and are not covered either.
 - **Third-party code**, which keeps its own licenses, listed below.
 
 ## Third-party code

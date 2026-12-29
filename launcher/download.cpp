@@ -3,14 +3,12 @@
 #include "install.hpp"
 #include "new_file.hpp"
 #include "recomp/language.hpp"
-#include "recomp/le.hpp"
 #include "tools.hpp"
 
 #include <algorithm>
 #include <cstdlib>
 #include <cstring>
 #include <exception>
-#include <fstream>
 #include <memory>
 #include <stdexcept>
 #include <type_traits>
@@ -29,23 +27,23 @@
 namespace fs = std::filesystem;
 using recomp::tr;
 namespace {
-constexpr char releases[] = "https://api.github.com/repos/napcos/F1-Manager-Professional-Recomp/releases?per_page=100";
-constexpr char files[] = "https://github.com/napcos/F1-Manager-Professional-Recomp/releases/download/";
 constexpr char agent[] = "f1-launcher";
 constexpr char format[] = "F1MHD002"; // of the graphics that our runtime reads
 constexpr std::size_t format_size = sizeof format - 1;
 
 std::runtime_error no_connection(const std::string& why) {
-    return std::runtime_error(tr("Non riesco a scaricare da GitHub. Controlla la connessione e riprova.\n", "Cannot download from GitHub. Check your connection and try again.\n") + why);
+    return std::runtime_error(tr("Non riesco a scaricare la grafica HD. Controlla la connessione e riprova.\n", "Cannot download the HD graphics. Check your connection and try again.\n") + why);
 }
 std::runtime_error refused(long status) {
-    if (status == 403 || status == 429) return std::runtime_error(tr("GitHub ha ricevuto troppe richieste da questa rete. Riprova fra un'ora.", "GitHub got too many requests from this network. Try again in an hour."));
+    if (status == 404) return std::runtime_error(tr("La grafica HD non è più a questo indirizzo. Scaricala dalla pagina delle release e usa \"Scegli file\".", "The HD graphics are no longer at this address. Get them from the page of the releases and use \"Choose file\"."));
     return no_connection("HTTP " + std::to_string(status));
 }
 
+// Gets the size first and says whether the rest is wanted.
+using Begin = std::function<bool(std::uint64_t)>;
 using Sink = std::function<void(const char*, std::size_t)>;
 
-// Hands over what is at an address, with encryption all the way.
+// Hands over what is at an https address. Returns false when it was not wanted.
 #ifdef _WIN32
 class Handle {
 public:
@@ -61,7 +59,7 @@ private:
     HINTERNET handle_;
 };
 
-void get(const std::string& url, const Sink& sink, const std::atomic<bool>& cancel) {
+bool get(const std::string& url, const Begin& begin, const Sink& sink, const std::atomic<bool>& cancel) {
     const auto need = [](BOOL done) {
         if (!done) throw no_connection(tr("Errore di Windows ", "Windows error ") + std::to_string(GetLastError()));
     };
@@ -80,12 +78,16 @@ void get(const std::string& url, const Sink& sink, const std::atomic<bool>& canc
     DWORD status = 0, size = sizeof status;
     need(WinHttpQueryHeaders(request, WINHTTP_QUERY_STATUS_CODE | WINHTTP_QUERY_FLAG_NUMBER, WINHTTP_HEADER_NAME_BY_INDEX, &status, &size, WINHTTP_NO_HEADER_INDEX));
     if (status != 200) throw refused(static_cast<long>(status));
+    wchar_t length[32] = {};
+    size = sizeof length - sizeof *length;
+    need(WinHttpQueryHeaders(request, WINHTTP_QUERY_CONTENT_LENGTH, WINHTTP_HEADER_NAME_BY_INDEX, length, &size, WINHTTP_NO_HEADER_INDEX));
+    if (!begin(std::wcstoull(length, nullptr, 10))) return false;
     std::vector<char> buffer(1 << 16);
     for (;;) {
         if (cancel) throw tools::Cancelled();
         DWORD got = 0;
         need(WinHttpReadData(request, buffer.data(), static_cast<DWORD>(buffer.size()), &got));
-        if (!got) return;
+        if (!got) return true;
         sink(buffer.data(), got);
     }
 }
@@ -124,14 +126,27 @@ enum Option {
 constexpr int response_code = 0x200002;
 constexpr long https_only = 2;
 
+constexpr int expected_size = 0x60000f; // curl_off_t
+
 struct Transfer {
+    const Curl& curl;
+    void* handle;
+    const Begin& begin;
     const Sink& sink;
     const std::atomic<bool>& cancel;
     std::exception_ptr error; // must not pass through libcurl
+    bool begun, unwanted;
 };
 std::size_t take(char* data, std::size_t one, std::size_t count, void* to) {
     auto& transfer = *static_cast<Transfer*>(to);
     try {
+        if (!transfer.begun) {
+            long long size = -1;
+            transfer.curl.easy_getinfo(transfer.handle, expected_size, &size);
+            transfer.begun = true;
+            transfer.unwanted = !transfer.begin(size < 0 ? 0 : static_cast<std::uint64_t>(size));
+        }
+        if (transfer.unwanted) return 0; // stops here
         transfer.sink(data, one * count);
         return one * count;
     } catch (...) {
@@ -141,11 +156,11 @@ std::size_t take(char* data, std::size_t one, std::size_t count, void* to) {
 }
 int stop(void* of, long long, long long, long long, long long) { return static_cast<Transfer*>(of)->cancel; }
 
-void get(const std::string& url, const Sink& sink, const std::atomic<bool>& cancel) {
+bool get(const std::string& url, const Begin& begin, const Sink& sink, const std::atomic<bool>& cancel) {
     static const Curl curl;
     const std::unique_ptr<void, void (*)(void*)> handle(curl.easy_init(), curl.easy_cleanup);
     if (!handle) throw no_connection("libcurl");
-    Transfer transfer{sink, cancel, nullptr};
+    Transfer transfer{curl, handle.get(), begin, sink, cancel, nullptr, false, false};
     const auto set = [&](Option option, auto value) { curl.easy_setopt(handle.get(), option, value); };
     set(address, url.c_str());
     set(user_agent, agent);
@@ -164,100 +179,52 @@ void get(const std::string& url, const Sink& sink, const std::atomic<bool>& canc
     set(no_signal, 1L);
     const int result = curl.easy_perform(handle.get());
     if (transfer.error) std::rethrow_exception(transfer.error);
+    if (transfer.unwanted) return false;
     if (cancel) throw tools::Cancelled();
     long status = 0;
     curl.easy_getinfo(handle.get(), response_code, &status);
     if (status >= 400) throw refused(status);
     if (result) throw no_connection(curl.easy_strerror(result));
+    return true;
 }
 #endif
 
-// The text or number after the last "name": before "end", if that comes after "start".
-std::string value_before(const std::string& list, const char* name, std::size_t start, std::size_t end) {
-    const auto key = std::string("\"") + name + "\"";
-    const auto found = list.rfind(key, end);
-    if (found == std::string::npos || found < start) return {};
-    auto at = list.find_first_not_of(" \t\r\n:", found + key.size());
-    if (at == std::string::npos) return {};
-    const bool text = list[at] == '"';
-    at += text;
-    return list.substr(at, list.find_first_of(text ? "\"" : ",} \t\r\n", at) - at);
 }
 
-bool same(const fs::path& file, const download::Release& release, const std::atomic<bool>& cancel) {
-    std::error_code error;
-    if (release.hash.empty() || fs::file_size(file, error) != release.size || error) return false;
-    std::ifstream in(file, std::ios::binary);
-    recomp::Sha256 hash;
-    std::vector<char> buffer(1 << 20);
-    while (in.read(buffer.data(), static_cast<std::streamsize>(buffer.size())), in.gcount()) {
-        if (cancel) throw tools::Cancelled();
-        hash.add(buffer.data(), static_cast<std::size_t>(in.gcount()));
-    }
-    return hash.finish() == release.hash;
-}
-}
+const char* download::link(Edition edition) { return edition == Edition::italian ? F1_HD_ITALIAN_URL : F1_HD_ENGLISH_URL; }
 
-const char* download::file_name(Edition edition) { return edition == Edition::italian ? "f1-hd.dat" : "f1-hd-english.dat"; }
-
-// Quotes inside texts have a backslash there, so a name in quotes is always a
-// name. GitHub puts the address of a file after the rest about it.
-download::Release download::newest(const std::string& list, const std::string& file) {
-    constexpr char key[] = "\"browser_download_url\"";
-    std::size_t before = 0;
-    for (auto at = list.find(key); at != std::string::npos; before = at, at = list.find(key, at + 1)) {
-        const auto start = list.find_first_not_of(" \t\r\n:", at + sizeof key - 1);
-        if (start == std::string::npos) break;
-        const auto url = list.substr(start + 1, list.find('"', start + 1) - start - 1);
-        const auto name = url.rfind('/');
-        if (url.compare(0, sizeof files - 1, files) != 0 || name < sizeof files - 1 || url.substr(name + 1) != file) continue;
-        if (value_before(list, "prerelease", 0, at) == "true") continue;
-        Release release;
-        release.url = url;
-        release.version = url.substr(sizeof files - 1, name - (sizeof files - 1));
-        release.size = std::strtoull(value_before(list, "size", before, at).c_str(), nullptr, 10);
-        const auto digest = value_before(list, "digest", before, at);
-        if (digest.compare(0, 7, "sha256:") == 0) release.hash = digest.substr(7);
-        return release;
-    }
-    return {};
-}
-
-std::string download::backgrounds(Edition edition, const fs::path& folder, const std::function<void(std::uint64_t, std::uint64_t)>& report,
-                                  const std::atomic<bool>& cancel) {
+void download::backgrounds(Edition edition, const fs::path& folder, const std::function<void(std::uint64_t, std::uint64_t)>& report,
+                           const std::atomic<bool>& cancel) {
+    if (!*link(edition)) throw std::runtime_error(tr("Questo launcher è stato compilato senza il link alla grafica HD.", "This launcher was compiled without a link to the HD graphics."));
     report(0, 0);
-    std::string list;
-    get(releases, [&](const char* data, std::size_t size) { list.append(data, size); }, cancel);
-    const auto release = newest(list, file_name(edition));
-    if (release.url.empty() || !release.size) throw std::runtime_error(std::string(tr("Nelle release su GitHub non c'è il file ", "The releases on GitHub do not have the file ")) + file_name(edition));
-
-    const auto to = folder / install::backgrounds_name;
-    if (same(to, release, cancel)) return release.version;
     std::error_code error;
     fs::create_directories(folder, error);
     if (!fs::is_directory(folder, error)) throw std::runtime_error(tr("Non riesco a creare la cartella di installazione", "Cannot create the installation folder"));
-    const auto space = fs::space(folder, error);
-    if (!error && space.available < release.size)
-        throw std::runtime_error(tr("Nella cartella di installazione servono ", "The installation folder needs ") + std::to_string(release.size / 1000000 + 1) + tr(" MB liberi, ce ne sono ", " MB free, there are ") +
-                                 std::to_string(space.available / 1000000));
+    const auto to = folder / install::backgrounds_name;
+    const auto wrong = [] { return std::runtime_error(tr("Il file scaricato non è completo o non è la grafica HD di questo launcher.", "The downloaded file is incomplete or not the HD graphics of this launcher.")); };
 
-    const auto incomplete = [] { return std::runtime_error(tr("Il file scaricato non è completo o è rovinato. Riprova.", "The downloaded file is incomplete or damaged. Try again.")); };
-    NewFile file(to);
-    recomp::Sha256 hash;
+    std::unique_ptr<NewFile> file;
     std::string start;
-    std::uint64_t done = 0;
-    get(release.url, [&](const char* data, std::size_t size) {
+    std::uint64_t done = 0, all = 0;
+    const bool complete = get(link(edition), [&](std::uint64_t size) {
+        all = size;
+        if (size <= format_size) throw wrong();
+        if (const auto present = fs::file_size(to, error); !error && present == size) return false;
+        const auto space = fs::space(folder, error);
+        if (!error && space.available < size)
+            throw std::runtime_error(tr("Nella cartella di installazione servono ", "The installation folder needs ") + std::to_string(size / 1000000 + 1) + tr(" MB liberi, ce ne sono ", " MB free, there are ") +
+                                     std::to_string(space.available / 1000000));
+        file = std::make_unique<NewFile>(to);
+        return true;
+    }, [&](const char* data, std::size_t size) {
         if (start.size() < format_size) {
             start.append(data, std::min(size, format_size - start.size()));
-            if (start != std::string(format, start.size()))
-                throw std::runtime_error(tr("Questa grafica HD è per un launcher più nuovo. Scaricalo da github.com/napcos/F1-Manager-Professional-Recomp/releases", "These HD graphics are for a newer launcher. Get it from github.com/napcos/F1-Manager-Professional-Recomp/releases"));
+            if (start != std::string(format, start.size())) throw wrong();
         }
-        if (done + size > release.size) throw incomplete();
-        file.write(data, size);
-        hash.add(data, size);
-        report(done += size, release.size);
+        file->write(data, size);
+        report(done += size, all);
     }, cancel);
-    if (done != release.size || (!release.hash.empty() && hash.finish() != release.hash)) throw incomplete();
-    file.finish();
-    return release.version;
+    if (!complete) return; // it was there
+    if (done != all) throw wrong();
+    file->finish();
 }

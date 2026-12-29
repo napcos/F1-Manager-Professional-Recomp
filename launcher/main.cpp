@@ -118,7 +118,6 @@ private:
     std::string error_;
     bool has_music_ = false;
     std::atomic<std::uint64_t> received_{0}, expected_{0};
-    std::string version_; // of the downloaded graphics
     float shown_progress_ = -1;
 
     void show(Page page);
@@ -195,7 +194,7 @@ void Launcher::set_disc(const fs::path& file) {
         disc_.note = e.what();
     }
     // Often in the same folder.
-    for (const char* name : {download::file_name(edition_), install::backgrounds_name})
+    for (const char* name : {edition_ == Edition::english ? "f1-hd-english.dat" : install::backgrounds_name, install::backgrounds_name})
         if (disc_.good && !backgrounds_.good) set_backgrounds(file.parent_path() / name);
 }
 
@@ -308,7 +307,7 @@ void Launcher::start_download() {
     show(Page::downloading);
     worker_ = std::thread([this, edition = edition_, folder = folder_.path] {
         try {
-            version_ = download::backgrounds(edition, folder, [this](std::uint64_t done, std::uint64_t all) { expected_ = all, received_ = done; }, cancel_);
+            download::backgrounds(edition, folder, [this](std::uint64_t done, std::uint64_t all) { expected_ = all, received_ = done; }, cancel_);
         } catch (const std::exception& e) {
             error_ = e.what();
         }
@@ -323,7 +322,7 @@ void Launcher::finish_download() {
     if (!error_.empty()) return show(Page::failed);
     downloaded_ = folder_.path / install::backgrounds_name;
     set_backgrounds(downloaded_);
-    if (backgrounds_.good) backgrounds_.note = std::string(edition_ == Edition::italian ? tr("Grafica HD italiana, versione ", "Italian HD graphics, version ") : tr("Grafica HD inglese, versione ", "English HD graphics, version ")) + version_ + tr(": è la più recente", ": the newest");
+    if (backgrounds_.good) backgrounds_.note = edition_ == Edition::italian ? tr("Grafica HD italiana scaricata", "Italian HD graphics downloaded") : tr("Grafica HD inglese scaricata", "English HD graphics downloaded");
     write_settings();
     show(Page::setup);
 }
@@ -419,10 +418,14 @@ void Launcher::build_items() {
         break;
     case Page::setup: {
         items_.push_back({{740, 172, 160, 46}, tr("Scegli…", "Choose…"), [this] { ask(tr("Scegli il disco del gioco", "Choose the game's disc"), &disc_type, disc_, [this](const auto& path) { set_disc(path); }); }});
-        items_.push_back({{740, 270, 160, 36}, tr("Scarica", "Download"), disc_.good ? std::function<void()>([this] { start_download(); }) : nullptr, 18, !backgrounds_.good});
-        items_.push_back({{740, 311, 160, 30}, tr("Scegli…", "Choose…"), [this] { ask(tr("Scegli il file f1-hd.dat", "Choose the file f1-hd.dat"), &backgrounds_type, backgrounds_, [this](const auto& path) { set_backgrounds(path); }); }, 16});
+        // Before the disc is chosen, either edition's link is enough to show the button.
+        const bool can_download = disc_.good ? *download::link(edition_) : *download::link(Edition::italian) || *download::link(Edition::english);
+        const bool three = can_download && !backgrounds_.path.empty();
+        if (can_download) items_.push_back({{740, three ? 270.f : 281.f, 160, 36}, tr("Scarica", "Download"), disc_.good ? std::function<void()>([this] { start_download(); }) : nullptr, 18, !backgrounds_.good});
+        items_.push_back({can_download ? Box{740, three ? 311.f : 326.f, 160, 30} : Box{740, 298, 160, 46}, tr("Scegli file…", "Choose file…"),
+                          [this] { ask(tr("Scegli il file f1-hd.dat", "Choose the file f1-hd.dat"), &backgrounds_type, backgrounds_, [this](const auto& path) { set_backgrounds(path); }); }, can_download ? 16.f : 20.f});
         if (!backgrounds_.path.empty())
-            items_.push_back({{740, 346, 160, 26}, tr("Non usarla", "Do not use it"), [this] {
+            items_.push_back({{740, can_download ? 346.f : 349.f, 160, 26}, tr("Non usarla", "Do not use it"), [this] {
                 backgrounds_ = {};
                 show(Page::setup);
             }, 15});
@@ -500,7 +503,10 @@ void Launcher::draw_setup(Canvas& canvas) {
         if (!empty) canvas.text(shorten(choice.note, 15, 580), 136, y + 88, 15, choice.good ? green : red);
     };
     card(138, "1", tr("Il disco del gioco", "The game's disc"), tr("Un file ISO, oppure BIN con il suo CUE, che ha anche la musica", "An ISO file, or a BIN with its CUE, which also has the music"), disc_);
-    card(264, "2", tr("Grafica in alta definizione (facoltativa)", "High-definition graphics (optional)"), disc_.good ? tr("Scaricala da GitHub (circa 240 MB) o scegli il file f1-hd.dat", "Download them from GitHub (about 240 MB) or choose the file f1-hd.dat") : tr("Scegli prima il disco: poi puoi scaricarla nella sua lingua", "Choose the disc first: then you can download them in its language"), backgrounds_);
+    const char* graphics_hint = tr("Il file f1-hd.dat. Senza, il gioco usa la grafica originale", "The file f1-hd.dat. Without it, the game uses its original graphics");
+    if (disc_.good && *download::link(edition_)) graphics_hint = tr("Scaricala (circa 240 MB) o scegli il file f1-hd.dat", "Download them (about 240 MB) or choose the file f1-hd.dat");
+    else if (!disc_.good && (*download::link(Edition::italian) || *download::link(Edition::english))) graphics_hint = tr("Scegli prima il disco: poi puoi scaricarla nella sua lingua", "Choose the disc first: then you can download them in its language");
+    card(264, "2", tr("Grafica in alta definizione (facoltativa)", "High-definition graphics (optional)"), graphics_hint, backgrounds_);
     card(390, "3", tr("Dove installare", "Where to install"), "", folder_);
     canvas.text(tr("Puoi anche trascinare qui i file.", "You can also drop the files here."), 60, 530, 15, grey);
 }
@@ -547,12 +553,12 @@ void Launcher::draw_download(Canvas& canvas) {
     const auto centred = [&](const std::string& text, float y, float size, std::uint32_t colour) { canvas.text(text, 480 - Canvas::text_width(text, size) / 2, y, size, colour); };
     const std::uint64_t all = expected_, done = received_;
     centred(edition_ == Edition::italian ? tr("Grafica in alta definizione per il gioco italiano", "High-definition graphics for the Italian game") : tr("Grafica in alta definizione per il gioco inglese", "High-definition graphics for the English game"), 230, 24, white);
-    centred("github.com/napcos/F1-Manager-Professional-Recomp", 270, 17, grey);
+    centred(shorten(download::link(edition_), 16, 860), 270, 16, grey);
     const float part = all ? static_cast<float>(static_cast<double>(done) / static_cast<double>(all)) : 0;
     canvas.fill({120, 346, 720, 26}, 0x241c42, 0x1d1638, 13);
     if (all) canvas.fill({120, 346, std::max(26.f, 720 * part), 26}, 0xffb53c, 0xf08a00, 13);
     const auto megabytes = [](std::uint64_t bytes) { return std::to_string(bytes / 1000000); };
-    centred(!all ? std::string(tr("Cerco la versione più recente…", "Looking for the newest version…")) : megabytes(done) + tr(" di ", " of ") + megabytes(all) + " MB", 402, 20, lilac);
+    centred(!all ? std::string(tr("Mi collego…", "Connecting…")) : megabytes(done) + tr(" di ", " of ") + megabytes(all) + " MB", 402, 20, lilac);
 }
 
 void Launcher::draw() {

@@ -64,19 +64,20 @@ int refuse(const char* input, const std::exception& e) {
 }
 
 // After the game, which can be played whether this works or not.
-void get_backgrounds(const fs::path& folder) {
+// Its progress starts at this many hundredths.
+void get_backgrounds(const fs::path& folder, int from) {
     DiscSource disc(folder / install::program_name);
     const auto edition = recognize(disc).edition;
     const std::atomic<bool> cancel{false};
     int shown = -1;
     try {
         download::backgrounds(edition, folder, [&](std::uint64_t done, std::uint64_t all) {
-            const int part = all ? static_cast<int>(done * 100 / all) : 0;
+            const int part = from + (all ? static_cast<int>(done * static_cast<std::uint64_t>(100 - from) / all) : 0);
             if (part == shown) return;
             shown = part;
             char number[16];
             std::snprintf(number, sizeof number, "%d.%02d", part / 100, part % 100);
-            say(std::string("progress ") + number + " " + tr("Scarico la grafica HD da GitHub", "Downloading the HD graphics from GitHub"));
+            say(std::string("progress ") + number + " " + tr("Scarico la grafica HD", "Downloading the HD graphics"));
         }, cancel);
     } catch (const std::exception& e) {
         std::error_code error;
@@ -85,11 +86,13 @@ void get_backgrounds(const fs::path& folder) {
     }
 }
 
+constexpr int half = 50; // hundredths of the progress, for the game when a download follows
+
 int prepare(const fs::path& folder, fs::path disc, const fs::path& backgrounds, bool with_download) {
     // A file that the player chose comes first.
     with_download = with_download && backgrounds.empty();
     if (install::is_current(folder, disc, backgrounds)) {
-        if (with_download) get_backgrounds(folder);
+        if (with_download) get_backgrounds(folder, 0);
         say("progress 1 Already built");
         return 0;
     }
@@ -133,13 +136,13 @@ int prepare(const fs::path& folder, fs::path disc, const fs::path& backgrounds, 
         float before = 0;
         for (std::size_t i = 0; i < now; ++i) before += steps[i].share;
         char number[16];
-        const int hundredths = static_cast<int>((before + steps[now].share * std::max(progress.done, 0.f)) / all * 100);
+        const int hundredths = static_cast<int>((before + steps[now].share * std::max(progress.done, 0.f)) / all * static_cast<float>(with_download ? half : 100));
         std::snprintf(number, sizeof number, "%d.%02d", hundredths / 100, hundredths % 100);
         const auto line = std::string("progress ") + number + " " + steps[now].label;
         if (line != shown) say(line);
         shown = line;
     }, cancel);
-    if (with_download) get_backgrounds(folder);
+    if (with_download) get_backgrounds(folder, half);
     say(std::string("progress 1 ") + tr("Gioco pronto", "The game is ready"));
     return 0;
 }

@@ -35,16 +35,6 @@ struct Image {
 };
 Bytes read_file(const std::filesystem::path& path);
 std::string sha256(const Bytes& data);
-class Sha256 { // for data that comes in pieces
-public:
-    void add(const void* data, std::size_t size);
-    std::string finish(); // once, at the end
-private:
-    void block(const std::uint8_t* p);
-    std::uint32_t s[8] = {0x6a09e667,0xbb67ae85,0x3c6ef372,0xa54ff53a,0x510e527f,0x9b05688c,0x1f83d9ab,0x5be0cd19};
-    std::uint8_t rest[64];
-    std::uint64_t count = 0;
-};
 Header inspect(const Bytes& data);
 std::vector<Image> load(const Bytes& data);
 std::vector<Image> load_relocated(const Bytes& data,

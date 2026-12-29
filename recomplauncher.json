@@ -15,7 +15,7 @@
     {
       "id": "hd",
       "label": "High-definition graphics (f1-hd.dat, or f1-hd-english.dat for the English game)",
-      "help": "Optional. Without this file the game uses its original graphics.",
+      "help": "Optional, if you already have the file. Otherwise tick the download below. Without either, the game uses its original graphics.",
       "role": "other",
       "optional": true,
       "formats": [{ "type": "file", "extensions": ["dat"] }]
@@ -25,6 +25,15 @@
     "program": ["f1-launcher.exe", "F1-Manager-Professional-Recomp-Linux-x64.AppImage"],
     "args": ["--prepare", "--folder={data}/game", "--game={input:game}", "--backgrounds={input:hd}"],
     "label": "Converting the game for your computer",
+    "options": [
+      {
+        "id": "hd_download",
+        "label": "High-definition graphics",
+        "note": "Downloads the file for your disc's language, about 240 MB, unless you chose one above.",
+        "default": false,
+        "args": ["--download-backgrounds"]
+      }
+    ],
     "done": ["{data}/game/f1-build.txt"],
     "keeps_copy": true
   },

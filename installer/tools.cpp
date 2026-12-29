@@ -27,7 +27,7 @@ int nasm_main(int argc, char** argv);
 namespace fs = std::filesystem;
 namespace {
 constexpr char option[] = "--run-tool";
-constexpr auto pause = std::chrono::milliseconds(20);
+constexpr auto poll = std::chrono::milliseconds(20);
 
 std::string messages(const fs::path& log) {
     std::ifstream in(log, std::ios::binary);
@@ -54,7 +54,7 @@ int wait_for(const fs::path& program, const std::vector<std::string>& arguments,
     CloseHandle(out);
     if (!started) throw std::runtime_error("Cannot start " + program.u8string());
     CloseHandle(process.hThread);
-    while (WaitForSingleObject(process.hProcess, static_cast<DWORD>(pause.count())) == WAIT_TIMEOUT)
+    while (WaitForSingleObject(process.hProcess, static_cast<DWORD>(poll.count())) == WAIT_TIMEOUT)
         if (cancel) TerminateProcess(process.hProcess, 1);
     DWORD code = 1;
     GetExitCodeProcess(process.hProcess, &code);
@@ -81,7 +81,7 @@ int wait_for(const fs::path& program, const std::vector<std::string>& arguments,
     int status = 0;
     while (waitpid(child, &status, WNOHANG) == 0) {
         if (cancel) kill(child, SIGKILL);
-        std::this_thread::sleep_for(pause);
+        std::this_thread::sleep_for(poll);
     }
     return WIFEXITED(status) ? WEXITSTATUS(status) : -1;
 }
@@ -120,7 +120,7 @@ int tools::run_program(const fs::path& program, const std::vector<std::string>& 
         const auto last = std::chrono::steady_clock::now() + limit;
         while (!ended && !stop) {
             stop = cancel || std::chrono::steady_clock::now() > last;
-            std::this_thread::sleep_for(pause);
+            std::this_thread::sleep_for(poll);
         }
     });
     int code = -1;
