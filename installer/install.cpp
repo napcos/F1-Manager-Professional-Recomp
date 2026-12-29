@@ -100,16 +100,19 @@ void install::check_backgrounds(const fs::path& file) {
     if (!in.read(start, sizeof start) || std::memcmp(start, "F1MHD", sizeof start) != 0) throw std::runtime_error(tr("Questo non è un file f1-hd.dat", "This is not an f1-hd.dat file"));
 }
 
-void install::write_program(DiscSource& disc, const std::uint8_t* runtime, std::uint64_t runtime_size, const fs::path& to,
+bool install::write_program(DiscSource& disc, const std::uint8_t* runtime, std::uint64_t runtime_size, const fs::path& to,
                             const std::function<void(Progress)>& report, const std::atomic<bool>& cancel) {
     using recomp::Attachment;
     report({Step::check, -1});
     const auto source = recognize(disc);
     report({Step::convert, -1});
     std::vector<std::uint8_t> game;
+    bool keeps_saves;
     {
         const WorkFolder work;
-        game = convert_game(source.program, source.resources, payload::hints(hints_of(source.edition)), payload::hints("drivers"), payload::includes(), work.path, cancel).write();
+        const auto image = convert_game(source.program, source.resources, payload::hints(hints_of(source.edition)), payload::hints("drivers"), payload::includes(), work.path, cancel);
+        keeps_saves = keeps_saved_games(source.edition, image);
+        game = image.write();
     }
     report({Step::write, 0});
     NewFile file(to);
@@ -123,6 +126,7 @@ void install::write_program(DiscSource& disc, const std::uint8_t* runtime, std::
     Attachment::write_tail(file.out, Attachment::disc, size);
     disc.close(); // it may be the file that is replaced now
     file.finish(true);
+    return keeps_saves;
 }
 
 fs::path install::run(const Request& request, const std::function<void(Progress)>& report, const std::atomic<bool>& cancel) {

@@ -5,9 +5,6 @@ loc_15189,4,mov bx, 0 ; selector
 loc_151C3,4,mov bx, 0 ; selector
 loc_151D6,1,RET ; interrupt handlers are called as plain functions
 loc_2A242,3,repne a32 scasw
-loc_2D1A4,6,imul eax, [ebp-0x3c], 0x740|mov r8d, [eax+loc_211400]|cmp r8d, [eax+loc_211888] ; a car moved in the 3D view only once it had driven another whole metre, each at its own time
-loc_2DE9B,6,fmul qword [loc_180B5F]|fld dword [edx+loc_211400]|fsub dword [edx+loc_211888]|fabs|fld1|fcomi st0, st1|fcmovnbe st0, st1|fstp st1|fmulp st1, st0 ; its way back to the racing line, for each metre and not for each of those moves
-loc_2DF06,6,fmul qword [loc_180B67]|fld dword [edx+loc_211400]|fsub dword [edx+loc_211888]|fabs|fld1|fcomi st0, st1|fcmovnbe st0, st1|fstp st1|fmulp st1, st0 ; the same from the other side
 loc_40B56,3,repne a32 scasw
 loc_498C1,3,repne a32 scasw
 loc_4BCE0,3,repne a32 scasw

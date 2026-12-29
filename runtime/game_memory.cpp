@@ -1,4 +1,5 @@
 #include "game_memory.hpp"
+#include "entries.hpp"
 #include "guest.hpp"
 
 #include <cstring>
@@ -79,6 +80,12 @@ void game::place(const GameImage& image) {
     for (const auto& r : image.references) {
         const auto value = addresses[r.import] + static_cast<std::uint32_t>(r.addend) - (r.relative ? r.place : 0);
         std::memcpy(guest_pointer(r.place), &value, sizeof value);
+    }
+    for (unsigned i = 0; entries::jumps && i < entries::count; ++i) {
+        std::uint8_t jump[GameImage::entry_size] = {0xff, 0x25}; // jmp [the 8 bytes after this]
+        const auto to = reinterpret_cast<std::uint64_t>(entries::function(i));
+        std::memcpy(jump + 6, &to, sizeof to);
+        std::memcpy(guest_pointer(entries::address(i)), jump, sizeof jump);
     }
     make_executable();
 }

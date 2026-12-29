@@ -19,6 +19,20 @@ global load_fpu
 ; Addresses that the converted game and its memory have, as in game_image.hpp.
 GAME_START equ 0x1010000
 GAME_END equ 0x2000000 + (64 << 20)
+; Jumps to .return of the two functions below, only on Windows: see entries.hpp.
+CALL_RETURN equ 0x12ef000
+INTERRUPT_RETURN equ 0x12ef010
+
+; Calls the game at r10. The return address stays on its stack while it runs.
+%macro CALL_GAME 1
+%ifidn __OUTPUT_FORMAT__, win64
+        lea r11d, [r11d-4]
+        mov dword [r11d], %1
+        jmp r10
+%else
+        CALL r10
+%endif
+%endmacro
 
 extern interrupt_check
 extern next_interrupt
@@ -58,7 +72,7 @@ guest_call:
         mov edx, ecx
 %endif
         cld
-        CALL r10
+        CALL_GAME CALL_RETURN
 .return:
 %ifidn __OUTPUT_FORMAT__, win64
         mov r8, [rsp+FIRST_PARAMETER_OFFSET]
@@ -121,7 +135,7 @@ interrupt_check_pending:
         mov esi, [rax+20]
         mov edi, [rax+24]
         mov eax, [rax+4]
-        CALL r10
+        CALL_GAME INTERRUPT_RETURN
 .return:
         cld
         mov ecx, 1
