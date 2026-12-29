@@ -102,6 +102,28 @@ void run(const fs::path& folder) {
     layer.look(numbers, palette.data(), {}, drawn);
     check(!layer.any() && is(at(layer, 2, 6), 0, 0, 0, 0), "gone");
 
+    // The mouse pointer as the file has it: white in 192 and black in 255, then
+    // the one for the race, which has them the other way round and wrong colours.
+    std::vector<SpriteArt::Look> looks(1);
+    looks[0] = art->find(checksum)->front();
+    looks[0].flags = recomp::LargeImages::pointer, looks[0].frame = 0, looks[0].samples = 1;
+    looks[0].numbers[0] = 192;
+    std::fill(std::begin(looks[0].colours[0]), std::end(looks[0].colours[0]), std::uint8_t{255});
+    auto arrow = std::make_shared<Sprite>(*sprite);
+    for (auto& p : arrow->pixels) p = p ? 255 : 0;
+    arrow->looks = &looks;
+    const auto moving = std::make_shared<std::vector<DrawnSprite>>();
+    moving->push_back({arrow, std::make_shared<const Numbers>(image.size(), std::uint8_t{9}), x, y, -1, 1});
+    auto race = palette;
+    std::fill(race.end() - 3, race.end(), std::uint8_t{63});
+    for (const int by : {0, 5}) { // the second time the game has moved it by itself
+        numbers.assign(640 * 480, 9);
+        for (int v = 0; v < height; ++v) std::fill_n(numbers.begin() + (y + v) * 640 + x + by, width / 2, std::uint8_t{255});
+        SpriteLayer pointers(art);
+        pointers.look(numbers, race.data(), {x + by + 1, y + 1, 0, 0}, moving);
+        check(numbers == Numbers(640 * 480, 9) && is(at(pointers, by + 2, 2), 10, 220, 130, 255), by ? "a pointer that moved" : "a pointer during a race");
+    }
+
     pictures.remove("prova-1");
     check(!pictures.find("prova-1", image.data(), width, height), "a removed picture");
     pictures.save();
