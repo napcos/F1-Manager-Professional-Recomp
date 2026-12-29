@@ -96,6 +96,7 @@ int main(int argc, char** argv) {
     // Saved games and other files the game writes go next to the program.
     const auto data = program.parent_path() / "f1-data";
     window::keep_shaders(data / "shaders.bin");
+    window::use_enlargers(std::filesystem::absolute(program).parent_path() / "upscaling");
     // For the launcher, after it installed the game.
     if (only_shaders) return window::prepare_shaders() ? 0 : 3;
     try {

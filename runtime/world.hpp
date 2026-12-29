@@ -39,6 +39,7 @@ struct World {
     struct Thing {
         std::uint32_t model, materials; // the first one of its own
         float place[12];                // three rows of four: from the model to the world
+        std::uint32_t id;               // the same in each picture
     };
     std::shared_ptr<const Shapes> shapes;
     std::vector<Material> materials;

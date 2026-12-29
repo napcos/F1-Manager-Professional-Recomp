@@ -24,7 +24,7 @@ endif()
 # Our license and those of what the programs contain.
 set(licenses "")
 foreach(file IN ITEMS LICENSE third_party/sr/LICENSE third_party/sr/udis86-1.6/LICENSE third_party/nasm/LICENSE
-        third_party/vulkan/LICENSE third_party/barlow/OFL.txt)
+        third_party/vulkan/LICENSE third_party/fidelityfx/LICENSE third_party/barlow/OFL.txt LICENSE-EXCEPTION.md third_party/dlss/NOTICES.txt)
     file(READ "${PROJECT_SOURCE_DIR}/${file}" text)
     string(APPEND licenses "======== ${file} ========\n\n${text}\n\n")
     set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${PROJECT_SOURCE_DIR}/${file}")

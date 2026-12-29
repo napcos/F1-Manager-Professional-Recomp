@@ -44,6 +44,12 @@ public:
         int quality = 1; // 0 to 2
         bool operator==(const Options& o) const { return lights == o.lights && mirrors == o.mirrors && quality == o.quality; }
     };
+    // For an enlarger, see enlarger.hpp: the view is drawn a part of a pixel off
+    // its place, and the rays also find out what has moved since the last time.
+    struct Moves {
+        bool wanted = false;
+        float right = 0, down = 0; // that part
+    };
     struct Image { // a texture on the graphics card
         VkImageView view = VK_NULL_HANDLE;
         VkSampler sampler = VK_NULL_HANDLE;
@@ -66,8 +72,16 @@ public:
     void prepare(const View& view, VkImageView drawn, int width, int height);
     // Into the commands of a frame that the graphics card does not use any
     // more, after the view was drawn.
-    void record(VkCommandBuffer buffer, std::size_t frame, const View& view, const Options& options);
-    VkImageView finished() const; // the result, for shaders to read
+    void record(VkCommandBuffer buffer, std::size_t frame, const View& view, const Options& options, const Moves& moves);
+    struct Picture {
+        VkImage image = VK_NULL_HANDLE;
+        VkImageView view = VK_NULL_HANDLE;
+        VkFormat format = VK_FORMAT_UNDEFINED;
+    };
+    // The results, for shaders to read. The last two only when "moves" are
+    // wanted: 0.05 m by the distance, and pixels to where each pixel was before.
+    Picture finished() const, distances() const, motion() const;
+    bool cut() const; // whether the last view had nothing to do with the one before
 
 private:
     struct Work;

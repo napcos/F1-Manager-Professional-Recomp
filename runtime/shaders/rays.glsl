@@ -24,6 +24,13 @@ layout(set = 0, binding = 0, scalar) uniform Frame {
     int shadow_rays, corner_rays, mirror_rays;
     int divide;         // pixels of the view, across and down, for one of the light
     int lights, mirrors; // whether they are wanted
+    // For an enlarger, see enlarger.hpp:
+    int moves;          // whether it wants to know what has moved
+    vec2 jitter;        // how far the view is off its place, in views
+    vec2 grain;         // makes the noise different each time
+    vec2 sky_moved;     // from its place in the last picture to the one now, in views
+    vec2 lens_before;   // these two as in the last picture
+    vec4 camera_before[3];
 };
 layout(set = 0, binding = 1) uniform accelerationStructureEXT world;
 struct Triangle {
@@ -35,6 +42,7 @@ struct Triangle {
 layout(set = 0, binding = 2, scalar) readonly buffer Triangles { Triangle triangles[]; };
 struct Thing {
     uint first_triangle, first_material;
+    vec4 before[3]; // its place in the last picture, in rows
 };
 layout(set = 0, binding = 3, scalar) readonly buffer Things { Thing things[]; };
 struct Material {
@@ -51,12 +59,15 @@ layout(set = 0, binding = 8, rgba16f) uniform image2D light;              // sun
 layout(set = 0, binding = 9, rgba16f) uniform image2D light_between;      // while it is smoothed
 layout(set = 0, binding = 10, rgba8) uniform writeonly image2D finished;
 layout(set = 0, binding = 11) uniform sampler2D images[];
+layout(set = 0, binding = 12, r32f) uniform writeonly image2D depth;      // 1 close to the camera, 0 at the end of the world
+layout(set = 0, binding = 13, rg16f) uniform writeonly image2D motion;    // from each pixel to where it was, in pixels
 layout(push_constant) uniform Step { int step_size; int from_between; };
 
 struct Hit {
     float far;
     uint kind;
     vec3 colour, normal;
+    vec3 before; // where that place was in the last picture
 };
 
 // Directions in two numbers.
@@ -73,6 +84,7 @@ vec3 unpack(vec2 p) {
 vec3 eye() { return vec3(camera[0].w, camera[1].w, camera[2].w); }
 // Through a place of the view, 0 to 1. One long along the camera's own direction.
 vec3 through(vec2 place) {
+    place -= jitter;
     const vec3 way = vec3((place.x * 2 - 1) * lens.x, (1 - place.y * 2) * lens.y, -1);
     return vec3(dot(camera[0].xyz, way), dot(camera[1].xyz, way), dot(camera[2].xyz, way));
 }
@@ -107,7 +119,7 @@ Hit trace(vec3 from, float nearest, vec3 way, float more_spread) {
     TRACE(query, gl_RayFlagsNoneEXT, from, nearest, way, farthest, spread_of(rayQueryGetIntersectionTEXT(query, false)) + more_spread)
     Hit hit;
     hit.kind = nothing, hit.far = farthest;
-    hit.colour = hit.normal = vec3(0);
+    hit.colour = hit.normal = hit.before = vec3(0);
     if (rayQueryGetIntersectionTypeEXT(query, true) == gl_RayQueryCommittedIntersectionNoneEXT) return hit;
     hit.far = rayQueryGetIntersectionTEXT(query, true);
     const Thing thing = things[rayQueryGetIntersectionInstanceIdEXT(query, true)];
@@ -116,6 +128,10 @@ Hit trace(vec3 from, float nearest, vec3 way, float more_spread) {
     const Material m = materials[thing.first_material + t.material];
     const vec2 corners = rayQueryGetIntersectionBarycentricsEXT(query, true);
     hit.kind = m.kind;
+    if (moves != 0) {
+        const vec4 own = vec4(rayQueryGetIntersectionWorldToObjectEXT(query, true) * vec4(from + way * hit.far, 1), 1);
+        hit.before = vec3(dot(thing.before[0], own), dot(thing.before[1], own), dot(thing.before[2], own));
+    }
     hit.colour = look_up(t, m, corners, spread_of(hit.far) + more_spread).rgb;
     const mat3 turn = mat3(rayQueryGetIntersectionObjectToWorldEXT(query, true));
     hit.normal = normalize(turn * (t.normals[0] * (1 - corners.x - corners.y) + t.normals[1] * corners.x + t.normals[2] * corners.y));
@@ -155,7 +171,7 @@ vec3 lit(uint kind, vec3 normal, float in_sun, float around) {
 vec2 spread_numbers(ivec2 pixel, int i, float seed) {
     const float noise = fract(52.9829189 * fract(dot(vec2(pixel) + seed * 5.588238, vec2(0.06711056, 0.00583715))));
     const float other = fract(52.9829189 * fract(dot(vec2(pixel.yx) + seed * 3.17 + 47, vec2(0.06711056, 0.00583715))));
-    return fract(vec2(noise, other) + float(i) * vec2(0.7548776662, 0.5698402910));
+    return fract(vec2(noise, other) + grain + float(i) * vec2(0.7548776662, 0.5698402910));
 }
 mat3 around_axis(vec3 n) {
     const vec3 side = normalize(cross(abs(n.y) < 0.9 ? vec3(0, 1, 0) : vec3(1, 0, 0), n));

@@ -147,7 +147,7 @@ std::uint64_t checksum(const GuestModel& model) {
 }
 
 struct Found { // in the tree
-    Address model, material;
+    Address actor, model, material;
     Matrix matrix;
     bool shown;
 };
@@ -159,13 +159,14 @@ struct Tree {
     void walk(Address address, const Matrix& parent, std::uint8_t style, Address model, Address material, int depth) {
         for (int count = 0; address && count < 20000; ++count) {
             const auto actor = at<Actor>(address);
+            const auto here = address;
             address = actor.next;
             Matrix own;
             if (!own_matrix(actor, own)) continue;
             const auto matrix = actor.placing == not_moved ? parent : times(own, parent);
             const auto own_style = actor.style ? actor.style : style;
             const auto own_model = actor.model ? actor.model : model, own_material = actor.material ? actor.material : material;
-            if (actor.type == a_model && own_model) found.push_back({own_model, own_material, matrix, own_style != hidden});
+            if (actor.type == a_model && own_model) found.push_back({here, own_model, own_material, matrix, own_style != hidden});
             if (actor.type == a_light && !has_sun) sun = matrix, has_sun = true;
             if (actor.children && depth < 32) walk(actor.children, matrix, own_style, own_model, own_material, depth + 1);
         }
@@ -350,7 +351,7 @@ std::shared_ptr<const World> world::read(std::uint32_t camera, int weather, cons
         const auto& known = models[found.model];
         const auto& model = shapes->models[known.index];
         if (!found.shown || model.closed + model.pierced == 0) continue;
-        World::Thing thing{known.index, static_cast<std::uint32_t>(result->materials.size()), {}};
+        World::Thing thing{known.index, static_cast<std::uint32_t>(result->materials.size()), {}, found.actor};
         turn_round(found.matrix, thing.place);
         for (const auto material : known.materials) {
             const auto address = material ? material : found.material;

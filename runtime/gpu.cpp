@@ -1,4 +1,5 @@
 #include "gpu.hpp"
+#include "enlarger.hpp"
 #include "rays.hpp"
 #include "scene_art.hpp"
 
@@ -183,13 +184,17 @@ struct Gpu::Work {
         VkApplicationInfo about{};
         about.sType = VK_STRUCTURE_TYPE_APPLICATION_INFO;
         about.pApplicationName = "F1 Manager Professional";
-        // Ray tracing needs more than the first version, and only that does.
+        // Ray tracing and FSR need more than the first version, and only they do.
         about.apiVersion = VK_API_VERSION_1_0;
         const auto version = reinterpret_cast<PFN_vkEnumerateInstanceVersion>(get(nullptr, "vkEnumerateInstanceVersion"));
-        if (std::uint32_t newest = 0; version && version(&newest) == VK_SUCCESS && newest >= VK_API_VERSION_1_2) about.apiVersion = VK_API_VERSION_1_2;
-        const bool new_enough = about.apiVersion == VK_API_VERSION_1_2;
+        if (std::uint32_t newest = 0; version && version(&newest) == VK_SUCCESS && newest >= VK_API_VERSION_1_2)
+            about.apiVersion = newest >= VK_API_VERSION_1_3 ? VK_API_VERSION_1_3 : VK_API_VERSION_1_2;
+        const bool new_enough = about.apiVersion >= VK_API_VERSION_1_2;
         std::vector<const char*> extensions;
         for (const auto& extension : system.extensions) extensions.push_back(extension.c_str());
+        const auto more = new_enough ? known_extensions(Enlarger::instance_extensions(system.enlargers)) : std::vector<std::string>{};
+        for (const auto& extension : more)
+            if (std::none_of(extensions.begin(), extensions.end(), [&](const char* e) { return extension == e; })) extensions.push_back(extension.c_str());
         VkInstanceCreateInfo info{};
         info.sType = VK_STRUCTURE_TYPE_INSTANCE_CREATE_INFO;
         info.pApplicationInfo = &about;
@@ -206,12 +211,14 @@ struct Gpu::Work {
         if (!surface) throw std::runtime_error("the window does not support Vulkan");
         choose_card(slow);
         can_trace = new_enough && Rays::possible({instance, card, get});
-        open_card();
+        look_for_enlarger(system.enlargers, slow);
+        open_card(system.enlargers);
         const auto known = open_shaders(system.shaders);
         make_passes_and_pipelines();
         make_frames();
         open_view();
         open_rays();
+        open_enlarger(system.enlargers, slow);
         keep_shaders(system.shaders, known);
         for (auto* texture : {&source, &in_front, &icons, &panel, &sprite_art, &bar, &nothing}) *texture = make(1, 1, VK_FORMAT_R8G8B8A8_UNORM, false);
         const std::uint8_t black[4] = {};
@@ -220,6 +227,20 @@ struct Gpu::Work {
         need_target(edges, 1, 1, VK_FORMAT_R16G16B16A16_SFLOAT, edges_pass);
         need_target(large, 1, 1, VK_FORMAT_A2B10G10R10_UNORM_PACK32, colour_pass);
         load_icons();
+    }
+
+    // Those of the wanted ones that the Vulkan library has.
+    std::vector<std::string> known_extensions(std::vector<std::string> wanted) const {
+        if (wanted.empty()) return wanted;
+        const auto list = reinterpret_cast<PFN_vkEnumerateInstanceExtensionProperties>(get(nullptr, "vkEnumerateInstanceExtensionProperties"));
+        std::uint32_t count = 0;
+        if (!list || list(nullptr, &count, nullptr) != VK_SUCCESS) return {};
+        std::vector<VkExtensionProperties> all(count);
+        if (list(nullptr, &count, all.data()) < 0) return {};
+        wanted.erase(std::remove_if(wanted.begin(), wanted.end(), [&](const auto& name) {
+            return std::none_of(all.begin(), all.end(), [&](const auto& e) { return name == e.extensionName; });
+        }), wanted.end());
+        return wanted;
     }
 
     void choose_card(bool slow) {
@@ -259,7 +280,7 @@ struct Gpu::Work {
         if (!card) throw std::runtime_error("no graphics card with Vulkan found");
     }
 
-    void open_card() {
+    void open_card(const std::filesystem::path& enlargers) {
         GetPhysicalDeviceMemoryProperties(card, &memories);
         VkPhysicalDeviceFeatures can;
         GetPhysicalDeviceFeatures(card, &can);
@@ -280,10 +301,28 @@ struct Gpu::Work {
         info.queueCreateInfoCount = 1;
         info.pQueueCreateInfos = &queues;
         info.pNext = can_trace ? Rays::features(for_rays) : nullptr;
+        const auto least = extensions;
+        Rays::Features also_for_enlarger;
+        Enlarger::Extras extras;
+        extras.basic = wanted;
+        const bool enlarges = can_trace && enlarger_state == enlarging::State::ready;
+        if (enlarges) {
+            info.pNext = Rays::features(also_for_enlarger);
+            Enlarger::ask(extras, also_for_enlarger, {instance, card, get}, enlarger_kind, enlargers);
+            for (const auto& name : extras.extensions)
+                if (std::none_of(extensions.begin(), extensions.end(), [&](const char* e) { return name == e; })) extensions.push_back(name.c_str());
+        }
         info.enabledExtensionCount = static_cast<std::uint32_t>(extensions.size());
-        info.pEnabledFeatures = &wanted;
+        info.pEnabledFeatures = enlarges ? &extras.basic : &wanted;
         info.ppEnabledExtensionNames = extensions.data();
         auto opened = CreateDevice(card, &info, nullptr, &device);
+        if (opened < 0 && enlarges) {
+            enlarger_state = enlarging::State::failed;
+            info.pNext = Rays::features(for_rays);
+            info.pEnabledFeatures = &wanted;
+            info.enabledExtensionCount = static_cast<std::uint32_t>(least.size());
+            opened = CreateDevice(card, &info, nullptr, &device);
+        }
         if (opened < 0 && can_trace) { // all else works without rays
             can_trace = false;
             info.pNext = nullptr;
@@ -634,7 +673,7 @@ struct Gpu::Work {
         return target;
     }
 
-    Texture make(int width, int height, VkFormat of, bool drawn, std::uint32_t sizes = 1, VkSampleCountFlagBits samples = VK_SAMPLE_COUNT_1_BIT) {
+    Texture make(int width, int height, VkFormat of, bool drawn, std::uint32_t sizes = 1, VkSampleCountFlagBits samples = VK_SAMPLE_COUNT_1_BIT, VkImageUsageFlags more = 0) {
         Texture texture;
         texture.format = of, texture.width = width, texture.height = height, texture.sizes = sizes;
         VkImageCreateInfo info{};
@@ -646,8 +685,10 @@ struct Gpu::Work {
         info.arrayLayers = 1;
         info.samples = samples;
         info.tiling = VK_IMAGE_TILING_OPTIMAL;
-        info.usage = of == depth_format ? VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT : samples != VK_SAMPLE_COUNT_1_BIT ? VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT
-            : VK_IMAGE_USAGE_SAMPLED_BIT | (drawn ? VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT : VK_IMAGE_USAGE_TRANSFER_DST_BIT);
+        info.usage = VK_IMAGE_USAGE_SAMPLED_BIT | more;
+        if (of == depth_format) info.usage = VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT;
+        else if (samples != VK_SAMPLE_COUNT_1_BIT) info.usage = VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT;
+        else info.usage |= static_cast<VkImageUsageFlags>(drawn ? VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT : VK_IMAGE_USAGE_TRANSFER_DST_BIT);
         info.initialLayout = VK_IMAGE_LAYOUT_UNDEFINED;
         check(CreateImage(device, &info, nullptr, &texture.image), "vkCreateImage");
         try {
@@ -819,14 +860,119 @@ struct Gpu::Work {
         can_trace = false;
         ray_view = {};
         show_traced = false;
+        if (enlarger) enlarger_state = enlarging::State::failed; // it cannot do without them
         if (DeviceWaitIdle(device) == VK_SUCCESS) rays.reset();
+    }
+
+    // DLSS or FSR for the 3D view, on cards that can do it: see Enlarger
+
+    std::atomic<enlarging::Kind> enlarger_kind{enlarging::Kind::none}; // the game's thread also looks at these
+    std::atomic<enlarging::State> enlarger_state{enlarging::State::no_card};
+    std::unique_ptr<Enlarger> enlarger;
+    Texture enlarged;
+    using Clock = std::chrono::steady_clock;
+    Clock::time_point last_step{}, next_sharper{};
+    unsigned steps = 0;
+    int sharper_left = 0;          // how often to draw a view that stands still again, which makes it sharper
+    bool make_sharper = false;     // now
+    bool view_went_wrong = false;  // while it was drawn, so that it must be done again
+
+    void look_for_enlarger(const std::filesystem::path& folder, bool slow) {
+        VkPhysicalDeviceProperties about;
+        GetPhysicalDeviceProperties(card, &about);
+        const auto found = Enlarger::look(about, can_trace, folder, slow);
+        enlarger_kind = found.kind, enlarger_state = found.state;
+    }
+    void open_enlarger(const std::filesystem::path& folder, bool slow) {
+        if (enlarger_state != enlarging::State::ready) return;
+        try {
+            if (!rays) throw std::runtime_error("no ray tracing");
+            enlarger = Enlarger::open(enlarger_kind, {instance, card, get}, device, GetDeviceProcAddr, folder, slow);
+        } catch (const std::exception& e) {
+            give_up_enlarger(e);
+        }
+    }
+    void give_up_enlarger(const std::exception& e) {
+        std::fprintf(stderr, "The 3D view is drawn at its full size: %s\n", e.what());
+        enlarger_state = enlarging::State::failed; // the rest of it goes before the next view
+    }
+    bool enlarging() const { return layout.enlarging.on && enlarger && enlarger_state == enlarging::State::ready && can_trace && rays && view.scene && view.scene->world; }
+
+    // How many different ones there are: more for smaller pictures.
+    int shifts() const {
+        const float ratio = Enlarger::ratio(layout.enlarging.mode);
+        return static_cast<int>(std::ceil(8 * ratio * ratio));
+    }
+    // How far the next picture is off its place: parts of a pixel, spread evenly.
+    std::array<float, 2> next_shift() {
+        const unsigned number = steps++ % static_cast<unsigned>(shifts()) + 1;
+        const auto spread = [number](unsigned base) { // the sequence of Halton
+            float part = 1, sum = 0;
+            for (unsigned rest = number; rest; rest /= base) part /= static_cast<float>(base), sum += part * static_cast<float>(rest % base);
+            return sum - 0.5f;
+        };
+        return {spread(2), spread(3)};
+    }
+
+    void prepare_enlarger() {
+        if (!enlarging() || !ray_view.world) return;
+        try {
+            const int width = view_box[2], height = view_box[3];
+            if (enlarged.width != width || enlarged.height != height) {
+                check(DeviceWaitIdle(device), "vkDeviceWaitIdle");
+                destroy(enlarged);
+                enlarged = make(width, height, VK_FORMAT_R16G16B16A16_SFLOAT, false, 1, VK_SAMPLE_COUNT_1_BIT, VK_IMAGE_USAGE_STORAGE_BIT);
+                enlarger_size = {};
+            }
+            const Enlarger::Size size{view_art.width, view_art.height, width, height, layout.enlarging.mode};
+            if (size == enlarger_size) return;
+            check(DeviceWaitIdle(device), "vkDeviceWaitIdle");
+            enlarger->prepare(size);
+            enlarger_size = size;
+        } catch (const std::exception& e) {
+            give_up_enlarger(e);
+        }
+    }
+    Enlarger::Size enlarger_size;
+
+    void draw_enlarged(VkCommandBuffer buffer, const std::array<float, 2>& shift) {
+        VkImageMemoryBarrier barrier{};
+        barrier.sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER;
+        barrier.dstAccessMask = VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_SHADER_WRITE_BIT;
+        barrier.oldLayout = VK_IMAGE_LAYOUT_UNDEFINED;
+        barrier.newLayout = VK_IMAGE_LAYOUT_GENERAL;
+        barrier.srcQueueFamilyIndex = barrier.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+        barrier.image = enlarged.image;
+        barrier.subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1};
+        // The frame before may still show it, and write what it remembers.
+        VkMemoryBarrier remembered{};
+        remembered.sType = VK_STRUCTURE_TYPE_MEMORY_BARRIER;
+        remembered.srcAccessMask = VK_ACCESS_SHADER_WRITE_BIT;
+        remembered.dstAccessMask = VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_SHADER_WRITE_BIT;
+        CmdPipelineBarrier(buffer, VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT | VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, 0, 1, &remembered, 0, nullptr, 1,
+                           &barrier);
+        const auto now = Clock::now();
+        Enlarger::Step step;
+        step.colours = rays->finished(), step.distances = rays->distances(), step.motion = rays->motion();
+        step.result = {enlarged.image, enlarged.view, enlarged.format};
+        step.right = shift[0], step.down = shift[1];
+        step.milliseconds = std::clamp(std::chrono::duration<float, std::milli>(now - last_step).count(), 1.0f, 200.0f);
+        step.height_seen = 2 * std::atan(ray_view.world->half_height);
+        step.cut = rays->cut();
+        last_step = now;
+        enlarger->record(buffer, step);
+        barrier.srcAccessMask = VK_ACCESS_SHADER_WRITE_BIT;
+        barrier.dstAccessMask = VK_ACCESS_SHADER_READ_BIT;
+        barrier.oldLayout = VK_IMAGE_LAYOUT_GENERAL;
+        barrier.newLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
+        CmdPipelineBarrier(buffer, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT, 0, 0, nullptr, 0, nullptr, 1, &barrier);
     }
 
     // After the corners of the view are made.
     void prepare_rays(float aspect) {
         ray_view = {};
         const auto& scene = *view.scene;
-        if (!layout.rays.on || !can_trace || !rays || !scene.world) return;
+        if (!(layout.rays.on || enlarging()) || !can_trace || !rays || !scene.world) return;
         try {
             auto& to = ray_view;
             to.aspect = aspect;
@@ -835,7 +981,7 @@ struct Gpu::Work {
                 add(view_texture(scene.sky, true), true);
                 const auto wide = static_cast<float>(scene.width), high = static_cast<float>(scene.height);
                 const auto sky_width = static_cast<float>(scene.sky->width), sky_height = static_cast<float>(scene.sky->height);
-                to.sky = true;
+                to.sky = to.sky_seen = true;
                 // As the view shows it, see prepare_view.
                 to.sky_x = (wide / 2 + static_cast<float>(scene.sky_x)) / sky_width, to.sky_y = (high / 2 + static_cast<float>(scene.sky_y)) / sky_height;
                 to.sky_width = aspect * high / sky_width, to.sky_height = high / sky_height;
@@ -963,6 +1109,9 @@ struct Gpu::Work {
         layouts.sType = VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO;
         layouts.setLayoutCount = 1;
         layouts.pSetLayouts = &one_texture;
+        const VkPushConstantRange shift{VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT, 0, 3 * sizeof(float)};
+        layouts.pushConstantRangeCount = 1;
+        layouts.pPushConstantRanges = &shift;
         check(CreatePipelineLayout(device, &layouts, nullptr, &view_layout), "vkCreatePipelineLayout");
         const VkDescriptorPoolSize size{VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, most_view_textures};
         VkDescriptorPoolCreateInfo sets{};
@@ -1228,7 +1377,15 @@ struct Gpu::Work {
             const std::int32_t now[] = {box[0], box[1], box[2] - box[0], box[3] - box[1]};
             if (!std::equal(std::begin(now), std::end(now), view_box)) std::copy(std::begin(now), std::end(now), view_box), new_view = true;
             if (need(view_mask, Scenery::game_width, Scenery::game_height, VK_FORMAT_R8_UNORM)) new_mask = true;
-            if (!view_art.target || view_art.width != now[2] || view_art.height != now[3]) make_view_targets(now[2], now[3]);
+            if (enlarger && enlarger_state == enlarging::State::failed) {
+                check(DeviceWaitIdle(device), "vkDeviceWaitIdle");
+                enlarger.reset();
+                destroy(enlarged);
+            }
+            const bool smaller = enlarging();
+            const float ratio = smaller ? Enlarger::ratio(layout.enlarging.mode) : 1;
+            const auto drawn = [&](int size) { return std::max(static_cast<int>(std::lround(static_cast<float>(size) / ratio)), 1); };
+            if (!view_art.target || view_art.width != drawn(now[2]) || view_art.height != drawn(now[3])) make_view_targets(drawn(now[2]), drawn(now[3]));
             if (!new_view) return;
             ++view_number;
             drop_view_textures();
@@ -1290,6 +1447,12 @@ struct Gpu::Work {
                 view_runs.push_back({texture, first, run.count});
             }
             prepare_rays(aspect);
+            prepare_enlarger();
+            if (smaller && !(enlarging() && ray_view.world)) { // it stopped working just now
+                if (enlarger) enlarger_state = enlarging::State::failed;
+                new_view = true;
+                prepare_view();
+            }
         } catch (const std::exception& e) {
             std::fprintf(stderr, "The 3D view goes back to the game's own: %s\n", e.what());
             can_view = false;
@@ -1324,8 +1487,12 @@ struct Gpu::Work {
     }
 
     void draw_view(Frame& frame) {
-        if (!new_view || !view_shown() || view_corners.empty()) return;
+        if (!(new_view || make_sharper) || !view_shown() || view_corners.empty()) return;
+        const bool small = enlarging() && ray_view.world;
+        if (!new_view && !small) return;
+        if (new_view && small) sharper_left = std::min(shifts(), 40), next_sharper = Clock::now() + std::chrono::milliseconds(70);
         new_view = false;
+        const auto shift = small ? next_shift() : std::array<float, 2>{};
         const auto bytes = view_corners.size() * sizeof(ViewCorner);
         need_buffer(frame.corners, bytes + bytes / 2, VK_BUFFER_USAGE_VERTEX_BUFFER_BIT, bytes);
         std::memcpy(frame.corners.bytes, view_corners.data(), bytes);
@@ -1342,6 +1509,9 @@ struct Gpu::Work {
         const VkViewport whole{0, 0, static_cast<float>(view_art.width), static_cast<float>(view_art.height), 0, 1};
         CmdSetViewport(frame.buffer, 0, 1, &whole);
         CmdSetScissor(frame.buffer, 0, 1, &info.renderArea);
+        // Smaller pictures take textures as large as the full one, and more so because the shifts blur them.
+        const float push[] = {2 * shift[0] / whole.width, 2 * shift[1] / whole.height, small ? -std::log2(Enlarger::ratio(layout.enlarging.mode)) - 1 : 0};
+        CmdPushConstants(frame.buffer, view_layout, VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT, 0, sizeof push, push);
         const VkDeviceSize start = 0;
         CmdBindVertexBuffers(frame.buffer, 0, 1, &frame.corners.buffer, &start);
         const ViewTexture* bound = nullptr;
@@ -1354,11 +1524,22 @@ struct Gpu::Work {
         show_traced = ray_view.world != nullptr;
         if (!show_traced) return;
         try {
-            rays->record(frame.buffer, next_frame, ray_view, {layout.rays.lights, layout.rays.mirrors, layout.rays.quality});
+            const auto& wanted = layout.rays;
+            rays->record(frame.buffer, next_frame, ray_view, {wanted.on && wanted.lights, wanted.on && wanted.mirrors, wanted.quality}, {small, shift[0], shift[1]});
             traced = view_art;
-            traced.view = rays->finished();
+            traced.view = rays->finished().view;
         } catch (const std::exception& e) { // no memory, before the first command
             give_up_rays(e);
+            view_went_wrong = small;
+            return;
+        }
+        if (!small) return;
+        try {
+            draw_enlarged(frame.buffer, shift);
+            traced = enlarged;
+        } catch (const std::exception& e) {
+            give_up_enlarger(e);
+            view_went_wrong = true;
         }
     }
 
@@ -1743,12 +1924,16 @@ struct Gpu::Work {
             {
                 std::unique_lock lock(mutex);
                 const auto ready = [&] { return stopping || repaint || again; };
+                const bool sharper = sharper_left > 0 && view_shown() && enlarging();
                 if (art_is_coming()) changed.wait_for(lock, std::chrono::milliseconds(10), ready);
+                else if (sharper) changed.wait_until(lock, next_sharper, ready);
                 else changed.wait(lock, ready);
+                make_sharper = sharper && Clock::now() >= next_sharper;
+                if (make_sharper) --sharper_left, next_sharper = Clock::now() + std::chrono::milliseconds(12);
                 if (stopping) return;
                 repaint = false;
                 if (has_picture) std::swap(picture, waiting), has_picture = false, look = true;
-                if (!(layout.rays == waiting_layout.rays)) new_view = true;
+                if (!(layout.rays == waiting_layout.rays && layout.enlarging == waiting_layout.enlarging)) new_view = true;
                 if (!(layout == waiting_layout)) layout = waiting_layout, look = true;
                 if (has_panel) next_panel = std::move(waiting_panel), has_panel = false, load_panel = true;
                 if (has_bar) next_bar = std::move(waiting_bar), bar_left = waiting_bar_left, bar_top = waiting_bar_top, has_bar = false, load_bar = true;
@@ -1765,6 +1950,7 @@ struct Gpu::Work {
             if (load_bar && (bar_shown = !next_bar.pixels.empty())) load_pixels(bar, next_bar);
             if (look && picture.width) analyse();
             again = !draw();
+            if (view_went_wrong) view_went_wrong = false, new_view = again = true;
         }
     }
 
@@ -1812,6 +1998,8 @@ struct Gpu::Work {
         if (shaders) DestroyPipelineCache(device, shaders, nullptr);
         destroy_screens();
         if (swapchain) DestroySwapchainKHR(device, swapchain, nullptr);
+        enlarger.reset();
+        destroy(enlarged);
         rays.reset();
         close_view();
         for (auto* texture : {&source, &in_front, &smooth, &edges, &large, &icons, &panel, &sprite_art, &bar, &nothing}) destroy(*texture);
@@ -1865,6 +2053,10 @@ Gpu::~Gpu() {
 const std::string& Gpu::name() const { return work_->name; }
 bool Gpu::failed() const { return work_->failed; }
 bool Gpu::can_trace() const { return work_->can_view && work_->can_trace; }
+enlarging::Found Gpu::enlarger() const {
+    if (!work_->can_view) return {};
+    return {work_->enlarger_kind, work_->enlarger_state};
+}
 void Gpu::repaint() {
     work_->hand_over([] {});
 }

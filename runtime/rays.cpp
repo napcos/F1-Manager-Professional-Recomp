@@ -6,6 +6,7 @@
 #include <cstring>
 #include <stdexcept>
 #include <string>
+#include <unordered_map>
 
 namespace {
 #include "shaders/rays.inc"
@@ -36,11 +37,13 @@ struct Settings {
     float sky_shade[3];
     std::int32_t sky;
     float time;
-    std::int32_t shadow_rays, corner_rays, mirror_rays, divide, lights, mirrors;
+    std::int32_t shadow_rays, corner_rays, mirror_rays, divide, lights, mirrors, moves;
+    float jitter[2], grain[2], sky_moved[2], lens_before[2], camera_before[12];
 };
-static_assert(sizeof(Settings) == 164);
+static_assert(sizeof(Settings) == 248);
 struct Thing {
     std::uint32_t first_triangle, first_material;
+    float before[12];
 };
 struct Material {
     float at[6], light[3];
@@ -51,7 +54,7 @@ struct Step {
     std::int32_t size, from_between;
 };
 
-enum Binding { settings_at, world_at, triangles_at, things_at, materials_at, view_at, seen_at, mirrored_at, light_at, light_between_at, finished_at, images_at, binding_count };
+enum Binding { settings_at, world_at, triangles_at, things_at, materials_at, view_at, seen_at, mirrored_at, light_at, light_between_at, finished_at, images_at, distances_at, motion_at, binding_count };
 
 struct Buffer {
     VkBuffer buffer = VK_NULL_HANDLE;
@@ -60,10 +63,11 @@ struct Buffer {
     VkDeviceAddress address = 0;
     VkDeviceSize size = 0;
 };
-struct Picture {
+struct Sheet {
     VkImage image = VK_NULL_HANDLE;
     VkDeviceMemory memory = VK_NULL_HANDLE;
     VkImageView view = VK_NULL_HANDLE;
+    VkFormat format = VK_FORMAT_UNDEFINED;
 };
 }
 
@@ -100,7 +104,19 @@ struct Rays::Work {
 
     int width = 0, height = 0;
     VkImageView drawn = VK_NULL_HANDLE;
-    Picture seen, mirrored, lights, lights_between, finished;
+    Sheet seen, mirrored, lights, lights_between, finished, distances, motion;
+    static constexpr std::size_t picture_count = 7;
+    std::array<Sheet*, picture_count> pictures() { return {&seen, &mirrored, &lights, &lights_between, &finished, &distances, &motion}; }
+
+    // The last view, when an enlarger wants to know what has moved since
+    struct Before {
+        bool known = false;
+        float camera[12]{}, lens[2]{}, sky_at[2]{};
+        std::shared_ptr<const World> world;
+    } before, next;
+    std::unordered_map<std::uint32_t, const float*> places_before; // of the things in that world
+    bool cut = true;
+    unsigned times = 0;
     std::chrono::steady_clock::time_point start = std::chrono::steady_clock::now();
     float sky_at[2] = {0, 0.8f}, sky_scale[2] = {0.5f, 1}; // of the last view that showed the sky
 
@@ -156,8 +172,9 @@ struct Rays::Work {
         buffer = {};
     }
 
-    void make(Picture& picture, int wide, int high, VkFormat format) {
+    void make(Sheet& picture, int wide, int high, VkFormat format) {
         destroy(picture);
+        picture.format = format;
         VkImageCreateInfo info{};
         info.sType = VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO;
         info.imageType = VK_IMAGE_TYPE_2D;
@@ -180,7 +197,7 @@ struct Rays::Work {
         view.subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1};
         check(CreateImageView(device, &view, nullptr, &picture.view), "vkCreateImageView");
     }
-    void destroy(Picture& picture) {
+    void destroy(Sheet& picture) {
         if (picture.view) DestroyImageView(device, picture.view, nullptr);
         if (picture.image) DestroyImage(device, picture.image, nullptr);
         if (picture.memory) FreeMemory(device, picture.memory, nullptr);
@@ -264,7 +281,7 @@ struct Rays::Work {
 
         constexpr auto count = static_cast<std::uint32_t>(frames);
         const VkDescriptorPoolSize sizes[] = {{VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, count}, {VK_DESCRIPTOR_TYPE_ACCELERATION_STRUCTURE_KHR, count},
-                                              {VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 3 * count}, {VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, 5 * count},
+                                              {VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 3 * count}, {VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, picture_count * count},
                                               {VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, (most_images + 1) * count}};
         VkDescriptorPoolCreateInfo pool{};
         pool.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO;
@@ -308,7 +325,7 @@ struct Rays::Work {
             if (frame.top) DestroyAccelerationStructureKHR(device, frame.top, nullptr);
             for (auto* buffer : {&frame.settings, &frame.instances, &frame.things, &frame.materials, &frame.top_memory, &frame.scratch}) destroy(*buffer);
         }
-        for (auto* picture : {&seen, &mirrored, &lights, &lights_between, &finished}) destroy(*picture);
+        for (auto* picture : pictures()) destroy(*picture);
         for (const auto pipeline : {trace, light, smooth_light, compose})
             if (pipeline) DestroyPipeline(device, pipeline, nullptr);
         if (commands) DestroyCommandPool(device, commands, nullptr);
@@ -442,6 +459,8 @@ struct Rays::Work {
         make(seen, wide, high, VK_FORMAT_R32G32B32A32_SFLOAT);
         for (auto* picture : {&mirrored, &lights, &lights_between}) make(*picture, wide, high, VK_FORMAT_R16G16B16A16_SFLOAT);
         make(finished, wide, high, VK_FORMAT_R8G8B8A8_UNORM);
+        make(distances, wide, high, VK_FORMAT_R32_SFLOAT);
+        make(motion, wide, high, VK_FORMAT_R16G16_SFLOAT);
         width = wide, height = high;
     }
 
@@ -472,7 +491,10 @@ struct Rays::Work {
             instance.mask = 0xff;
             instance.accelerationStructureReference = addresses[thing.model];
             instances.push_back(instance);
-            things.push_back({model.first, thing.materials});
+            Thing to{model.first, thing.materials, {}};
+            const auto place = places_before.find(thing.id);
+            std::copy_n(place != places_before.end() ? place->second : thing.place, 12, to.before);
+            things.push_back(to);
         }
         std::memcpy(frame.instances.bytes + (up_to(frame.instances.address, 16) - frame.instances.address), instances.data(), count * sizeof instances[0]);
         std::memcpy(frame.things.bytes, things.data(), count * sizeof things[0]);
@@ -524,7 +546,50 @@ struct Rays::Work {
         std::memcpy(frame.materials.bytes, materials.data(), materials.size() * sizeof(Material));
     }
 
-    Settings write_settings(Frame& frame, const View& view, const Options& options) {
+    // Whether nothing of the last picture is in this one, because another camera shows it.
+    static bool another_view(const Before& last, const World& world, const float* lens) {
+        if (!last.known || last.world->shapes != world.shapes) return true;
+        float far = 0, same_way = 0;
+        for (std::size_t row = 0; row < 3; ++row) {
+            const float by = world.camera[row * 4 + 3] - last.camera[row * 4 + 3];
+            far += by * by;
+            same_way += world.camera[row * 4 + 2] * last.camera[row * 4 + 2];
+        }
+        const float zoom = lens[1] / last.lens[1];
+        return far > 25 * 25 || same_way < 0.8f || zoom > 1.5f || zoom < 1 / 1.5f;
+    }
+
+    // What has moved since the last picture, which this one then takes the place of.
+    void compare(Settings& s, const View& view, const Moves& moves) {
+        const auto& world = *view.world;
+        places_before.clear();
+        if (!moves.wanted) {
+            before = {};
+            return;
+        }
+        s.moves = 1;
+        s.jitter[0] = moves.right / static_cast<float>(width), s.jitter[1] = moves.down / static_cast<float>(height);
+        ++times;
+        s.grain[0] = std::fmod(static_cast<float>(times % 1024) * 0.61803399f, 1.0f), s.grain[1] = std::fmod(static_cast<float>(times % 1024) * 0.75487767f, 1.0f);
+        cut = another_view(before, world, s.lens);
+        if (cut) {
+            std::copy(std::begin(s.camera), std::end(s.camera), s.camera_before);
+            std::copy(std::begin(s.lens), std::end(s.lens), s.lens_before);
+        } else {
+            std::copy(std::begin(before.camera), std::end(before.camera), s.camera_before);
+            std::copy(std::begin(before.lens), std::end(before.lens), s.lens_before);
+            for (const auto& thing : before.world->things) places_before.emplace(thing.id, thing.place);
+            if (view.sky && view.sky_seen) {
+                float across = view.sky_x - before.sky_at[0];
+                across -= std::round(across); // it repeats itself
+                s.sky_moved[0] = across / view.sky_width, s.sky_moved[1] = (view.sky_y - before.sky_at[1]) / view.sky_height;
+            }
+        }
+        next = {true, {}, {s.lens[0], s.lens[1]}, {view.sky_x, view.sky_y}, view.world};
+        std::copy(std::begin(s.camera), std::end(s.camera), next.camera);
+    }
+
+    Settings write_settings(Frame& frame, const View& view, const Options& options, const Moves& moves) {
         const auto& world = *view.world;
         Settings s{};
         std::copy(std::begin(world.camera), std::end(world.camera), s.camera);
@@ -554,6 +619,7 @@ struct Rays::Work {
         // The light changes slowly from pixel to pixel, so large views get by with fewer places.
         s.divide = quality == 0 || (quality == 1 && width * height > 2'800'000) ? 2 : 1;
         s.lights = options.lights, s.mirrors = options.mirrors;
+        compare(s, view, moves);
         std::memcpy(frame.settings.bytes, &s, sizeof s);
         return s;
     }
@@ -562,7 +628,7 @@ struct Rays::Work {
         const Buffer* const from[] = {&frame.settings, nullptr, &triangles, &frame.things, &frame.materials};
         VkDescriptorBufferInfo buffers[5]{};
         VkDescriptorImageInfo pictures[binding_count]{};
-        const Picture* const storage[binding_count] = {nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, &seen, &mirrored, &lights, &lights_between, &finished, nullptr};
+        const Sheet* const storage[binding_count] = {nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, &seen, &mirrored, &lights, &lights_between, &finished, nullptr, &distances, &motion};
         std::vector<VkDescriptorImageInfo> images;
         for (const auto& image : view.images) images.push_back({image.sampler, image.view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL});
         VkWriteDescriptorSetAccelerationStructureKHR top{};
@@ -616,24 +682,25 @@ struct Rays::Work {
         CmdDispatch(buffer, groups(width), groups(height), 1);
     }
 
-    void record(VkCommandBuffer buffer, Frame& frame, const View& view, const Options& options) {
+    void record(VkCommandBuffer buffer, Frame& frame, const View& view, const Options& options, const Moves& moves) {
         // Only these can fail, and they do so before they add commands.
         write_materials(frame, view);
-        const auto settings = write_settings(frame, view, options);
+        const auto settings = write_settings(frame, view, options, moves);
         place_things(buffer, frame, *view.world);
         write_set(frame, view);
+        if (moves.wanted) before = std::move(next);
 
         // The other frame may still use the pictures, and this one has just drawn the view.
-        VkImageMemoryBarrier begin[5]{};
-        const Picture* const pictures[] = {&seen, &mirrored, &lights, &lights_between, &finished};
-        for (std::size_t i = 0; i < 5; ++i) {
+        VkImageMemoryBarrier begin[picture_count]{};
+        const auto all_pictures = pictures();
+        for (std::size_t i = 0; i < picture_count; ++i) {
             begin[i].sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER;
             begin[i].srcAccessMask = VK_ACCESS_SHADER_WRITE_BIT;
             begin[i].dstAccessMask = VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_SHADER_WRITE_BIT;
             begin[i].oldLayout = VK_IMAGE_LAYOUT_UNDEFINED;
             begin[i].newLayout = VK_IMAGE_LAYOUT_GENERAL;
             begin[i].srcQueueFamilyIndex = begin[i].dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
-            begin[i].image = pictures[i]->image;
+            begin[i].image = all_pictures[i]->image;
             begin[i].subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1};
         }
         VkMemoryBarrier drawn_now{};
@@ -641,7 +708,7 @@ struct Rays::Work {
         drawn_now.srcAccessMask = VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT;
         drawn_now.dstAccessMask = VK_ACCESS_SHADER_READ_BIT;
         CmdPipelineBarrier(buffer, VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT | VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT | VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
-                           VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, 0, 1, &drawn_now, 0, nullptr, 5, begin);
+                           VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, 0, 1, &drawn_now, 0, nullptr, picture_count, begin);
 
         CmdBindDescriptorSets(buffer, VK_PIPELINE_BIND_POINT_COMPUTE, layout, 0, 1, &frame.set, 0, nullptr);
         dispatch(buffer, trace, 1);
@@ -656,11 +723,14 @@ struct Rays::Work {
         }
         dispatch(buffer, compose, 1);
 
-        auto end = begin[4];
-        end.dstAccessMask = VK_ACCESS_SHADER_READ_BIT;
-        end.oldLayout = VK_IMAGE_LAYOUT_GENERAL;
-        end.newLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
-        CmdPipelineBarrier(buffer, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT, 0, 0, nullptr, 0, nullptr, 1, &end);
+        VkImageMemoryBarrier end[] = {begin[4], begin[5], begin[6]};
+        for (auto& one : end) {
+            one.dstAccessMask = VK_ACCESS_SHADER_READ_BIT;
+            one.oldLayout = VK_IMAGE_LAYOUT_GENERAL;
+            one.newLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
+        }
+        CmdPipelineBarrier(buffer, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT | VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, 0, 0, nullptr, 0,
+                           nullptr, 3, end);
     }
 };
 
@@ -721,5 +791,10 @@ void Rays::prepare(const View& view, VkImageView drawn, int width, int height) {
     work_->drawn = drawn;
 }
 
-void Rays::record(VkCommandBuffer buffer, std::size_t frame, const View& view, const Options& options) { work_->record(buffer, work_->all[frame], view, options); }
-VkImageView Rays::finished() const { return work_->finished.view; }
+void Rays::record(VkCommandBuffer buffer, std::size_t frame, const View& view, const Options& options, const Moves& moves) {
+    work_->record(buffer, work_->all[frame], view, options, moves);
+}
+Rays::Picture Rays::finished() const { return {work_->finished.image, work_->finished.view, work_->finished.format}; }
+Rays::Picture Rays::distances() const { return {work_->distances.image, work_->distances.view, work_->distances.format}; }
+Rays::Picture Rays::motion() const { return {work_->motion.image, work_->motion.view, work_->motion.format}; }
+bool Rays::cut() const { return work_->cut; }

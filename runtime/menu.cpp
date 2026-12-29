@@ -101,6 +101,8 @@ void read_settings() {
         else if (name == "ray_tracing_luce") look.rays.lights = value;
         else if (name == "ray_tracing_riflessi") look.rays.mirrors = value;
         else if (name == "ray_tracing_qualita") look.rays.quality = std::clamp(value, 0, 2);
+        else if (name == "upscaling") look.enlarging.on = value;
+        else if (name == "upscaling_modo") look.enlarging.mode = std::clamp(value, 0, enlarging::modes - 1);
     }
 }
 
@@ -111,7 +113,8 @@ bool write_settings() {
     out << "schermo_intero " << look.fullscreen << "\nlarghezza " << look.size.width << "\naltezza " << look.size.height
         << "\nforma " << static_cast<int>(look.shape) << "\nfiltro " << static_cast<int>(look.filter)
         << "\nvista_3d " << static_cast<int>(look.view) << "\nray_tracing " << look.rays.on << "\nray_tracing_luce " << look.rays.lights
-        << "\nray_tracing_riflessi " << look.rays.mirrors << "\nray_tracing_qualita " << look.rays.quality << "\n";
+        << "\nray_tracing_riflessi " << look.rays.mirrors << "\nray_tracing_qualita " << look.rays.quality
+        << "\nupscaling " << look.enlarging.on << "\nupscaling_modo " << look.enlarging.mode << "\n";
     out.close();
     return !out.fail();
 }
@@ -231,11 +234,11 @@ void show_page(Page next, int select) {
     items.clear();
     say("");
     const bool tight = next == Page::screen || next == Page::view || next == Page::main || next == Page::cheats; // six rows or more
-    const float height = next == Page::main ? 58 : tight ? 64 : 76; // eight rows there
+    const float height = next == Page::main ? 58 : next == Page::view ? 50 : tight ? 64 : 76; // eight rows there
     float y = tight ? 106 : 130;
     const auto row = [&](const std::string& label, const std::string& value, std::function<void()> choose, std::function<void(int)> turn = nullptr) {
         items.push_back({{100, y, 760, height}, label, value, std::move(choose), std::move(turn)});
-        y += height + (next == Page::main ? 10.f : tight ? 12.f : 16.f);
+        y += height + (next == Page::main ? 10.f : next == Page::view ? 8.f : tight ? 12.f : 16.f);
     };
     // A row with a value: the arrow keys go both ways, a click goes on to the next.
     const auto option = [&](const std::string& label, const std::string& value, std::function<void(int)> change) {
@@ -320,6 +323,29 @@ void show_page(Page next, int select) {
             row("Ray tracing", !drawn ? tr("Non disponibile, senza Vulkan", "Not available, without Vulkan")
                                : window::can_trace_rays() ? tr("Non disponibile, senza filtro HD", "Not available, without the HD filter")
                                                           : tr("Non disponibile su questa scheda", "Not available on this graphics card"), nullptr);
+        }
+        {
+            const auto [kind, state] = window::enlarger();
+            using enlarging::State;
+            const bool fsr = kind == enlarging::Kind::fsr;
+            const char* const label = tr("Upscaling AI", "AI upscaling");
+            if (usable && state == State::ready) {
+                option(label, !chosen.enlarging.on ? "No" : fsr ? "FSR 4" : "DLSS 4.5", [](int) { chosen.enlarging.on = !chosen.enlarging.on; });
+                const char* modes[enlarging::modes] = {tr("Qualità", "Quality"), tr("Bilanciato", "Balanced"), tr("Prestazioni", "Performance"),
+                                                       tr("Ultra prestazioni", "Ultra performance"), tr("Nativa", "Native")};
+                const std::string mode = fsr ? tr("Modalità FSR", "FSR mode") : tr("Modalità DLSS", "DLSS mode");
+                if (chosen.enlarging.on) option(mode, modes[chosen.enlarging.mode], [](int step) { chosen.enlarging.mode = (chosen.enlarging.mode + step + enlarging::modes) % enlarging::modes; });
+                else row(mode, modes[chosen.enlarging.mode], nullptr);
+            } else {
+                const char* why = tr("Non disponibile su questa scheda", "Not available on this graphics card");
+                if (!drawn) why = tr("Non disponibile, senza Vulkan", "Not available, without Vulkan");
+                else if (state == State::other_system) why = tr("FSR 4 c'è solo per Windows", "FSR 4 is only for Windows");
+                else if (state == State::not_built) why = tr("DLSS manca in questa versione", "This version has no DLSS");
+                else if (state == State::not_installed) why = fsr ? tr("FSR 4 da scaricare nel launcher", "Download FSR 4 in the launcher") : tr("DLSS da scaricare nel launcher", "Download DLSS in the launcher");
+                else if (state == State::failed) why = fsr ? tr("FSR 4 non parte con questo driver", "FSR 4 does not start with this driver") : tr("DLSS non parte con questo driver", "DLSS does not start with this driver");
+                else if (state == State::ready) why = tr("Non disponibile, senza filtro HD", "Not available, without the HD filter");
+                row(label, why, nullptr);
+            }
         }
         const int apply_at = static_cast<int>(items.size());
         row(tr("Applica", "Apply"), "", [=] { apply(apply_at); });

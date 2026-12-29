@@ -87,7 +87,7 @@ target_sources(guest_code INTERFACE ${PROJECT_SOURCE_DIR}/runtime/game_memory.cp
 
 # Stands in for DOS and the PC hardware: the game's program without the game.
 # The installer adds the converted code and the disc.
-add_executable(runtime runtime/main.cpp runtime/canvas.cpp runtime/cheats.cpp runtime/crash.cpp runtime/divide.cpp runtime/dos.cpp runtime/draw.asm runtime/draw.cpp runtime/drivers.cpp
+add_executable(runtime runtime/main.cpp runtime/canvas.cpp runtime/cheats.cpp runtime/crash.cpp runtime/divide.cpp runtime/dos.cpp runtime/draw.asm runtime/draw.cpp runtime/drivers.cpp runtime/enlarger.cpp
     runtime/files.cpp runtime/game.cpp runtime/gpu.cpp runtime/input.cpp runtime/memory.cpp runtime/menu.cpp runtime/rays.cpp runtime/scene.asm runtime/scene.cpp runtime/scene_art.cpp runtime/scenery.cpp runtime/seasons.cpp runtime/snapshot.cpp runtime/sound.cpp runtime/sprites.cpp runtime/track.cpp
     runtime/upscale.cpp runtime/video.cpp runtime/window.cpp runtime/world.cpp runtime/font.asm)
 target_include_directories(runtime PRIVATE include runtime ${sr_asm} third_party/stb third_party/barlow third_party/vulkan)
@@ -97,7 +97,9 @@ if(NOT WIN32)
     target_link_libraries(runtime PRIVATE ${sdl})
 else()
     target_sources(runtime PRIVATE runtime/stretch.cpp)
+    target_include_directories(runtime SYSTEM PRIVATE third_party/fidelityfx/upscalers/include third_party/fidelityfx/api/include)
 endif()
+include(cmake/Dlss.cmake)
 target_link_libraries(runtime PRIVATE guest_code)
 target_compile_features(runtime PRIVATE cxx_std_17)
 target_compile_definitions(runtime PRIVATE F1_VERSION="${F1_VERSION}")

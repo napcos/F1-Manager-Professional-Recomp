@@ -16,7 +16,7 @@
 
 namespace {
 std::shared_ptr<Scenery> scenery;
-std::filesystem::path scenery_file, own_scenery, shaders_file;
+std::filesystem::path scenery_file, own_scenery, shaders_file, enlargers;
 // One of these draws. The second is for computers without Vulkan.
 std::unique_ptr<Gpu> gpu;
 std::unique_ptr<Upscaler> upscaler; // made when first needed; ends before the scenery
@@ -69,7 +69,8 @@ void arrange(int window_width, int window_height, int left, int top, int width, 
     layout.left = left, layout.top = top, layout.width = width, layout.height = height;
     layout.wing = wing(width, left), layout.filter = static_cast<int>(look.filter);
     if (gpu->can_trace()) layout.rays = look.rays;
-    scene::with_world(layout.rays.on && layout.filter == 0);
+    if (gpu->enlarger().state == enlarging::State::ready) layout.enlarging = look.enlarging;
+    scene::with_world((layout.rays.on || layout.enlarging.on) && layout.filter == 0);
     if (track::update(*gpu, layout))
         if (const auto mouse = track::mouse(); mouse.x > 0 || mouse.y > 0) place_mouse(mouse.x, mouse.y, left, top, width, height);
     gpu->arrange(layout);
@@ -87,6 +88,7 @@ void open_scenery() {
 // Starts drawing with Vulkan if that is possible.
 bool open_gpu(Gpu::System system) {
     system.shaders = shaders_file;
+    system.enlargers = enlargers;
     try {
         gpu = std::make_unique<Gpu>(system, scenery, sprites::art(), vulkan == window::Vulkan::slow);
         std::fprintf(stderr, "Drawing with Vulkan on %s\n", gpu->name().c_str());
@@ -147,6 +149,8 @@ void window::keep_shaders(const std::filesystem::path& file) { shaders_file = fi
 std::chrono::milliseconds window::refresh_time() { return std::chrono::milliseconds(gpu ? 7 : 16); }
 std::string window::graphics_card() { return gpu ? gpu->name() : ""; }
 bool window::can_trace_rays() { return gpu && gpu->can_trace(); }
+enlarging::Found window::enlarger() { return gpu ? gpu->enlarger() : enlarging::Found{}; }
+void window::use_enlargers(const std::filesystem::path& folder) { enlargers = folder; }
 
 #ifdef _WIN32
 #include "menu.hpp"
@@ -314,7 +318,7 @@ bool try_vulkan() {
         if (!create || create(static_cast<VkInstance>(instance), &info, nullptr, &made) != VK_SUCCESS) return std::uint64_t{0};
         return reinterpret_cast<std::uint64_t>(made);
     };
-    if (!open_gpu({reinterpret_cast<void*>(get), {VK_KHR_SURFACE_EXTENSION_NAME, VK_KHR_WIN32_SURFACE_EXTENSION_NAME}, surface, {}})) return false;
+    if (!open_gpu({reinterpret_cast<void*>(get), {VK_KHR_SURFACE_EXTENSION_NAME, VK_KHR_WIN32_SURFACE_EXTENSION_NAME}, surface, {}, {}})) return false;
     arrange();
     return true;
 }
@@ -726,7 +730,7 @@ bool try_vulkan() {
         if (!SDL_Vulkan_CreateSurface(handle, static_cast<VkInstance>(instance), &made)) return std::uint64_t{0};
         return reinterpret_cast<std::uint64_t>(made);
     };
-    if (open_gpu({SDL_Vulkan_GetVkGetInstanceProcAddr(), {names.begin(), names.end()}, surface, {}})) return true;
+    if (open_gpu({SDL_Vulkan_GetVkGetInstanceProcAddr(), {names.begin(), names.end()}, surface, {}, {}})) return true;
     SDL_DestroyWindow(handle);
     handle = nullptr;
     return false;
