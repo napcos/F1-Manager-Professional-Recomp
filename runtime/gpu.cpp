@@ -1,8 +1,6 @@
 #include "gpu.hpp"
+#include "rays.hpp"
 #include "scene_art.hpp"
-
-#define VK_NO_PROTOTYPES
-#include <vulkan/vulkan_core.h>
 
 #include <algorithm>
 #include <array>
@@ -185,7 +183,11 @@ struct Gpu::Work {
         VkApplicationInfo about{};
         about.sType = VK_STRUCTURE_TYPE_APPLICATION_INFO;
         about.pApplicationName = "F1 Manager Professional";
+        // Ray tracing needs more than the first version, and only that does.
         about.apiVersion = VK_API_VERSION_1_0;
+        const auto version = reinterpret_cast<PFN_vkEnumerateInstanceVersion>(get(nullptr, "vkEnumerateInstanceVersion"));
+        if (std::uint32_t newest = 0; version && version(&newest) == VK_SUCCESS && newest >= VK_API_VERSION_1_2) about.apiVersion = VK_API_VERSION_1_2;
+        const bool new_enough = about.apiVersion == VK_API_VERSION_1_2;
         std::vector<const char*> extensions;
         for (const auto& extension : system.extensions) extensions.push_back(extension.c_str());
         VkInstanceCreateInfo info{};
@@ -203,11 +205,13 @@ struct Gpu::Work {
         std::memcpy(&surface, &made, sizeof surface);
         if (!surface) throw std::runtime_error("the window does not support Vulkan");
         choose_card(slow);
+        can_trace = new_enough && Rays::possible({instance, card, get});
         open_card();
         const auto known = open_shaders(system.shaders);
         make_passes_and_pipelines();
         make_frames();
         open_view();
+        open_rays();
         keep_shaders(system.shaders, known);
         for (auto* texture : {&source, &in_front, &icons, &panel, &sprite_art, &bar, &nothing}) *texture = make(1, 1, VK_FORMAT_R8G8B8A8_UNORM, false);
         const std::uint8_t black[4] = {};
@@ -268,15 +272,25 @@ struct Gpu::Work {
         queues.queueFamilyIndex = family;
         queues.queueCount = 1;
         queues.pQueuePriorities = &priority;
-        const char* extension = VK_KHR_SWAPCHAIN_EXTENSION_NAME;
+        std::vector<const char*> extensions{VK_KHR_SWAPCHAIN_EXTENSION_NAME};
+        Rays::Features for_rays;
+        if (can_trace) extensions.insert(extensions.end(), Rays::extensions().begin(), Rays::extensions().end());
         VkDeviceCreateInfo info{};
         info.sType = VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO;
         info.queueCreateInfoCount = 1;
         info.pQueueCreateInfos = &queues;
-        info.enabledExtensionCount = 1;
+        info.pNext = can_trace ? Rays::features(for_rays) : nullptr;
+        info.enabledExtensionCount = static_cast<std::uint32_t>(extensions.size());
         info.pEnabledFeatures = &wanted;
-        info.ppEnabledExtensionNames = &extension;
-        check(CreateDevice(card, &info, nullptr, &device), "vkCreateDevice");
+        info.ppEnabledExtensionNames = extensions.data();
+        auto opened = CreateDevice(card, &info, nullptr, &device);
+        if (opened < 0 && can_trace) { // all else works without rays
+            can_trace = false;
+            info.pNext = nullptr;
+            info.enabledExtensionCount = 1;
+            opened = CreateDevice(card, &info, nullptr, &device);
+        }
+        check(opened, "vkCreateDevice");
 #define LOAD(function)                                                                                 \
     function = reinterpret_cast<PFN_vk##function>(GetDeviceProcAddr(device, "vk" #function));          \
     if (!function) throw std::runtime_error("the graphics driver has no vk" #function);
@@ -784,6 +798,77 @@ struct Gpu::Work {
         while (spare.size() > most) destroy(spare.front()), spare.erase(spare.begin());
     }
 
+    // Ray tracing for the 3D view, on cards that can do it: see Rays
+
+    std::atomic<bool> can_trace{false}; // the game's thread also looks at it
+    std::unique_ptr<Rays> rays;
+    Rays::View ray_view;     // of the view being drawn; no world without rays
+    Texture traced;          // the finished picture, which belongs to "rays"
+    bool show_traced = false;
+
+    void open_rays() {
+        if (!can_trace) return;
+        try {
+            rays = std::make_unique<Rays>(Rays::Card{instance, card, get}, device, queue, family, GetDeviceProcAddr, shaders);
+        } catch (const std::exception& e) {
+            give_up_rays(e);
+        }
+    }
+    void give_up_rays(const std::exception& e) {
+        std::fprintf(stderr, "No ray tracing: %s\n", e.what());
+        can_trace = false;
+        ray_view = {};
+        show_traced = false;
+        if (DeviceWaitIdle(device) == VK_SUCCESS) rays.reset();
+    }
+
+    // After the corners of the view are made.
+    void prepare_rays(float aspect) {
+        ray_view = {};
+        const auto& scene = *view.scene;
+        if (!layout.rays.on || !can_trace || !rays || !scene.world) return;
+        try {
+            auto& to = ray_view;
+            to.aspect = aspect;
+            const auto add = [&](const ViewTexture* texture, bool sky) { to.images.push_back({texture->art.view, sky ? sky_sampler : repeating, texture->light}); };
+            if (scene.sky) {
+                add(view_texture(scene.sky, true), true);
+                const auto wide = static_cast<float>(scene.width), high = static_cast<float>(scene.height);
+                const auto sky_width = static_cast<float>(scene.sky->width), sky_height = static_cast<float>(scene.sky->height);
+                to.sky = true;
+                // As the view shows it, see prepare_view.
+                to.sky_x = (wide / 2 + static_cast<float>(scene.sky_x)) / sky_width, to.sky_y = (high / 2 + static_cast<float>(scene.sky_y)) / sky_height;
+                to.sky_width = aspect * high / sky_width, to.sky_height = high / sky_height;
+                to.below_sky = view_palette[scene.below_sky];
+                float count = 0;
+                for (std::size_t i = 0; i < scene.sky->numbers.size(); i += 97, ++count)
+                    for (std::size_t c = 0; c < 3; ++c) to.sky_light[c] += view_palette[scene.sky->numbers[i]][c];
+                for (auto& c : to.sky_light) c /= std::max(count, 1.0f);
+            } else {
+                to.sky_light = to.below_sky = {0.55f, 0.65f, 0.8f};
+            }
+            std::unordered_map<std::uint64_t, int> images; // by checksum
+            for (const auto& material : scene.world->materials) {
+                int image = -1;
+                if (material.texture) {
+                    const auto known = images.find(material.texture->checksum);
+                    if (known != images.end()) image = known->second;
+                    else if (to.images.size() < Rays::most_images) {
+                        image = static_cast<int>(to.images.size());
+                        add(view_texture(material.texture, false, false), false);
+                        images.emplace(material.texture->checksum, image);
+                    }
+                }
+                to.image_of.push_back(image);
+                to.plain.push_back(view_palette[material.number]);
+            }
+            to.world = scene.world;
+            rays->prepare(to, view_art.view, view_art.width, view_art.height);
+        } catch (const std::exception& e) {
+            give_up_rays(e);
+        }
+    }
+
     // The 3D view of the track, which comes as triangles: see Scene
 
     std::unique_ptr<SceneArt> scene_art;
@@ -811,6 +896,7 @@ struct Gpu::Work {
         std::array<float, 3> light{1, 1, 1};   // from those to the ones of now
         const SpriteArt::Look* look = nullptr; // of the large one, once that is here
         std::uint64_t last_use = 0;
+        bool ordered = false;                  // the large one
         std::size_t bytes = 0;
     };
     std::unordered_map<std::uint64_t, ViewTexture> view_textures; // by checksum
@@ -1045,7 +1131,8 @@ struct Gpu::Work {
         return good;
     }
 
-    const ViewTexture* view_texture(const std::shared_ptr<const SceneTexture>& from, bool sky) {
+    // Those that only rays meet get their large ones later, one by one, so that the view need not wait.
+    const ViewTexture* view_texture(const std::shared_ptr<const SceneTexture>& from, bool sky, bool in_view = true) {
         auto& texture = view_textures[from->checksum];
         if (texture.last_use == view_number) return texture.art.image ? &texture : nullptr;
         texture.last_use = view_number;
@@ -1057,6 +1144,11 @@ struct Gpu::Work {
                 if (has[i]) texture.used.push_back(static_cast<std::uint8_t>(i));
             if (from->brighter)
                 for (const auto number : from->brighter->numbers) texture.amounts[number] += number ? 1.0f : 0.0f;
+        }
+        if (!texture.ordered && (in_view || !scene_art->waiting())) {
+            constexpr std::size_t largest = 32u << 20;
+            scene_art->order(*from, view_bytes > most_view_bytes / 2 ? largest / 8 : largest);
+            texture.ordered = true;
         }
         if (texture.look) {
             const auto& look = *texture.look;
@@ -1080,12 +1172,9 @@ struct Gpu::Work {
             for (const auto number : texture.used) each(texture.made_for[number].data(), view_palette[number].data());
         }, texture.light);
         if (same) return &texture;
-        const bool first = !texture.art.image;
         load_levels(texture, SceneArt::plain(*from, view_palette), sky);
         texture.made_for = view_palette;
         texture.light = {1, 1, 1};
-        constexpr std::size_t largest = 32u << 20;
-        if (first) scene_art->order(*from, view_bytes > most_view_bytes / 2 ? largest / 8 : largest);
         return &texture;
     }
 
@@ -1200,6 +1289,7 @@ struct Gpu::Work {
                 }
                 view_runs.push_back({texture, first, run.count});
             }
+            prepare_rays(aspect);
         } catch (const std::exception& e) {
             std::fprintf(stderr, "The 3D view goes back to the game's own: %s\n", e.what());
             can_view = false;
@@ -1261,6 +1351,15 @@ struct Gpu::Work {
             CmdDraw(frame.buffer, run.count, 1, run.first, 0);
         }
         CmdEndRenderPass(frame.buffer);
+        show_traced = ray_view.world != nullptr;
+        if (!show_traced) return;
+        try {
+            rays->record(frame.buffer, next_frame, ray_view, {layout.rays.lights, layout.rays.mirrors, layout.rays.quality});
+            traced = view_art;
+            traced.view = rays->finished();
+        } catch (const std::exception& e) { // no memory, before the first command
+            give_up_rays(e);
+        }
     }
 
     // The window
@@ -1482,7 +1581,7 @@ struct Gpu::Work {
         const auto add = [&](const Texture& texture) {
             images[used++] = {sampler, texture.image ? texture.view : nothing.view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL};
         };
-        const Texture* single[binding_count] = {nullptr, &source, &in_front, &smooth, &edges, &large, nullptr, nullptr, &icons, &panel, &sprite_art, &view_art, &view_mask, &bar};
+        const Texture* single[binding_count] = {nullptr, &source, &in_front, &smooth, &edges, &large, nullptr, nullptr, &icons, &panel, &sprite_art, show_traced ? &traced : &view_art, &view_mask, &bar};
         for (std::uint32_t i = 0; i < binding_count; ++i) {
             auto& write = writes[i];
             write.sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
@@ -1649,6 +1748,7 @@ struct Gpu::Work {
                 if (stopping) return;
                 repaint = false;
                 if (has_picture) std::swap(picture, waiting), has_picture = false, look = true;
+                if (!(layout.rays == waiting_layout.rays)) new_view = true;
                 if (!(layout == waiting_layout)) layout = waiting_layout, look = true;
                 if (has_panel) next_panel = std::move(waiting_panel), has_panel = false, load_panel = true;
                 if (has_bar) next_bar = std::move(waiting_bar), bar_left = waiting_bar_left, bar_top = waiting_bar_top, has_bar = false, load_bar = true;
@@ -1712,6 +1812,7 @@ struct Gpu::Work {
         if (shaders) DestroyPipelineCache(device, shaders, nullptr);
         destroy_screens();
         if (swapchain) DestroySwapchainKHR(device, swapchain, nullptr);
+        rays.reset();
         close_view();
         for (auto* texture : {&source, &in_front, &smooth, &edges, &large, &icons, &panel, &sprite_art, &bar, &nothing}) destroy(*texture);
         for (auto& l : loaded) destroy(l.colours), destroy(l.team);
@@ -1763,6 +1864,7 @@ Gpu::~Gpu() {
 
 const std::string& Gpu::name() const { return work_->name; }
 bool Gpu::failed() const { return work_->failed; }
+bool Gpu::can_trace() const { return work_->can_view && work_->can_trace; }
 void Gpu::repaint() {
     work_->hand_over([] {});
 }

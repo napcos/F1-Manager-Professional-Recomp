@@ -4,6 +4,8 @@
 #include "game.hpp"
 #include "guest.hpp"
 #include "recomp/large_images.hpp"
+#include "variables.hpp"
+#include "world.hpp"
 
 #include <algorithm>
 #include <array>
@@ -37,6 +39,7 @@ constexpr std::int32_t carrier = -0x2ce, view_size = -0x3e2; // from the sliders
 constexpr std::uint32_t camera_in_carrier = 0x5c, kind_at = 4, aspect_at = 0x10;
 constexpr std::uint8_t perspective = 4;
 float wanted_aspect = 0;
+bool world_wanted = false;
 
 std::uint8_t* camera(float& usual_aspect) {
     std::uint32_t at;
@@ -287,6 +290,18 @@ Texture texture_of(const Pixelmap& map) {
     return known.texture;
 }
 
+// The world as it is while the game draws a view.
+std::shared_ptr<const World> world_now() {
+    std::uint32_t at;
+    std::memcpy(&at, game::sliders + carrier, sizeof at);
+    constexpr std::uint32_t weather = 0x27477c; // in the Italian F1.EXE
+    return world::read(at, variables::get(weather), [](std::uint32_t pixels, std::uint32_t row, std::uint32_t width, std::uint32_t height) {
+        Pixelmap map{};
+        map.base = pixels, map.row = row, map.width = width, map.height = height;
+        return texture_of(map);
+    });
+}
+
 // The sky
 
 constexpr std::uint16_t nothing = 0xffff; // the distance where no triangle is
@@ -377,6 +392,7 @@ void record_triangle(std::uint32_t kind, std::uint32_t arguments) {
         if (!recent.empty()) next->corners.reserve(recent.back()->corners.size() + 1000);
         ++scene_number;
         last_base = 0;
+        if (world_wanted) next->world = world_now();
     } else if (next.use_count() > 1) {
         next = std::make_shared<Scene>(*next); // the other one is being shown
     }
@@ -438,6 +454,7 @@ void scene::start(Files& where) {
 
 unsigned scene::drawn() { return scene_number; }
 void scene::widen(float aspect) { wanted_aspect = aspect; }
+void scene::with_world(bool wanted) { world_wanted = wanted; }
 void scene::narrow() { set_aspect(0); }
 void scene::camera_chosen() { set_aspect(wanted_aspect); }
 

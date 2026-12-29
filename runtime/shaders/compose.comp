@@ -1,0 +1,38 @@
+#version 460
+// The finished view: the picture in its light, and what it mirrors.
+#extension GL_GOOGLE_include_directive : require
+#include "rays.glsl"
+layout(local_size_x = 8, local_size_y = 8) in;
+void main() {
+    const ivec2 pixel = ivec2(gl_GlobalInvocationID.xy), all = imageSize(seen);
+    if (any(greaterThanEqual(pixel, all))) return;
+    vec3 colour = texelFetch(view, pixel, 0).rgb;
+    const vec4 own = imageLoad(seen, pixel);
+    if (own.z > 0) {
+        if (lights != 0) {
+            const vec3 normal = unpack(own.xy);
+            vec2 here;
+            if (divide == 1) here = imageLoad(light, pixel).rg;
+            else {
+                // The nearest places with light that are on the same surface.
+                const ivec2 count = (all + divide - 1) / divide;
+                const vec2 at = (vec2(pixel) - float(divide / 2)) / float(divide), part = fract(at);
+                vec2 sum = vec2(0);
+                float weights = 0;
+                for (int i = 0; i < 4; ++i) {
+                    const ivec2 next = ivec2(i & 1, i >> 1), from = clamp(ivec2(floor(at)) + next, ivec2(0), count - 1);
+                    const vec4 other = imageLoad(seen, min(from * divide + divide / 2, all - 1));
+                    const vec2 near = mix(1 - part, part, vec2(next));
+                    const float weight = (near.x * near.y + 0.01) * (other.z > 0 ? 1 : 0.0001) * exp(-abs(other.z - own.z) / own.z * 60) * (pow(max(dot(unpack(other.xy), normal), 0), 8) + 0.0001) + 1e-8;
+                    sum += imageLoad(light, from).rg * weight;
+                    weights += weight;
+                }
+                here = sum / weights;
+            }
+            colour *= lit(uint(own.w + 0.5), normal, here.x, here.y);
+        }
+        const vec4 other = imageLoad(mirrored, pixel);
+        colour = mix(colour, other.rgb, clamp(other.a, 0, 1));
+    }
+    imageStore(finished, pixel, vec4(clamp(colour, 0, 1), 1));
+}

@@ -2,6 +2,7 @@
 
 #include "gpu.hpp"
 #include "input.hpp"
+#include "scene.hpp"
 #include "sprites.hpp"
 #include "track.hpp"
 #include "upscale.hpp"
@@ -67,6 +68,8 @@ void arrange(int window_width, int window_height, int left, int top, int width, 
     layout.window_width = window_width, layout.window_height = window_height;
     layout.left = left, layout.top = top, layout.width = width, layout.height = height;
     layout.wing = wing(width, left), layout.filter = static_cast<int>(look.filter);
+    if (gpu->can_trace()) layout.rays = look.rays;
+    scene::with_world(layout.rays.on && layout.filter == 0);
     if (track::update(*gpu, layout))
         if (const auto mouse = track::mouse(); mouse.x > 0 || mouse.y > 0) place_mouse(mouse.x, mouse.y, left, top, width, height);
     gpu->arrange(layout);
@@ -143,6 +146,7 @@ void window::use_vulkan(Vulkan wanted) { vulkan = wanted; }
 void window::keep_shaders(const std::filesystem::path& file) { shaders_file = file; }
 std::chrono::milliseconds window::refresh_time() { return std::chrono::milliseconds(gpu ? 7 : 16); }
 std::string window::graphics_card() { return gpu ? gpu->name() : ""; }
+bool window::can_trace_rays() { return gpu && gpu->can_trace(); }
 
 #ifdef _WIN32
 #include "menu.hpp"

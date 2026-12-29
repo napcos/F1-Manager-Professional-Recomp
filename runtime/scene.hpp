@@ -24,6 +24,8 @@ struct SceneTexture {
     std::array<std::uint8_t, 256> darker{};
 };
 
+struct World;
+
 struct Scene {
     struct Corner {
         float x, y;  // in the view, in pixels of the game
@@ -44,6 +46,7 @@ struct Scene {
     // The sky is a picture behind all that. "sky_x" and "sky_y" say which of its pixels is at the top left.
     std::shared_ptr<const SceneTexture> sky; // or null
     int sky_x = 0, sky_y = 0;
+    std::shared_ptr<const World> world; // everything there is, when rays need it, or null
     std::uint8_t below_sky = 0; // the number of the colour under that picture
 };
 
@@ -65,6 +68,8 @@ unsigned drawn(); // how many pictures the game has begun to draw
 // much as usual with 0. The game's own view gets narrow then, as its size
 // stays the same.
 void widen(float aspect);
+// Whether views from now on come with the whole world, for rays.
+void with_world(bool wanted);
 // The camera sees as much as usual until the next view: for saving the game.
 void narrow();
 // The game has just turned to a camera, see corrections.sci.

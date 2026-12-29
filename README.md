@@ -28,6 +28,7 @@ The converted game starts, plays its films with sound and plays a whole race wee
 | Menu with screen settings and saved games (F10) | Working, also during a race weekend and in the 3D view |
 | Launcher | Working on Linux, and on Windows under Wine |
 | 3D view in the size of the window, with high-definition textures | Working, needs Vulkan |
+| Ray tracing in the 3D view | Working on Mesa's software driver, not yet tried on a real graphics card |
 | Editor for people, teams, engines, sponsors, circuits, past seasons, liveries and backgrounds | Working |
 | Music | To do. It is on audio tracks of the CD, which an ISO file cannot hold; the launcher copies them from a BIN/CUE image |
 
@@ -69,7 +70,11 @@ Press **F10** at any time. The game stands still while the menu is open.
 - **Save game / Load game**: six places, in any screen of the game. These are separate from the game's own saves, which still work.
 - **Screen**: window or full screen, size of the window, and the shape of the picture: widescreen (see below), the original 4:3, or stretched to fill the window. The game itself still draws 640x480.
 - **Filter**, in the same place: how that picture is enlarged. *HD* removes the dots of the 256-colour palette and keeps edges sharp. *Soft* only blends pixels, *None* shows them as squares.
-- **3D view**, in the same place: *Widescreen*, *Original* (as wide as in the original game) or *Full screen* (see below).
+- **3D view**: its size, *Widescreen*, *Original* (as wide as in the original game) or *Full screen* (see below), and ray tracing, which is off at first:
+  - *Ray tracing*: only for graphics cards with hardware for it, such as GeForce RTX, Radeon RX 6000 and Intel Arc or newer ones. On others it cannot be chosen.
+  - *Light and shadows*: the sun, shadows of everything around the track, and darkness in corners and under cars. Clouds make it weaker, rain takes the sun away.
+  - *Reflections*: on cars, windows, water, and on the track when it rains.
+  - *Ray tracing quality*: how many rays there are. *Low* is the fastest.
 - **Cheats**: cheats, for the team of the player whose turn it is.
   - *Money*: type the exact amount of money you want, up to 999,999,999. The difference is booked under *Banca* in the balance sheet, which only lists what came in and went out during the season.
   - *Instant development*, *Instant production*: new designs and ordered parts are ready at once. An open list of orders shows it only when it is opened again.
@@ -125,6 +130,8 @@ With a file `f1-hd.dat` next to the program, the backgrounds appear in high defi
 The same file can hold letters, buttons and other small images four times as large as the game's. The program keeps a list of what the game draws and where (`runtime/draw.cpp`), and shows the large image for as long as the small one is still in the game's picture (`runtime/sprites.cpp`). Without `f1-hd.dat`, only the photos, logos and liveries of the editor are large.
 
 Textures of the cars, the circuits and the sky are there too. The runtime notes what the game's 3D drivers draw (`runtime/scene.asm`, `runtime/scene.cpp`), and the graphics card draws the same view again in the size of the window, with smooth edges. That also works without the file, with the game's own textures. The processor cannot do it: without Vulkan the 3D view looks as before. The game leaves out everything beyond a short distance; the runtime makes it draw the whole circuit. For the wide view it also widens the game's camera (`scene::widen`, called from `corrections.sci` when the game chooses a camera). `runtime/track.cpp` has the full screen view: its bar presses the game's own buttons.
+
+Rays need more than the picture: what the camera does not see also throws shadows and is mirrored. The game keeps the whole circuit with its cars in memory, as a tree of things with their models. `runtime/world.cpp` reads that for each picture, and `runtime/rays.cpp` gives it to the graphics card (Vulkan's acceleration structures and ray queries). The card draws the view as before; the shaders `trace.comp`, `light.comp`, `smooth_light.comp` and `compose.comp` then find the light and the reflections for each of its pixels.
 
 The file holds graphics made from those of the game, so it is not in this repository; the releases have it as a separate download. `tools/hd/pack.py` makes it from a folder of pictures and describes that folder; `tools/hd/pack_sprites.py` then adds the small images and the textures in the same way. A file made for one language also works with the other, but leaves faint traces of the other texts in some panels.
 

@@ -1,0 +1,45 @@
+#version 460
+// How much of the sun and of the sky reaches each place in the view.
+#extension GL_GOOGLE_include_directive : require
+#include "rays.glsl"
+layout(local_size_x = 8, local_size_y = 8) in;
+void main() {
+    const ivec2 pixel = ivec2(gl_GlobalInvocationID.xy), all = imageSize(seen);
+    if (any(greaterThanEqual(pixel, (all + divide - 1) / divide))) return;
+    const ivec2 from = min(pixel * divide + divide / 2, all - 1);
+    const vec4 what = imageLoad(seen, from);
+    if (what.z <= 0) {
+        imageStore(light, pixel, vec4(1));
+        return;
+    }
+    const vec3 way = through((vec2(from) + 0.5) / vec2(all)), normal = unpack(what.xy);
+    const uint kind = uint(what.w + 0.5);
+    const vec3 place = eye() + way * what.z + normal * (0.004 + what.z * 0.0003);
+
+    // Crossed pictures of a tree would throw shadows on each other in stripes.
+    const float nearest = kind == plant ? 2 : 0;
+    float in_sun = 0;
+    if (sun_light > 0 && (kind == plant || dot(normal, sun) > 0)) {
+        const mat3 to_sun = around_axis(sun);
+        for (int i = 0; i < shadow_rays; ++i) {
+            const vec2 random = spread_numbers(pixel, i, 0);
+            const float far = sqrt(random.x) * sun_size, turn = random.y * 6.2831853;
+            if (!blocked(place, nearest, normalize(to_sun * vec3(cos(turn) * far, sin(turn) * far, 1)), farthest, 0.02)) in_sun += 1;
+        }
+        in_sun /= float(shadow_rays);
+    }
+
+    float around = 1;
+    if (kind != plant) {
+        const mat3 up = around_axis(normal);
+        const float reach = kind == car ? 1.2 : 4;
+        float hidden = 0;
+        for (int i = 0; i < corner_rays; ++i) {
+            const vec2 random = spread_numbers(pixel, i, 1);
+            const float far = sqrt(random.x), turn = random.y * 6.2831853;
+            if (blocked(place, 0.01, up * vec3(cos(turn) * far, sin(turn) * far, sqrt(1 - random.x)), reach, 0.05)) hidden += 1;
+        }
+        around = 1 - 0.75 * hidden / float(corner_rays);
+    }
+    imageStore(light, pixel, vec4(in_sun, around, 0, 0));
+}
