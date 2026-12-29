@@ -32,11 +32,14 @@ constexpr char format[] = "F1MHD002"; // of the graphics that our runtime reads
 constexpr std::size_t format_size = sizeof format - 1;
 
 std::runtime_error no_connection(const std::string& why) {
-    return std::runtime_error(tr("Non riesco a scaricare la grafica HD. Controlla la connessione e riprova.\n", "Cannot download the HD graphics. Check your connection and try again.\n") + why);
+    return std::runtime_error(tr("Non riesco a scaricare il file. Controlla la connessione e riprova.\n", "Cannot download the file. Check your connection and try again.\n") + why);
 }
-std::runtime_error refused(long status) {
-    if (status == 404) return std::runtime_error(tr("La grafica HD non è più a questo indirizzo. Scaricala dalla pagina delle release e usa \"Scegli file\".", "The HD graphics are no longer at this address. Get them from the page of the releases and use \"Choose file\"."));
-    return no_connection("HTTP " + std::to_string(status));
+struct Missing : std::runtime_error {
+    using std::runtime_error::runtime_error;
+};
+[[noreturn]] void refused(long status) {
+    if (status == 404) throw Missing(tr("Il file non è più a questo indirizzo.", "The file is no longer at this address."));
+    throw no_connection("HTTP " + std::to_string(status));
 }
 
 // Gets the size first and says whether the rest is wanted.
@@ -77,7 +80,7 @@ bool get(const std::string& url, const Begin& begin, const Sink& sink, const std
     need(WinHttpReceiveResponse(request, nullptr));
     DWORD status = 0, size = sizeof status;
     need(WinHttpQueryHeaders(request, WINHTTP_QUERY_STATUS_CODE | WINHTTP_QUERY_FLAG_NUMBER, WINHTTP_HEADER_NAME_BY_INDEX, &status, &size, WINHTTP_NO_HEADER_INDEX));
-    if (status != 200) throw refused(static_cast<long>(status));
+    if (status != 200) refused(static_cast<long>(status));
     wchar_t length[32] = {};
     size = sizeof length - sizeof *length;
     need(WinHttpQueryHeaders(request, WINHTTP_QUERY_CONTENT_LENGTH, WINHTTP_HEADER_NAME_BY_INDEX, length, &size, WINHTTP_NO_HEADER_INDEX));
@@ -183,12 +186,16 @@ bool get(const std::string& url, const Begin& begin, const Sink& sink, const std
     if (cancel) throw tools::Cancelled();
     long status = 0;
     curl.easy_getinfo(handle.get(), response_code, &status);
-    if (status >= 400) throw refused(status);
+    if (status >= 400) refused(status);
     if (result) throw no_connection(curl.easy_strerror(result));
     return true;
 }
 #endif
 
+}
+
+void download::file(const std::string& url, const Sink& sink, const std::atomic<bool>& cancel) {
+    get(url, [](std::uint64_t) { return true; }, sink, cancel);
 }
 
 const char* download::link(Edition edition) { return edition == Edition::italian ? F1_HD_ITALIAN_URL : F1_HD_ENGLISH_URL; }
@@ -206,24 +213,29 @@ void download::backgrounds(Edition edition, const fs::path& folder, const std::f
     std::unique_ptr<NewFile> file;
     std::string start;
     std::uint64_t done = 0, all = 0;
-    const bool complete = get(link(edition), [&](std::uint64_t size) {
-        all = size;
-        if (size <= format_size) throw wrong();
-        if (const auto present = fs::file_size(to, error); !error && present == size) return false;
-        const auto space = fs::space(folder, error);
-        if (!error && space.available < size)
-            throw std::runtime_error(tr("Nella cartella di installazione servono ", "The installation folder needs ") + std::to_string(size / 1000000 + 1) + tr(" MB liberi, ce ne sono ", " MB free, there are ") +
-                                     std::to_string(space.available / 1000000));
-        file = std::make_unique<NewFile>(to);
-        return true;
-    }, [&](const char* data, std::size_t size) {
-        if (start.size() < format_size) {
-            start.append(data, std::min(size, format_size - start.size()));
-            if (start != std::string(format, start.size())) throw wrong();
-        }
-        file->write(data, size);
-        report(done += size, all);
-    }, cancel);
+    bool complete = false;
+    try {
+        complete = get(link(edition), [&](std::uint64_t size) {
+            all = size;
+            if (size <= format_size) throw wrong();
+            if (const auto present = fs::file_size(to, error); !error && present == size) return false;
+            const auto space = fs::space(folder, error);
+            if (!error && space.available < size)
+                throw std::runtime_error(tr("Nella cartella di installazione servono ", "The installation folder needs ") + std::to_string(size / 1000000 + 1) + tr(" MB liberi, ce ne sono ", " MB free, there are ") +
+                                         std::to_string(space.available / 1000000));
+            file = std::make_unique<NewFile>(to);
+            return true;
+        }, [&](const char* data, std::size_t size) {
+            if (start.size() < format_size) {
+                start.append(data, std::min(size, format_size - start.size()));
+                if (start != std::string(format, start.size())) throw wrong();
+            }
+            file->write(data, size);
+            report(done += size, all);
+        }, cancel);
+    } catch (const Missing&) {
+        throw std::runtime_error(tr("La grafica HD non è più a questo indirizzo. Scaricala dalla pagina delle release e usa \"Scegli file\".", "The HD graphics are no longer at this address. Get them from the page of the releases and use \"Choose file\"."));
+    }
     if (!complete) return; // it was there
     if (done != all) throw wrong();
     file->finish();

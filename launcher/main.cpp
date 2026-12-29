@@ -4,6 +4,7 @@
 #include "command_line.hpp"
 #include "desktop.hpp"
 #include "download.hpp"
+#include "upscalers.hpp"
 #include "drawing.hpp"
 #include "edition.hpp"
 #include "editor_page.hpp"
@@ -51,7 +52,7 @@ bool is_folder(const fs::path& path) {
     return !path.empty() && fs::is_directory(path, error);
 }
 
-enum class Page { home, setup, browse, working, done, failed, licenses, editor, downloading };
+enum class Page { home, setup, browse, working, done, failed, licenses, editor, downloading, upscaling };
 
 struct Item {
     Box box;
@@ -118,6 +119,7 @@ private:
     std::string error_;
     bool has_music_ = false;
     std::atomic<std::uint64_t> received_{0}, expected_{0};
+    const upscalers::Upscaler* fetched_ = nullptr; // what is downloaded; null: the graphics
     float shown_progress_ = -1;
 
     void show(Page page);
@@ -140,6 +142,8 @@ private:
     void start_download();
     void finish_download();
     void draw_download(Canvas& canvas);
+    void start_upscaler(const upscalers::Upscaler& upscaler);
+    void draw_upscalers(Canvas& canvas);
     void play();
     void edit();
     void change_language();
@@ -304,6 +308,7 @@ void Launcher::start_download() {
     cancel_ = finished_ = false;
     error_.clear();
     received_ = expected_ = 0;
+    fetched_ = nullptr;
     show(Page::downloading);
     worker_ = std::thread([this, edition = edition_, folder = folder_.path] {
         try {
@@ -315,9 +320,27 @@ void Launcher::start_download() {
     });
 }
 
+// Into the installed game, which works the same without it.
+void Launcher::start_upscaler(const upscalers::Upscaler& upscaler) {
+    cancel_ = finished_ = false;
+    error_.clear();
+    received_ = expected_ = 0;
+    fetched_ = &upscaler;
+    show(Page::downloading);
+    worker_ = std::thread([this, &upscaler, game = installed_.parent_path()] {
+        try {
+            upscalers::install(upscaler, game, [this](std::uint64_t done, std::uint64_t all) { expected_ = all, received_ = done; }, cancel_);
+        } catch (const std::exception& e) {
+            error_ = e.what();
+        }
+        finished_ = true;
+    });
+}
+
 void Launcher::finish_download() {
     worker_.join();
     finished_ = false;
+    if (fetched_) return show(cancel_ || error_.empty() ? Page::upscaling : Page::failed);
     if (cancel_) return show(Page::setup);
     if (!error_.empty()) return show(Page::failed);
     downloaded_ = folder_.path / install::backgrounds_name;
@@ -397,6 +420,7 @@ void Launcher::change_language() {
 
 // Pages
 void Launcher::show(Page page) {
+    if (page == Page::home || page == Page::setup || page == Page::upscaling) fetched_ = nullptr;
     page_ = page;
     selected_ = -1;
     build_items();
@@ -410,11 +434,12 @@ void Launcher::build_items() {
     };
     switch (page_) {
     case Page::home:
-        row(196, tr("Gioca", "Play"), [this] { play(); }, true);
-        row(278, "Editor", [this] { edit(); });
-        row(360, tr("Reinstalla o aggiorna", "Reinstall or update"), [this] { show(Page::setup); });
-        row(442, tr("Apri la cartella del gioco", "Open the game's folder"), [this] { desktop::show_folder(installed_.parent_path()); });
-        row(524, tr("Esci", "Quit"), [this] { end_ = true; });
+        row(180, tr("Gioca", "Play"), [this] { play(); }, true);
+        row(254, "Editor", [this] { edit(); });
+        row(328, upscalers::all().size() > 1 ? tr("DLSS e FSR 4 (facoltativi)", "DLSS and FSR 4 (optional)") : tr("DLSS (facoltativo)", "DLSS (optional)"), [this] { show(Page::upscaling); });
+        row(402, tr("Reinstalla o aggiorna", "Reinstall or update"), [this] { show(Page::setup); });
+        row(476, tr("Apri la cartella del gioco", "Open the game's folder"), [this] { desktop::show_folder(installed_.parent_path()); });
+        row(550, tr("Esci", "Quit"), [this] { end_ = true; });
         break;
     case Page::setup: {
         items_.push_back({{740, 172, 160, 46}, tr("Scegli…", "Choose…"), [this] { ask(tr("Scegli il disco del gioco", "Choose the game's disc"), &disc_type, disc_, [this](const auto& path) { set_disc(path); }); }});
@@ -465,11 +490,25 @@ void Launcher::build_items() {
         row(502, tr("Chiudi", "Close"), [this] { end_ = true; });
         break;
     case Page::failed:
-        row(500, tr("Indietro", "Back"), [this] { show(Page::setup); }, true);
+        row(500, tr("Indietro", "Back"), [this] { show(fetched_ ? Page::upscaling : Page::setup); }, true);
         break;
     case Page::licenses:
         row(540, tr("Indietro", "Back"), [this] { show(Page::setup); }, true);
         break;
+    case Page::upscaling: {
+        float y = 150;
+        for (const auto& each : upscalers::all()) {
+            const bool there = upscalers::installed(each, installed_.parent_path());
+            items_.push_back({{740, y + 34, 160, 46}, there ? tr("Rimuovi", "Remove") : tr("Scarica", "Download"), [this, &each, there] {
+                if (!there) return start_upscaler(each);
+                upscalers::remove(each, installed_.parent_path());
+                show(Page::upscaling);
+            }, 19, !there});
+            y += 130;
+        }
+        items_.push_back({{60, 566, 160, 42}, tr("Indietro", "Back"), [this] { show(Page::home); }, 17});
+        break;
+    }
     case Page::editor: break; // draws its own
     }
     // To the other language, in that language.
@@ -549,11 +588,36 @@ void Launcher::draw_working(Canvas& canvas) {
     canvas.text(percent, 480 - Canvas::text_width(percent, 20) / 2, 502, 20, lilac);
 }
 
+void Launcher::draw_upscalers(Canvas& canvas) {
+    float y = 150;
+    for (const auto& each : upscalers::all()) {
+        const bool there = upscalers::installed(each, installed_.parent_path());
+        canvas.fill({40, y, 880, 114}, 0x211748, 0x181036, 14);
+        canvas.text(each.name, 60, y + 29, 24, white);
+        canvas.text(tr(each.cards_italian, each.cards_english), 60, y + 60, 16, lilac);
+        canvas.text(there ? std::string(tr("Installato", "Installed")) : tr("Non installato, circa ", "Not installed, about ") + std::to_string(each.size() / 1000000) + " MB", 60, y + 88, 15, there ? green : grey);
+        y += 130;
+    }
+    y += 16;
+    const char* lines[] = {tr("Per ora i file vengono solo installati: il gioco li userà nella vista 3D in una prossima versione.", "For now the files are only installed: the game will use them in the 3D view in a later version."),
+                           upscalers::all().size() > 1 ? tr("I file arrivano direttamente da NVIDIA e AMD, su GitHub.", "The files come directly from NVIDIA and AMD, on GitHub.") : tr("I file arrivano direttamente da NVIDIA, su GitHub.", "The files come directly from NVIDIA, on GitHub."),
+                           tr("Scaricandoli accetti la licenza del produttore, che trovi accanto ai file, nella cartella upscaling.", "By downloading them you accept their maker's license, which is next to the files, in the folder upscaling.")};
+    for (const auto* line : lines) {
+        canvas.text(line, 60, y, 16, line == lines[0] ? orange : grey);
+        y += 28;
+    }
+}
+
 void Launcher::draw_download(Canvas& canvas) {
     const auto centred = [&](const std::string& text, float y, float size, std::uint32_t colour) { canvas.text(text, 480 - Canvas::text_width(text, size) / 2, y, size, colour); };
     const std::uint64_t all = expected_, done = received_;
-    centred(edition_ == Edition::italian ? tr("Grafica in alta definizione per il gioco italiano", "High-definition graphics for the Italian game") : tr("Grafica in alta definizione per il gioco inglese", "High-definition graphics for the English game"), 230, 24, white);
-    centred(shorten(download::link(edition_), 16, 860), 270, 16, grey);
+    if (fetched_) {
+        centred(std::string(fetched_->maker) + " " + fetched_->name, 230, 24, white);
+        centred(shorten(fetched_->files[0].url, 16, 860), 270, 16, grey);
+    } else {
+        centred(edition_ == Edition::italian ? tr("Grafica in alta definizione per il gioco italiano", "High-definition graphics for the Italian game") : tr("Grafica in alta definizione per il gioco inglese", "High-definition graphics for the English game"), 230, 24, white);
+        centred(shorten(download::link(edition_), 16, 860), 270, 16, grey);
+    }
     const float part = all ? static_cast<float>(static_cast<double>(done) / static_cast<double>(all)) : 0;
     canvas.fill({120, 346, 720, 26}, 0x241c42, 0x1d1638, 13);
     if (all) canvas.fill({120, 346, std::max(26.f, 720 * part), 26}, 0xffb53c, 0xf08a00, 13);
@@ -580,7 +644,8 @@ void Launcher::draw() {
     canvas.fill({0, 106, width, 3}, orange, orange);
     canvas.text(game_name, 40, 40, 32, orange);
     canvas.text(F1_VERSION, 52 + Canvas::text_width(game_name, 32), 45, 16, grey);
-    const char* titles[] = {tr("Pronto a correre", "Ready to race"), tr("Installazione", "Installation"), message_.c_str(), tr("Installazione in corso", "Installing"), tr("Installazione completata", "Installation complete"), tr("Qualcosa è andato storto", "Something went wrong"), tr("Licenze", "Licences"), "", tr("Download della grafica HD", "Downloading the HD graphics")};
+    const char* titles[] = {tr("Pronto a correre", "Ready to race"), tr("Installazione", "Installation"), message_.c_str(), tr("Installazione in corso", "Installing"), tr("Installazione completata", "Installation complete"), tr("Qualcosa è andato storto", "Something went wrong"), tr("Licenze", "Licences"), "", fetched_ ? tr("Download in corso", "Downloading") : tr("Download della grafica HD", "Downloading the HD graphics"),
+                            tr("Ingrandimento con l'AI", "Enlarging with AI")};
     canvas.text(titles[static_cast<int>(page_)], 40, 84, 18, lilac);
 
     switch (page_) {
@@ -594,6 +659,7 @@ void Launcher::draw() {
     case Page::browse: draw_browser(canvas); break;
     case Page::working: draw_working(canvas); break;
     case Page::downloading: draw_download(canvas); break;
+    case Page::upscaling: draw_upscalers(canvas); break;
     case Page::done: {
         const std::string lines[] = {tr("Il gioco è installato e non ha più bisogno del disco.", "The game is installed and no longer needs the disc."), shorten(installed_.parent_path().u8string(), 17, 800),
                                      has_music_ ? tr("Le tracce audio del CD sono nella cartella music. Il gioco non le suona ancora.", "The audio tracks of the CD are in the folder music. The game does not play them yet.") : "",
@@ -697,8 +763,8 @@ void Launcher::pressed(desktop::Key key) {
     if (key == desktop::Key::escape) {
         if (page_ == Page::working || page_ == Page::downloading) cancel_ = true;
         else if (page_ == Page::browse) show(asked_);
-        else if (page_ == Page::setup ? !installed_.empty() : page_ == Page::done) show(Page::home);
-        else if (page_ != Page::setup && page_ != Page::home) show(Page::setup);
+        else if (page_ == Page::setup ? !installed_.empty() : page_ == Page::done || page_ == Page::upscaling) show(Page::home);
+        else if (page_ != Page::setup && page_ != Page::home) show(fetched_ ? Page::upscaling : Page::setup);
         return;
     }
     if (key != desktop::Key::down && key != desktop::Key::tab && key != desktop::Key::up) return;

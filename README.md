@@ -48,6 +48,15 @@ Each run of the *Native x64* workflow on GitHub keeps a launcher for Linux and o
 
 The launcher, its editor and the game's F10 menu speak Italian and English: Italian on an Italian system, otherwise English. The button at the top right of the launcher changes that, also for the installed game. The game itself keeps the language of its disc.
 
+### DLSS and FSR 4
+
+The page *DLSS and FSR 4* gets the makers' libraries for enlarging pictures with AI, if you want them. **For now it only installs them: the game does not use them yet.** They are meant for the 3D view of a later version.
+
+- **DLSS 4.5**, for NVIDIA GeForce RTX cards: on Windows and Linux, about 59 MB, from [NVIDIA/DLSS](https://github.com/NVIDIA/DLSS).
+- **FSR 4**, for AMD cards (FP8 on the RX 9000, INT8 on the RX 7000 and 6000): only on Windows, about 36 MB, from AMD's [FidelityFX SDK](https://github.com/GPUOpen-LibrariesAndSDKs/FidelityFX-SDK). AMD has no version for Linux.
+
+The files come directly from the makers, in a fixed version whose checksum the launcher knows, and go to `upscaling` in the game's folder with their license, which you accept by downloading them. *Remove* deletes them again. They are not part of this repository, of the launcher or of the releases.
+
 ### RecompLauncher and other launchers
 
 `recomplauncher.json` tells [RecompLauncher](https://github.com/elripalda/RecompLauncher) how to set up the game: the player chooses the CD image, and *Play* starts the game without our launcher's window. Everything stays in the folder that RecompLauncher gives. Our editor is still in our launcher, which RecompLauncher opens with *Skip Easy Setup*.
@@ -303,6 +312,7 @@ The code of this project is free software under the [GNU General Public License,
 The license does not cover:
 
 - **The game.** *F1 Manager Professional*, its program, graphics, sound and trademarks belong to their owners. Nothing here gives you rights to them, so do not share the installed game, or your ISO. The graphics in `f1-hd.dat` are made from those of the game and are not covered either.
+- **DLSS and FSR 4**, which the launcher can download. They belong to NVIDIA and AMD and have their own licenses.
 - **Third-party code**, which keeps its own licenses, listed below.
 
 ## Third-party code
