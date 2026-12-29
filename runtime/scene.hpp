@@ -60,6 +60,7 @@ void start(Files& files);
 // Before the game changes what the monitor shows: its view may be ready. Also
 // makes the game draw what is far away.
 void finish();
+unsigned drawn(); // how many pictures the game has begun to draw
 // The game's camera is to see this much from now on, width by height, or as
 // much as usual with 0. The game's own view gets narrow then, as its size
 // stays the same.

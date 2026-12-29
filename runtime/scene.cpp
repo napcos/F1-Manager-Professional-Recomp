@@ -436,6 +436,7 @@ void scene::start(Files& where) {
     }
 }
 
+unsigned scene::drawn() { return scene_number; }
 void scene::widen(float aspect) { wanted_aspect = aspect; }
 void scene::narrow() { set_aspect(0); }
 void scene::camera_chosen() { set_aspect(wanted_aspect); }

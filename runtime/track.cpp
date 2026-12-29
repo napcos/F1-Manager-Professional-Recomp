@@ -79,7 +79,8 @@ void follow(int step) {
     variables::set(car_shown_since, 0);
 }
 
-// Presses of the game's own buttons, which it shows left of its view. It needs a moment for each part.
+// Presses of the game's own buttons, which it shows left of its view. It looks at the mouse
+// once for each picture, so it needs some of them for each part.
 struct Step {
     enum { move, down, up } what;
     int x, y;
@@ -87,6 +88,7 @@ struct Step {
 };
 std::deque<Step> steps;
 Clock::time_point last_step;
+unsigned last_picture = 0;
 constexpr int nowhere_x = 320, nowhere_y = 326; // a place without buttons
 
 void press_game(int x, int y) {
@@ -98,10 +100,11 @@ void press_game(int x, int y) {
 }
 void run_steps() {
     const auto now = Clock::now();
-    while (!steps.empty() && now - last_step >= steps.front().after) {
+    const auto noticed = [&] { return scene::drawn() - last_picture >= 2 || now - last_step > milliseconds(700); };
+    while (!steps.empty() && now - last_step >= steps.front().after && (steps.front().after.count() == 0 || noticed())) {
         const auto step = steps.front();
         steps.pop_front();
-        last_step = now;
+        last_step = now, last_picture = scene::drawn();
         if (step.what == Step::move) input::move_mouse(step.x, step.y, game_width, game_height);
         else input::press_button(0, step.what == Step::down);
     }
