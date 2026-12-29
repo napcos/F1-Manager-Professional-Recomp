@@ -56,7 +56,6 @@ constexpr struct {
     int number, reason; // what the game has for it
     Text name;
 } failures[] = {{101, 2000, {"Guasto", "Technical"}}, {102, 3000, {"Errore", "Error"}}, {103, 1000, {"Squalifica", "Excluded"}}, {104, 0, {"Ritirato", "Retired"}}};
-constexpr int points_of_places[] = {10, 6, 4, 3, 2, 1};
 constexpr int first_start = 1950, last_start = 2100;
 }
 
@@ -141,6 +140,7 @@ std::uint32_t word(const Bytes& bytes, std::size_t at) {
 std::size_t place(int size, int number, int offset) { return static_cast<std::size_t>(size) * static_cast<std::size_t>(number) + static_cast<std::size_t>(offset); }
 }
 
+const char* const points_file = recomp::Points::for_new_games + 1; // in f1-data
 Editor::Editor(const std::filesystem::path& program)
     : files_(program), tables_{{{"DATA97_I/FAHRER.DAT", 568, Graphics::drivers, {}, {}},
                                 {"DATA97_I/INGS.DAT", 148, Graphics::engineers, {}, {}},
@@ -163,6 +163,13 @@ void Editor::load() {
         if (table.contents.size() != table.original.size()) throw std::runtime_error(std::string(tr("Il file ", "The file ")) + table.file + tr(" modificato è danneggiato", " that was changed is damaged"));
         table.changed = false;
     }
+    std::copy(std::begin(recomp::Points::original), std::end(recomp::Points::original), points_.begin());
+    if (files_.changed(points_file)) {
+        const auto contents = files_.read(points_file);
+        if (contents.size() != points_.size() * 4) throw std::runtime_error(std::string(tr("Il file ", "The file ")) + points_file + tr(" modificato è danneggiato", " that was changed is damaged"));
+        for (std::size_t i = 0; i < points_.size(); ++i) points_[i] = std::clamp(static_cast<int>(word(contents, i * 4)), 0, recomp::Points::most);
+    }
+    points_changed_ = false;
     graphics_.reset();
     liveries_.reset();
     changed_ = false;
@@ -182,10 +189,11 @@ const char* Editor::title(Section section) {
                                {"Sponsor", "Sponsors"}, {"Circuiti", "Circuits"},   {"Stagioni", "Seasons"}, {"Auto 3D", "3D cars"}, {"Sfondi", "Backgrounds"}};
     return titles[section].get();
 }
-int Editor::count(Section section) const { return section == backgrounds ? backgrounds_->count() : section == cars ? Liveries::count : tables_[section].count; }
+int Editor::count(Section section) const { return section == backgrounds ? backgrounds_->count() : section == cars ? Liveries::count : tables_[section].count + (section == seasons); } // the points of a race come last
 std::string Editor::name(Section section, int number) const {
     if (section == backgrounds) return backgrounds_->name(number);
     if (section == cars) return number < Liveries::teams ? name(teams, number) : tr("Altre: ", "Others: ") + std::string(colours[static_cast<std::size_t>(number - Liveries::teams)].get());
+    if (section == seasons && number == tables_[seasons].count) return tr("Assegnazione punti", "Points system");
     if (section == seasons) return tr("Stagione ", "Season ") + std::to_string(get(section, number, season::year));
     return text(section, number, section == teams ? team::name : 0, section == engines ? 32 : 40);
 }
@@ -323,11 +331,51 @@ void Editor::set_sponsor_offsets(int sponsor, const Graphics::Offsets& offsets) 
     for (int i = 0; i < Graphics::sponsor_offsets; ++i) set(sponsors, sponsor, sponsor_pictures + i * 4, static_cast<int>(offsets[static_cast<std::size_t>(i)]));
 }
 
+// Points of a race
+void Editor::set_points(const std::vector<int>& points) {
+    for (std::size_t i = 0; i < points_.size(); ++i) points_[i] = i < points.size() ? std::clamp(points[i], 0, recomp::Points::most) : 0;
+    points_changed_ = changed_ = true;
+}
+Group Editor::points_group() {
+    static const std::vector<std::pair<Text, std::vector<int>>> known{{{"1961-1990: 9, 6, 4, 3, 2, 1", "1961-1990: 9, 6, 4, 3, 2, 1"}, {9, 6, 4, 3, 2, 1}},
+        {{"1991-2002: 10, 6, 4, 3, 2, 1", "1991-2002: 10, 6, 4, 3, 2, 1"}, {10, 6, 4, 3, 2, 1}}, {{"2003-2009: 10, 8, 6, 5, 4…", "2003-2009: 10, 8, 6, 5, 4…"}, {10, 8, 6, 5, 4, 3, 2, 1}},
+        {{"Dal 2010: 25, 18, 15, 12…", "Since 2010: 25, 18, 15, 12…"}, {25, 18, 15, 12, 10, 8, 6, 4, 2, 1}}};
+    Field system{tr("Sistema", "System"), Field::Kind::choice};
+    for (std::size_t i = 0; i < known.size(); ++i) system.options.emplace_back(static_cast<int>(i + 1), known[i].first.get());
+    system.options.emplace_back(0, tr("Personalizzato", "Custom"));
+    system.number = [this] {
+        for (std::size_t i = 0; i < known.size(); ++i) {
+            auto points = known[i].second;
+            points.resize(points_.size());
+            if (std::equal(points.begin(), points.end(), points_.begin())) return static_cast<int>(i + 1);
+        }
+        return 0;
+    };
+    system.set_number = [this](int value) {
+        if (value > 0 && value <= static_cast<int>(known.size())) set_points(known[static_cast<std::size_t>(value - 1)].second);
+    };
+    Field scope{tr("Vale per", "Used for"), Field::Kind::text};
+    scope.text = [] { return std::string(tr("le gare delle nuove partite", "the races of new games")); };
+    Group group{tr("Punti per posto", "Points for each place"), {system, scope}};
+    for (int i = 0; i < recomp::Points::places; ++i) {
+        Field field{std::to_string(i + 1) + tr("° posto", ". place"), Field::Kind::number};
+        field.most = recomp::Points::most;
+        field.number = [=] { return points_[static_cast<std::size_t>(i)]; };
+        field.set_number = [=](int value) {
+            points_[static_cast<std::size_t>(i)] = std::clamp(value, 0, recomp::Points::most);
+            points_changed_ = changed_ = true;
+        };
+        group.fields.push_back(std::move(field));
+    }
+    return group;
+}
+
 // Seasons
-int Editor::start_year() const { return get(seasons, count(seasons) - 1, season::year) + 1; }
+int Editor::start_year() const { return get(seasons, tables_[seasons].count - 1, season::year) + 1; }
 void Editor::set_start_year(int year) {
     year = std::clamp(year, season::first_start, season::last_start);
-    for (int i = 0; i < count(seasons); ++i) set(seasons, i, season::year, year - count(seasons) + i);
+    const int all = tables_[seasons].count;
+    for (int i = 0; i < all; ++i) set(seasons, i, season::year, year - all + i);
 }
 std::string Editor::race_name(int season, int race) const { return text(seasons, season, season::first_race + race * season::race_size + season::country, 20); }
 
@@ -371,7 +419,7 @@ void Editor::set_result(int season, int driver, int race, int result) {
         if (failure.number == result) place = season::out, reason = failure.reason;
     set(seasons, season, at + season::places, place);
     set(seasons, season, at + season::reasons, reason);
-    set_driver_points(season, driver, race, place >= 1 && place <= static_cast<int>(std::size(season::points_of_places)) ? season::points_of_places[place - 1] : 0);
+    set_driver_points(season, driver, race, place >= 1 && place <= recomp::Points::places ? points_[static_cast<std::size_t>(place - 1)] : 0);
 }
 
 std::string Editor::best(int season, bool of_teams) const {
@@ -471,7 +519,7 @@ std::vector<Group> Editor::season_groups(int n) {
     Group results{tr("Piloti", "Drivers"), {choose_driver, name, text_field(tr("Sigla della squadra", "Team's abbreviation"), seasons, n, person + season::team, 4, 3), number_field(tr("Numero dell'auto", "Car number"), seasons, n, person + season::number, 1, 99)},
                   Group::Shape::races};
     Group points{tr("Punti piloti", "Driver points"), {choose_driver, shown(tr("Totale", "Total"), [=] { return std::to_string(driver_points(n, driver, -1)); }),
-                                                       shown("", [] { return std::string(tr("Punti dai risultati: 10, 6, 4, 3, 2, 1;", "Points from results: 10, 6, 4, 3, 2, 1;")); }),
+                                                       shown("", [] { return std::string(tr("I risultati danno i punti;", "Results give the points;")); }),
                                                        shown("", [] { return std::string(tr("qui puoi cambiarli.", "you can change them here.")); })}, Group::Shape::races};
     const int team = season_team_, company = season::first_team + team * season::team_size;
     Group constructors{tr("Squadre", "Teams"),
@@ -631,7 +679,9 @@ std::vector<Group> Editor::groups(Section section, int n) {
                 {tr("Ultimo podio", "Last podium"), std::move(podium)},
                 {tr("Descrizione", "Description"), std::move(notes), Group::Shape::lines}};
     }
-    case seasons: return season_groups(n);
+    case seasons:
+        if (n == tables_[seasons].count) return {points_group()};
+        return season_groups(n);
     case cars:
     case backgrounds: break;
     }
@@ -694,6 +744,13 @@ void Editor::save() {
         if (table.changed) files_.write(table.file, table.contents);
         table.changed = false;
     }
+    if (points_changed_) {
+        Bytes contents;
+        for (const int value : points_)
+            for (int i = 0; i < 4; ++i) contents.push_back(static_cast<std::uint8_t>(value >> 8 * i));
+        files_.write(points_file, contents);
+        points_changed_ = false;
+    }
     changed_ = false;
 }
 void Editor::discard() { load(); }
@@ -705,6 +762,7 @@ void Editor::restore(Section section, int n) {
         changed_ = true;
         return;
     }
+    if (section == seasons && n == tables_[seasons].count) return set_points({std::begin(recomp::Points::original), std::end(recomp::Points::original)});
     auto& table = tables_[section];
     // Who works where is a matter of several teams, so that stays.
     std::vector<std::pair<int, int>> kept;
@@ -727,7 +785,7 @@ void Editor::restore(Section section, int n) {
 
 void Editor::restore_all() {
     for (const auto& table : tables_) files_.restore(table.file);
-    for (const char* name : {"USER_I.RSC", "F1_I.RSC", "3D.RSC"}) files_.restore(name);
+    for (const char* name : {"USER_I.RSC", "F1_I.RSC", "3D.RSC", points_file}) files_.restore(name);
     LargePictures(files_.large_pictures()).remove_all();
     for (int i = 0; i < backgrounds_->count(); ++i) backgrounds_->restore(i);
     load();

@@ -10,6 +10,7 @@
 
 namespace {
 using recomp::History;
+using recomp::Points;
 Files* files;
 
 std::string read(const char* name) {
@@ -55,26 +56,41 @@ Years years_of_new_games() {
 }
 Years years_of_this_game() { return years(read(History::of_this_game)); }
 
-// The game keeps a copy, as its F10 saves do, so that later changes in the
-// editor do not touch it.
-void begin() {
-    const auto own = read(History::for_new_games);
-    files->remove(History::of_this_game); // only a copy; that of the disc stays
-    if (!own.empty()) write(History::of_this_game, own);
-}
+// What belongs to a game, where the editor puts it for new ones, and how it is
+// called beside the game's own saved games. Those, unlike the ones of F10, only
+// keep what was played since the start.
+constexpr struct {
+    const char *now, *for_new_games, *saved;
+} kept[] = {{History::of_this_game, History::for_new_games, "/SAVE/STAGIONI."}, {Points::of_this_game, Points::for_new_games, "/SAVE/PUNTI."}};
 
-// The game's own saved games, unlike those of F10, only keep what was played
-// since the start. Those from before have the seasons of the disc.
-std::string seasons_of(std::uint32_t saved_game) {
+void replace(const char* name, const std::string& contents) {
+    files->remove(name); // only a copy; what the disc has stays
+    if (!contents.empty()) write(name, contents);
+}
+// Copies, so that later changes in the editor do not touch the game.
+void begin() {
+    for (const auto& file : kept) replace(file.now, read(file.for_new_games));
+}
+std::string beside(const char* name, std::uint32_t saved_game) {
     auto number = std::to_string(saved_game);
     number.insert(0, number.size() < 3 ? 3 - number.size() : 0, '0');
-    return "/SAVE/STAGIONI." + number;
+    return name + number;
 }
-void save(std::uint32_t number) { write(seasons_of(number).c_str(), read(History::of_this_game)); }
+void save(std::uint32_t number) {
+    for (const auto& file : kept) replace(beside(file.saved, number).c_str(), read(file.now));
+}
+// Those from before this have what is on the disc.
 void load(std::uint32_t number) {
-    const auto own = read(seasons_of(number).c_str());
-    files->remove(History::of_this_game);
-    if (!own.empty()) write(History::of_this_game, own);
+    for (const auto& file : kept) replace(file.now, read(beside(file.saved, number).c_str()));
+}
+
+int points_of(std::uint32_t place) {
+    if (place >= Points::places) return 0;
+    const auto own = read(Points::of_this_game);
+    if (own.size() != Points::places * sizeof(std::int32_t)) return Points::original[place];
+    std::int32_t value;
+    std::memcpy(&value, &own[place * sizeof value], sizeof value);
+    return std::clamp<int>(value, 0, Points::most);
 }
 
 void name_last(char* text) {
@@ -107,6 +123,9 @@ void seasons::call(std::uint32_t number, Registers& r) {
         return ::save(r.eax);
     case load:
         return ::load(r.eax);
+    case points:
+        r.eax = static_cast<std::uint32_t>(points_of(r.eax / 4));
+        return;
     case name_last:
         return ::name_last(guest_pointer<char>(r.eax));
     }

@@ -3,6 +3,7 @@
 #include "game_files.hpp"
 #include "graphics.hpp"
 #include "liveries.hpp"
+#include "recomp/history.hpp"
 
 #include <array>
 #include <functional>
@@ -88,6 +89,8 @@ private:
     std::unique_ptr<Backgrounds> backgrounds_;
     std::array<Table, 7> tables_; // in the order of the sections
     bool changed_ = false;
+    std::array<int, recomp::Points::places> points_{}; // of a race, which is an entry of the seasons
+    bool points_changed_ = false;
     int race_ = 0, season_driver_ = 0, season_team_ = 0; // of a season, whose fields are shown
 
     void load();
@@ -113,6 +116,10 @@ private:
     void set_buildings(int team, int kind, int count);
     int top_speed(int engine) const;
     void set_top_speed(int engine, int speed);
+
+    // Points of a race, for each place
+    Group points_group();
+    void set_points(const std::vector<int>& points);
 
     // Seasons before the first one of the game
     std::vector<Group> season_groups(int season);

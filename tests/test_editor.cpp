@@ -208,7 +208,7 @@ void test_seasons(const fs::path& program) {
         auto all = group(1);
         field(all, what).set_number(number);
     };
-    check(game.count(Editor::seasons) == 2 && game.name(Editor::seasons, 1) == "Stagione 1996", "seasons");
+    check(game.count(Editor::seasons) == 3 && game.name(Editor::seasons, 1) == "Stagione 1996", "seasons");
     auto last = group(1);
     check(field(last, "Anno di partenza delle nuove partite").text() == "1997" && last.size() == 6, "the first year of the game");
     field(last, "Anno di partenza delle nuove partite").set_text("2026");
@@ -242,6 +242,27 @@ void test_seasons(const fs::path& program) {
     constexpr std::size_t record = 0x3348, driver = record + 0xc44 + 0x120;
     check(seasons.size() == 2 * record && word(seasons, 0) == 2024 && word(seasons, record) == 2025 && word(seasons, record + 4) == 17 && word(seasons, record + 0xc40) == 4, "seasons in the file");
     check(word(seasons, driver + 0x90 + 4) == -1 && word(seasons, driver + 0xd8 + 4) == 2000 && word(seasons, driver + 0x44) == 5, "a result in the file");
+
+    // Points of a race, after the seasons.
+    const auto points_file = file.parent_path() / "PUNTI.DAT";
+    auto points = game.groups(Editor::seasons, 2);
+    check(!fs::exists(points_file) && field(points, "Sistema").number() == 2 && field(points, "1° posto").number() == 10 && field(points, "7° posto").number() == 0, "the game's own points");
+    field(points, "Sistema").set_number(4);
+    check(field(points, "1° posto").number() == 25 && field(points, "10° posto").number() == 1, "points since 2010");
+    field(points, "10° posto").set_number(500);
+    check(field(points, "10° posto").number() == 99 && field(points, "Sistema").number() == 0, "points of one's own");
+    choose("Pilota", 0);
+    last = group(1);
+    last[3].fields[4].set_number(2);
+    check(last[4].fields[4].number() == 18, "a result with other points");
+    game.save();
+    const auto saved = editor::read_file(points_file);
+    check(saved.size() == 40 && word(saved, 0) == 25 && word(saved, 36) == 99, "points in the file");
+    Editor reopened(program);
+    auto again = reopened.groups(Editor::seasons, 2);
+    check(field(again, "10° posto").number() == 99, "points read again");
+    game.restore(Editor::seasons, 2);
+    check(field(points, "1° posto").number() == 10 && field(points, "10° posto").number() == 0, "the original points again");
     game.restore(Editor::seasons, 1);
     last = group(1);
     check(game.name(Editor::seasons, 1) == "Stagione 2025" && last[3].fields.size() == 4 + 2 && field(last[5].fields, "Totale").text() == "0", "a restored season keeps its year");

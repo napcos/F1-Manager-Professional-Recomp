@@ -12,11 +12,26 @@ loc_498C1,3,repne a32 scasw
 loc_4BCE0,3,repne a32 scasw
 loc_55D80,5,mov eax, [loc_28014C]|mov r9d, 0x108|CALL x86_int|mov eax, loc_1821AB ; a saved game keeps the seasons before its first one
 loc_5693C,3,mov eax, [ebp-0x28]|mov r9d, 0x109|CALL x86_int|mov eax, [ebp-0x28] ; and gets them back
+loc_58EB8,4,cmp dword [ebp-0x58], 9 ; points for up to ten drivers
+loc_58EEA,3,mov eax, [ebp-0x24]|imul eax, [eax*4+loc_18C280], 0x740|cmp dword [eax+loc_21188C], 0|jne loc_59005|mov eax, [ebp-0x24] ; but none for those who retired, who come last
+loc_58F15,6,PUSH32 eax|mov eax, edx|mov r9d, 0x10A|CALL x86_int|mov edx, eax|POP32 eax ; points of a place
+loc_58F41,6,PUSH32 eax|mov eax, edx|mov r9d, 0x10A|CALL x86_int|mov edx, eax|POP32 eax ; points of a place
+loc_58F82,6,PUSH32 eax|mov eax, edx|mov r9d, 0x10A|CALL x86_int|mov edx, eax|POP32 eax ; points of a place
+loc_58FB8,6,PUSH32 eax|mov eax, edx|mov r9d, 0x10A|CALL x86_int|mov edx, eax|POP32 eax ; points of a place
+loc_58FEE,6,PUSH32 eax|mov eax, edx|mov r9d, 0x10A|CALL x86_int|mov edx, eax|POP32 eax ; points of a place
 loc_5BC0F,10,PUSH32 eax|mov r9d, 0x104|CALL x86_int|mov [loc_1B498C], eax|POP32 eax ; a new game: its first year
 loc_5EE31,3,repne a32 scasw
 loc_62EF2,3,repne a32 scasw
 loc_6680F,3,repne a32 scasw
 loc_7250C,3,repne a32 scasw
+loc_9BDF1,7,cmp dword [eax+loc_2118B0], 10 ; the drivers' bonus for points: for as many places
+loc_9BE04,7,PUSH32 ecx|mov ecx, [eax+loc_21188C]|or ecx, [eax+loc_211AD8]|POP32 ecx ; and not for those who retired
+loc_9BE3C,7,PUSH32 ecx|mov ecx, eax|mov eax, edx|mov r9d, 0x10A|CALL x86_int|imul eax, ecx|POP32 ecx ; points of a place
+loc_9BE75,6,mov r9d, 0x10A|CALL x86_int ; points of a place
+loc_9BE85,7,cmp dword [eax+loc_2118B0], 10 ; the same for the second driver
+loc_9BE95,7,PUSH32 ecx|mov ecx, [eax+loc_21188C]|or ecx, [eax+loc_211AD8]|POP32 ecx ; and not for those who retired
+loc_9BEC7,7,PUSH32 ecx|mov ecx, eax|mov eax, edx|mov r9d, 0x10A|CALL x86_int|imul eax, ecx|POP32 ecx ; points of a place
+loc_9BEFD,6,mov r9d, 0x10A|CALL x86_int ; points of a place
 loc_9E454,5,PUSH32 ecx|mov ecx, eax|mov r9d, 0x103|CALL x86_int|lea eax, [eax+ecx-1]|POP32 ecx ; the last year of a new game, after so many seasons
 loc_EC6DB,5,mov eax, loc_185E4B|mov r9d, 0x107|CALL x86_int ; the text names the season before the first one
 loc_ECB72,1,PUSH32 eax|mov eax, [ebp-8]|imul edx, [eax+0x40], 0x4bc|mov eax, loc_21ED4C|add eax, edx|add eax, 4|PUSH32 eax ; "%s have a fuel contract with %s." lacked the team

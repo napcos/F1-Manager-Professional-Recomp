@@ -12,4 +12,13 @@ struct History {
     static constexpr const char* of_this_game = "/SAVE/HISTORY.DAT";
     static constexpr const char* for_new_games = "/STORICO/HISTORY.DAT";
 };
+
+// What a race gives to the first ten drivers, as 32-bit numbers. The disc has
+// no such file: without one it is what the game itself gives.
+struct Points {
+    static constexpr int places = 10, most = 99;
+    static constexpr int original[places] = {10, 6, 4, 3, 2, 1};
+    static constexpr const char* of_this_game = "/SAVE/PUNTI.DAT";
+    static constexpr const char* for_new_games = "/STORICO/PUNTI.DAT";
+};
 }
