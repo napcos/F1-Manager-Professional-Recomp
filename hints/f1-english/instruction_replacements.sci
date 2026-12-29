@@ -12,6 +12,12 @@ loc_5EC43,3,repne a32 scasw
 loc_62D04,3,repne a32 scasw
 loc_66621,3,repne a32 scasw
 loc_7231E,3,repne a32 scasw
+loc_EC984,1,PUSH32 eax|mov eax, [ebp-8]|imul edx, [eax+0x40], 0x4bc|mov eax, loc_21E3DC|add eax, edx|add eax, 4|PUSH32 eax ; "%s have a fuel contract with %s." lacked the team
+loc_EC994,3,add r11d, 16 ; and the team
+loc_F3405,3,add r11d, 12 ; news: keep the name of the town, which the next line of the text needs
+loc_F3419,3,add r11d, 12 ; news: the name of the town as well
+loc_F4416,3,add r11d, 12 ; news: keep the name of the town, which the next line of the text needs
+loc_F442A,3,add r11d, 12 ; news: the name of the town as well
 loc_1056EF,3,repne a32 scasw
 loc_13452C,2,fpatan
 loc_1374CF,2,ftst
