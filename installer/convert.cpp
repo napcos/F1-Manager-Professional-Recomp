@@ -1,8 +1,10 @@
 #include "convert.hpp"
+#include "corrections.hpp"
 #include "tools.hpp"
 
 #include <fstream>
 #include <future>
+#include <sstream>
 #include <stdexcept>
 
 namespace fs = std::filesystem;
@@ -23,19 +25,37 @@ recomp::Bytes convert(const recomp::Bytes& program, const TextFiles& hints, cons
     const auto from = work / "sr", to = work / "nasm";
     fs::create_directory(from);
     fs::create_directory(to);
-    write(from, hints);
+    auto files = hints;
+    Corrections corrections(files["corrections.sci"]);
+    files.erase("corrections.sci");
+    auto& aliases = files["global_aliases.sci"];
+    if (!aliases.empty() && aliases.back() != '\n') aliases += '\n';
+    aliases += corrections.aliases(aliases);
+    write(from, files);
     write(from / "program.exe", program.data(), program.size());
     tools::run("sr", {"program.exe", "program.asm"}, from, cancel);
 
     write(to, includes);
-    fs::copy_file(from / "program.asm", to / "program.asm");
     for (const auto& entry : fs::directory_iterator(from)) {
         if (entry.path().extension() != ".inc") continue;
         std::ifstream in(entry.path());
-        std::ofstream out(to / entry.path().filename());
+        std::ostringstream out;
         near_jumps(in, out);
-        if (in.bad() || !out.flush()) throw std::runtime_error("Cannot write to the temporary folder. Is the disk full?");
+        if (in.bad()) throw std::runtime_error("Cannot read from the temporary folder");
+        const auto part = corrections.apply(out.str());
+        write(to / entry.path().filename(), part.data(), part.size());
     }
+
+    // The corrections come first, because their sizes are needed in the code.
+    std::ifstream in(from / "program.asm");
+    std::string program_file{std::istreambuf_iterator<char>(in), {}};
+    const std::string last_include = "%include \"macros.inc\"\n";
+    const auto start = program_file.find(last_include);
+    if (start == std::string::npos) throw std::runtime_error("Unexpected output of SR");
+    const auto section = corrections.section();
+    if (!section.empty())
+        program_file.insert(start + last_include.size(), "section corrections progbits alloc exec nowrite align=16\n" + section);
+    write(to / "program.asm", program_file.data(), program_file.size());
     // The code is the same for Linux and Windows, so ELF does for both.
     tools::run("nasm", {"-felf64", "-O1", "-w+orphan-labels", "-w-number-overflow", "program.asm", "-o", "program.o"}, to, cancel);
     return recomp::read_file(to / "program.o");

@@ -53,9 +53,10 @@ struct Area {
 }
 
 GameImage link(const std::vector<Bytes>& objects) {
-    Area areas[] = {{"cseg01", 0x1010000, 0x1010000, 0x12f0000}, // code
+    Area areas[] = {{"cseg01", 0x1010000, 0x1010000, GameImage::corrections}, // code
+                    {"corrections", GameImage::corrections, GameImage::corrections, GameImage::entries},
                     {"cseg02", 0x12f0000, 0x12f0000, 0x1300000},
-                    {"dseg03", 0x1300000, 0x1300000, 0x1480000}, // data of the game, with the stack at the end
+                    {"dseg03", GameImage::data, GameImage::data, 0x1480000}, // data of the game, with the stack at the end
                     {"dseg02", 0x1480000, 0x1480000, GameImage::end}}; // data of the drivers
     GameImage image;
     for (const auto& object : objects) {

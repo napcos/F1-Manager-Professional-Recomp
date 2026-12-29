@@ -44,7 +44,12 @@ int main(int argc, char** argv) {
             DiscSource disc(argv[1]);
             const auto runtime = recomp::read_file(argv[2]);
             const std::atomic<bool> cancel{false};
-            install::write_program(disc, runtime.data(), runtime.size(), argv[3], [](auto) {}, cancel);
+            if (!install::write_program(disc, runtime.data(), runtime.size(), argv[3], [](auto) {}, cancel)) {
+                std::fprintf(stderr, "The code of the game moved, so games saved with F10 in earlier versions no longer load.\n"
+                                     "Put changes to it into corrections.sci, not into the other files in \"hints\".\n");
+                fs::remove(argv[3]);
+                return 1;
+            }
         } else {
             std::fprintf(stderr, "Usage: convert-game <iso or cue> <runtime> <program>\n"
                                  "       convert-game --image <exe> <hints folder> <image>\n");

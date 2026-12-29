@@ -1,4 +1,5 @@
 #include "interrupts.hpp"
+#include "entries.hpp"
 #include "state.hpp"
 
 #include <algorithm>
@@ -19,7 +20,6 @@ extern "C" {
 void SR_CheckTimer();
 void interrupt_check_idle();     // returns at once
 void interrupt_check_pending();  // calls next_interrupt and the handlers
-void guest_default_interrupt();
 extern std::atomic<void (*)()> interrupt_check;
 std::uint32_t X86_InterruptFlag = 1;
 }
@@ -78,7 +78,7 @@ void interrupts::before_each(void (*work)()) { work_before = work; }
 void interrupts::add_source(bool (*source)(Call&)) { sources.push_back(source); }
 
 void interrupts::start() {
-    for (auto& v : vectors) v = guest_address(reinterpret_cast<const void*>(&guest_default_interrupt));
+    for (auto& v : vectors) v = entries::default_interrupt();
     next_tick = Clock::now() + period();
     // Converted code only looks at one pointer. This thread redirects it from
     // time to time, so that the clock is not read on every backward jump.

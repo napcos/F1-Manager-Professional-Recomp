@@ -20,7 +20,7 @@ int main(int argc, char** argv) {
     GuestStack stack{image.symbol("stack_start")};
     const auto top = stack.esp;
     const auto result = guest_call(&stack, image.symbol("fixture_entry"), 0, 0);
-    if (result != 29 * 3 + 15 || stack.esp != top) {
+    if (result != 29 * 3 + 21 || stack.esp != top) {
         std::cerr << "Got " << result << ", stack moved by " << static_cast<std::int32_t>(stack.esp - top) << "\n";
         return 1;
     }

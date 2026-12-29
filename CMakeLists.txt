@@ -45,7 +45,7 @@ include(cmake/BuildTools.cmake)
 set(sr_asm third_party/sr/x64-support)
 find_package(Threads REQUIRED)
 add_library(guest_entry OBJECT runtime/entry.asm runtime/interrupts.cpp)
-target_include_directories(guest_entry PRIVATE ${sr_asm})
+target_include_directories(guest_entry PRIVATE include ${sr_asm})
 target_compile_features(guest_entry PRIVATE cxx_std_17)
 add_library(guest_link INTERFACE)
 target_include_directories(guest_link INTERFACE include runtime)
@@ -71,8 +71,8 @@ else()
     target_compile_options(guest_entry PRIVATE $<$<COMPILE_LANGUAGE:CXX>:-fno-pie;-Wall;-Wextra>)
     target_compile_options(guest_link INTERFACE $<$<COMPILE_LANGUAGE:CXX>:-fno-pie>)
     target_link_options(guest_link INTERFACE -no-pie)
-    # Changing these numbers makes existing saved games unusable. Not done on
-    # Windows, which refuses programs with gaps between sections.
+    # Changing these numbers makes existing saved games unusable. Windows
+    # refuses programs with gaps between sections; see runtime/entries.hpp.
     target_link_options(guest_link INTERFACE -Wl,--section-start=gentry=0x1000000
         -Wl,--section-start=gspace=0x1010000)
 endif()
@@ -146,6 +146,10 @@ if(BUILD_TESTING)
         add_test(NAME ${test}-tests COMMAND ${test}-tests)
     endforeach()
 
+    add_executable(hints-tests tests/test_hints.cpp)
+    target_link_libraries(hints-tests PRIVATE recomp_le)
+    add_test(NAME hints-tests COMMAND hints-tests "${PROJECT_SOURCE_DIR}/hints")
+
     add_executable(memory-tests tests/test_memory.cpp runtime/memory.cpp)
     target_link_libraries(memory-tests PRIVATE guest_link)
     add_test(NAME memory-tests COMMAND memory-tests)
@@ -199,7 +203,7 @@ if(BUILD_TESTING)
     set(hints "${PROJECT_SOURCE_DIR}/tests/sr_fixture")
     set(image "${CMAKE_CURRENT_BINARY_DIR}/fixture.image")
     add_custom_command(OUTPUT "${image}" COMMAND convert-game --image "${fixture}" "${hints}" "${image}"
-        DEPENDS convert-game "${fixture}" "${hints}/global_aliases.sci" VERBATIM)
+        DEPENDS convert-game "${fixture}" "${hints}/global_aliases.sci" "${hints}/corrections.sci" VERBATIM)
     add_custom_target(fixture-image ALL DEPENDS "${image}")
     add_executable(sr-tests tests/test_sr.cpp)
     target_link_libraries(sr-tests PRIVATE guest_code)

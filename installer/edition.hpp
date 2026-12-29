@@ -1,5 +1,6 @@
 #pragma once
 #include "disc_source.hpp"
+#include "recomp/game_image.hpp"
 
 #include <cstdint>
 #include <vector>
@@ -18,3 +19,7 @@ struct Game { // what the conversion needs from the disc
 Game recognize(DiscSource& disc);
 
 const char* hints_of(Edition edition); // the folder in "hints"
+
+// Whether the converted game has everything where versions since 0.9.1 have it,
+// so that games saved with F10 in one of them still load.
+bool keeps_saved_games(Edition edition, const recomp::GameImage& image);

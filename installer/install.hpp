@@ -40,8 +40,9 @@ bool is_current(const std::filesystem::path& folder, const std::filesystem::path
 
 void check_backgrounds(const std::filesystem::path& file);
 
-// Writes the program with the game inside.
-void write_program(DiscSource& disc, const std::uint8_t* runtime, std::uint64_t runtime_size, const std::filesystem::path& to,
+// Writes the program with the game inside. Returns whether games saved in
+// earlier versions still fit.
+bool write_program(DiscSource& disc, const std::uint8_t* runtime, std::uint64_t runtime_size, const std::filesystem::path& to,
                    const std::function<void(Progress)>& report, const std::atomic<bool>& cancel);
 
 // Everything. An older version of the game stays as it was until the new one
