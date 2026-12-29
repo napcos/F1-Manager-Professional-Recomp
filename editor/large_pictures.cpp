@@ -96,6 +96,12 @@ std::optional<Picture> LargePictures::find_in(const fs::path& path, const std::u
     return {};
 }
 
+bool LargePictures::has(const std::string& owner) const {
+    if (const auto found = waiting_.find(owner); found != waiting_.end()) return !found->second.empty();
+    std::error_code error;
+    return fs::exists(file(owner), error);
+}
+
 void LargePictures::save() {
     for (const auto& [owner, entries] : waiting_) {
         if (entries.empty()) {

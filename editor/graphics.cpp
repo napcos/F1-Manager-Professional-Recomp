@@ -56,6 +56,10 @@ constexpr Sticker stickers[] = {
     {{{5, 20}, {287, 14}, {310, 74}, {15, 78}}, 100},
 };
 static_assert(std::size(stickers) == Graphics::sponsor_offsets - flat_sponsors);
+// Many sponsors of the disc have two logos, a square and a wide one. These are
+// the pictures of the 60 where nearly all of them show the square one.
+constexpr std::size_t square_places[] = {8, 9, 13, 20, 22, 23, 24, 34, 38, 39, 47, 50};
+bool is_wide_place(std::size_t sticker) { return std::find(std::begin(square_places), std::end(square_places), sticker + flat_sponsors) == std::end(square_places); }
 
 [[noreturn]] void unknown() { throw std::runtime_error(tr("I file grafici del gioco non sono quelli che conosco", "The game's graphics files are not those I know")); }
 
@@ -357,10 +361,10 @@ namespace {
 std::string owned_by(const char* kind, int number) { return kind + ("-" + std::to_string(number)); }
 }
 std::string Graphics::sponsor_owner(int number) { return owned_by("sponsor", number); }
-std::string Graphics::car_sponsor_owner(int number) { return owned_by("sponsor-auto", number); }
+std::string Graphics::wide_sponsor_owner(int number) { return owned_by("sponsor-largo", number); }
 void Graphics::restore_sponsor(int number) {
     large_.remove(sponsor_owner(number));
-    large_.remove(car_sponsor_owner(number));
+    large_.remove(wide_sponsor_owner(number));
 }
 Picture Graphics::driver(int number) const { return show(owned_by("pilota", number), driver_places(number)[0]); }
 Picture Graphics::engineer(int number) const { return show(owned_by("ingegnere", number), engineer_places(number)[0]); }
@@ -618,12 +622,12 @@ Picture Graphics::sticker(const Offsets& offsets, int number) const {
     return out;
 }
 
-Picture Graphics::sponsor_on_car(int number, const Offsets& offsets) const {
+Picture Graphics::wide_sponsor(int number, const Offsets& offsets) const {
     constexpr std::size_t straight = 44; // on the helmet, almost from the front
     Header h;
     std::vector<std::uint8_t> numbers;
     for (const int value : unpack(main_, offsets.at(straight), h)) numbers.push_back(static_cast<std::uint8_t>(std::max(value, 0)));
-    for (const auto& owner : {car_sponsor_owner(number), sponsor_owner(number)})
+    for (const auto& owner : {wide_sponsor_owner(number), sponsor_owner(number)})
         if (auto own = large_.find(owner, numbers.data(), static_cast<int>(h.width), static_cast<int>(h.height))) return trimmed(*own);
     return trimmed(sticker(offsets, static_cast<int>(straight) - flat_sponsors));
 }
@@ -668,17 +672,17 @@ void Graphics::set_sponsor(int number, Offsets& offsets, const Picture& picture)
         main_.insert(main_.end(), numbers.begin(), numbers.end());
         offsets.at(kind) = at;
     }
-    add_stickers(offsets, logo, large_ones);
+    // A wide one that the player has chosen stays.
+    add_stickers(offsets, logo, true, !large_.has(wide_sponsor_owner(number)), large_ones);
     large_.set(sponsor_owner(number), std::move(large_ones));
-    large_.remove(car_sponsor_owner(number));
 }
-void Graphics::set_sponsor_on_car(int number, Offsets& offsets, const Picture& picture) {
+void Graphics::set_wide_sponsor(int number, Offsets& offsets, const Picture& picture) {
     Entries large_ones;
-    add_stickers(offsets, trimmed(without_background(picture)), large_ones);
-    large_.set(car_sponsor_owner(number), std::move(large_ones));
+    add_stickers(offsets, trimmed(without_background(picture)), false, true, large_ones);
+    large_.set(wide_sponsor_owner(number), std::move(large_ones));
 }
 
-void Graphics::add_stickers(Offsets& offsets, const Picture& logo, Entries& large_ones) {
+void Graphics::add_stickers(Offsets& offsets, const Picture& logo, bool square_ones, bool wide_ones, Entries& large_ones) {
     // Large enough for all of them, and no larger, so that few samples do.
     double w, h;
     const auto source_for = [&](double most) {
@@ -687,6 +691,7 @@ void Graphics::add_stickers(Offsets& offsets, const Picture& logo, Entries& larg
     };
     const auto source = source_for(160), large_source = source_for(160 * large);
     for (std::size_t i = 0; i < std::size(stickers); ++i) {
+        if (!(is_wide_place(i) ? wide_ones : square_ones)) continue;
         const auto& s = stickers[i];
         const auto size = header(main_, all_sponsors_[flat_sponsors + i]);
         const int width = static_cast<int>(size.width), height = static_cast<int>(size.height);

@@ -46,9 +46,9 @@ public:
     using Offsets = std::vector<std::uint32_t>;
     Picture sponsor(int number, const Offsets& offsets) const;
     void set_sponsor(int number, Offsets& offsets, const Picture& picture);
-    // Only those on the car, its driver and the helmet.
-    Picture sponsor_on_car(int number, const Offsets& offsets) const;
-    void set_sponsor_on_car(int number, Offsets& offsets, const Picture& picture);
+    // Another one for the wide places on the car, its driver and the helmet.
+    Picture wide_sponsor(int number, const Offsets& offsets) const;
+    void set_wide_sponsor(int number, Offsets& offsets, const Picture& picture);
     // What the stickers on the car look like, for the tests.
     Picture sticker(const Offsets& offsets, int number) const;
 
@@ -117,8 +117,8 @@ private:
     std::vector<std::uint8_t> numbers_at(const MainPlace& place) const; // 0: nothing, if packed
     void restore(const MainPlaces& places);
     static std::string sponsor_owner(int number);
-    static std::string car_sponsor_owner(int number);
-    void add_stickers(Offsets& offsets, const Picture& logo, Entries& large);
+    static std::string wide_sponsor_owner(int number);
+    void add_stickers(Offsets& offsets, const Picture& logo, bool square_ones, bool wide_ones, Entries& large);
     std::vector<std::uint8_t> frame_around_logo(std::size_t which) const; // of framed_logo_places
 };
 }
