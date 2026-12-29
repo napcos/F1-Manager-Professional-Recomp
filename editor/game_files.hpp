@@ -20,6 +20,10 @@ public:
     // Throws a message for the user, in Italian, when there is no game.
     explicit GameFiles(const std::filesystem::path& program);
 
+    // Changes to this one go to another place, from where a new game takes
+    // them: in its own, the running game has a copy.
+    static constexpr const char* history = "SAVE/HISTORY.DAT";
+
     Bytes read(const std::string& name);     // as the game sees it
     Bytes original(const std::string& name); // from the disc
     Bytes original(const std::string& name, std::uint32_t offset, std::uint32_t size);

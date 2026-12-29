@@ -1,0 +1,15 @@
+#pragma once
+#include <cstddef>
+
+namespace recomp {
+// The results of the seasons before the game starts: one record for each, in
+// order, which begins with the year. The editor writes them and the runtime
+// takes the first year of the game from them.
+struct History {
+    static constexpr std::size_t season = 0x3348;
+    static constexpr int first_year = 1900, last_year = 2198;
+    // In f1-data, or on the disc.
+    static constexpr const char* of_this_game = "/SAVE/HISTORY.DAT";
+    static constexpr const char* for_new_games = "/STORICO/HISTORY.DAT";
+};
+}

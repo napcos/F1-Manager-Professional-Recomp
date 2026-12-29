@@ -1,3 +1,5 @@
+loc_105DC,10,PUSH32 eax|mov r9d, 0x103|CALL x86_int|mov [loc_1B401C], eax|POP32 eax ; the year when the program starts: that of a new game
+loc_10E5D,3,mov r9d, 0x103|CALL x86_int|imul edx, [ebp-4], 0x1fc|mov [edx+loc_199D58+0x28], eax|mov eax, [ebp-4] ; the races of a new game are in its first year, or it runs the seasons since 1997
 loc_134E5,2,repne a32 scasd
 loc_14F24,4,mov bx, 0 ; selector
 loc_14FF6,1,RET ; interrupt handlers are called as plain functions
@@ -8,16 +10,26 @@ loc_2A069,3,repne a32 scasw
 loc_40968,3,repne a32 scasw
 loc_496D3,3,repne a32 scasw
 loc_4BAF2,3,repne a32 scasw
+loc_55B92,5,mov eax, [loc_27F7DC]|mov r9d, 0x108|CALL x86_int|mov eax, loc_1820E7 ; a saved game keeps the seasons before its first one
+loc_5674E,3,mov eax, [ebp-0x28]|mov r9d, 0x109|CALL x86_int|mov eax, [ebp-0x28] ; and gets them back
+loc_5BA21,10,PUSH32 eax|mov r9d, 0x104|CALL x86_int|mov [loc_1B401C], eax|POP32 eax ; a new game: its first year
 loc_5EC43,3,repne a32 scasw
 loc_62D04,3,repne a32 scasw
 loc_66621,3,repne a32 scasw
 loc_7231E,3,repne a32 scasw
+loc_9E266,5,PUSH32 ecx|mov ecx, eax|mov r9d, 0x103|CALL x86_int|lea eax, [eax+ecx-1]|POP32 ecx ; the last year of a new game, after so many seasons
+loc_EC4ED,5,mov eax, loc_185A08|mov r9d, 0x107|CALL x86_int ; the text names the season before the first one
 loc_EC984,1,PUSH32 eax|mov eax, [ebp-8]|imul edx, [eax+0x40], 0x4bc|mov eax, loc_21E3DC|add eax, edx|add eax, 4|PUSH32 eax ; "%s have a fuel contract with %s." lacked the team
 loc_EC994,3,add r11d, 16 ; and the team
 loc_F3405,3,add r11d, 12 ; news: keep the name of the town, which the next line of the text needs
 loc_F3419,3,add r11d, 12 ; news: the name of the town as well
 loc_F4416,3,add r11d, 12 ; news: keep the name of the town, which the next line of the text needs
 loc_F442A,3,add r11d, 12 ; news: the name of the town as well
+loc_F7B9D,7,PUSH32 eax|mov r9d, 0x105|CALL x86_int|cmp [ebp-8], eax|POP32 eax ; statistics: which of the two files has a season
+loc_F7BD2,3,test eax, eax|mov eax, [ebp-0x14]|jnz history_1|mov edx, [ebp-8]|mov [eax], edx|mov dword [eax+4], 0|mov dword [eax+0xc40], 0|mov dword [eax+0x2e04], 0|history_1: ; the file ends without that season: show an empty one
+loc_F7C1D,3,test eax, eax|mov eax, [ebp-0x14]|jnz history_2|mov edx, [ebp-8]|mov [eax], edx|mov dword [eax+4], 0|mov dword [eax+0xc40], 0|mov dword [eax+0x2e04], 0|history_2: ; the same for the other file
+loc_F9511,10,PUSH32 eax|mov r9d, 0x106|CALL x86_int|cmp [loc_18F55C], eax|POP32 eax ; statistics: the first season
+loc_F9673,10,PUSH32 eax|mov r9d, 0x106|CALL x86_int|cmp [loc_18F55C], eax|POP32 eax ; statistics: the first season
 loc_1056EF,3,repne a32 scasw
 loc_13452C,2,fpatan
 loc_1374CF,2,ftst

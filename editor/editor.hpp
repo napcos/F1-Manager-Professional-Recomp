@@ -39,7 +39,8 @@ struct Field {
 struct Group {
     std::string name;
     std::vector<Field> fields;
-    enum class Shape { columns, lines, table } shape = Shape::columns; // two columns, or one with long texts
+    // Two columns, one with long texts, or four for the races of a season, below two rows of two.
+    enum class Shape { columns, lines, table, races } shape = Shape::columns;
     std::vector<std::string> across{}, down{};                         // of a table
 };
 // The picture of an entry.
@@ -54,8 +55,8 @@ struct Image {
 
 class Editor {
 public:
-    enum Section { drivers, engineers, teams, engines, sponsors, circuits, cars, backgrounds };
-    static constexpr int sections = 8;
+    enum Section { drivers, engineers, teams, engines, sponsors, circuits, seasons, cars, backgrounds };
+    static constexpr int sections = 9;
 
     // Throws a message for the user when there is no game that it knows.
     explicit Editor(const std::filesystem::path& program);
@@ -85,8 +86,9 @@ private:
     std::unique_ptr<Graphics> graphics_; // null until needed: they are large
     std::unique_ptr<Liveries> liveries_; // the same
     std::unique_ptr<Backgrounds> backgrounds_;
-    std::array<Table, 6> tables_; // in the order of the sections
+    std::array<Table, 7> tables_; // in the order of the sections
     bool changed_ = false;
+    int race_ = 0, season_driver_ = 0, season_team_ = 0; // of a season, whose fields are shown
 
     void load();
     Graphics& graphics();
@@ -111,6 +113,23 @@ private:
     void set_buildings(int team, int kind, int count);
     int top_speed(int engine) const;
     void set_top_speed(int engine, int speed);
+
+    // Seasons before the first one of the game
+    std::vector<Group> season_groups(int season);
+    int start_year() const;
+    void set_start_year(int year);
+    std::string race_name(int season, int race) const;
+    // A race's points, race -1 being the sum of all, which follows.
+    int driver_points(int season, int driver, int race) const;
+    void set_driver_points(int season, int driver, int race, int points);
+    int team_points(int season, int team, int race) const;
+    void set_team_points(int season, int team, int race, int points);
+    int result(int season, int driver, int race) const;
+    void set_result(int season, int driver, int race, int result);
+    int team_of_driver(int season, int driver) const; // -1: not known
+    std::string best(int season, bool teams) const;
+    void set_season_count(int season, int offset, int count);
+
     Graphics::Offsets sponsor_offsets(int sponsor) const;
     void set_sponsor_offsets(int sponsor, const Graphics::Offsets& offsets);
 };

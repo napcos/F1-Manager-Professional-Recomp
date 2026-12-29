@@ -1,6 +1,7 @@
 #include "game_files.hpp"
 
 #include "recomp/attachment.hpp"
+#include "recomp/history.hpp"
 #include "recomp/language.hpp"
 
 #include <iterator>
@@ -44,7 +45,10 @@ std::string GameFiles::own_name(std::string name) const {
             if (const auto at = name.find(mark); at != std::string::npos) name[at + 1] = 'E';
     return name;
 }
-fs::path GameFiles::place(const std::string& name) const { return data_ / recomp::Disc::normalize(own_name(name)); }
+fs::path GameFiles::place(const std::string& name) const {
+    if (name == history) return data_ / fs::path(recomp::History::for_new_games).relative_path();
+    return data_ / recomp::Disc::normalize(own_name(name));
+}
 
 Bytes GameFiles::original(const std::string& name) {
     const auto* file = disc_->find(own_name(name));

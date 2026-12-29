@@ -28,7 +28,7 @@ The converted game starts, plays its films with sound and plays a whole race wee
 | Menu with screen settings and saved games (F10) | Working, also during a race weekend and in the 3D view |
 | Launcher | Working on Linux, and on Windows under Wine |
 | 3D view in the size of the window, with high-definition textures | Working, needs Vulkan |
-| Editor for people, teams, engines, sponsors, circuits, liveries and backgrounds | Working |
+| Editor for people, teams, engines, sponsors, circuits, past seasons, liveries and backgrounds | Working |
 | Music | To do. It is on audio tracks of the CD, which an ISO file cannot hold; the launcher copies them from a BIN/CUE image |
 
 ## Launcher
@@ -95,6 +95,7 @@ Saves and settings are in `f1-data/menu` next to the program. A save holds the m
 | **Engines** | Photo and logo, name, top speed, power, reliability, price and technical data. The top speed changes the whole curve of the engine. Some engines share a maker and its logo; the page says which |
 | **Sponsors** | Name and logo, which also goes on the car, the helmet and the clothes; a second, wide logo is optional and goes to the wide places, as with many sponsors of the game. White around a logo is left out, also when the picture has no transparency |
 | **Circuits** | Country, description and the podium of the year before. The game finds its races by the names of the circuits, so those cannot change |
+| **Seasons** | The first year of new games, and the statistics of the two seasons before it: races, pole positions, fastest laps, results and points. Points follow from the results and can be changed. The rank of a team in the last season is on its own page |
 | **3D cars** | The livery of the cars on the track: one for each of the twelve teams, and sixteen for teams without their own, by their colour. Drag the car to turn it |
 | **Backgrounds** | The [high-definition backgrounds](#high-definition-graphics), each with a picture of your own |
 
@@ -102,9 +103,9 @@ Pictures can be PNG, JPEG or BMP files of any size, also dropped on the window. 
 
 A livery is one square picture with all parts of the car, seen from above, from below and from the side. *Export* it, paint on it without moving the parts, and choose it with *Change livery*; with `f1-hd.dat` it has 2048 x 2048 pixels. Parts that are empty in the original stay empty. Without Vulkan the game shows a small copy in its own colours.
 
-Data and logos are read when a new game starts, so saved games keep most of what they had. Liveries are read when you leave for a race, also in saved games; one saved with F10 during a race weekend keeps those it had until the next. Backgrounds, and photos and logos in high resolution, need a game installed with this launcher or a newer one: use *Reinstall or update* once. Backgrounds change in all games. Keep the buttons of a background where they are, because the game only draws some of them itself. A changed copy of an exported background with the same size keeps its areas in the team's colour.
+Data and logos are read when a new game starts, so saved games keep most of what they had, also their year. The first year can be from 1950 to 2100; dates of races stay as they are. Liveries are read when you leave for a race, also in saved games; one saved with F10 during a race weekend keeps those it had until the next. Seasons, backgrounds, and photos and logos in high resolution, need a game installed with this launcher or a newer one: use *Reinstall or update* once. Backgrounds change in all games. Keep the buttons of a background where they are, because the game only draws some of them itself. A changed copy of an exported background with the same size keeps its areas in the team's colour.
 
-The changes are in `f1-data` next to the program: the game's own files `DATA97_I/*.DAT`, `USER_I.RSC`, `F1_I.RSC` and `3D.RSC` (the first ones with an `E` for the `I` in the English game), `sfondi` with the backgrounds, named after the checksum of the picture they replace (`include/recomp/backgrounds.hpp`), and `immagini` with the photos, logos and liveries in high resolution (`include/recomp/large_images.hpp`). `editor` has the code for them, `launcher/editor_page.cpp` the page. Files with the game's graphics must not be published.
+The changes are in `f1-data` next to the program: the game's own files `DATA97_I/*.DAT`, `USER_I.RSC`, `F1_I.RSC` and `3D.RSC` (the first ones with an `E` for the `I` in the English game), `STORICO/HISTORY.DAT` with the past seasons, which the runtime copies to `SAVE` for each new game, and to `SAVE/STAGIONI.*` with each of the game's own saves (`runtime/seasons.cpp`), `sfondi` with the backgrounds, named after the checksum of the picture they replace (`include/recomp/backgrounds.hpp`), and `immagini` with the photos, logos and liveries in high resolution (`include/recomp/large_images.hpp`). `editor` has the code for them, `launcher/editor_page.cpp` the page. Files with the game's graphics must not be published.
 
 ## High-definition graphics
 

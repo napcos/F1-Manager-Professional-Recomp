@@ -1,5 +1,6 @@
 #include "editor.hpp"
 
+#include "recomp/history.hpp"
 #include "recomp/language.hpp"
 
 #include <algorithm>
@@ -25,7 +26,7 @@ constexpr int character = 0x3c, team = 0x44, country = 0x4c, age = 0x50, contrac
 }
 namespace team {
 constexpr int name = 4, short_name = 0x2c, town = 0x30, engine = 0x44, first_driver = 0x48, circuit = 0xd8, colour = 0xdc, building = 0x174, building_size = 0x14,
-              buildings = 15, staff = 0x348, department = 0x48, star = 0xc;
+              buildings = 15, last_rank = 0x148, staff = 0x348, department = 0x48, star = 0xc;
 }
 namespace engine {
 constexpr int maker = 0x20, price = 0x34, length = 0x38, width = 0x3c, height = 0x40, weight = 0x44, power = 0x48, stars = 0x4c, cylinders = 0x50, valves = 0x54,
@@ -34,6 +35,29 @@ constexpr int maker = 0x20, price = 0x34, length = 0x38, width = 0x3c, height = 
 constexpr int sponsor_pictures = 0xc0;
 namespace circuit {
 constexpr int country = 0x50, podium = 0x78, podium_size = 44, podium_team = 40, notes = 0xfc, note_size = 60;
+}
+// SAVE/HISTORY.DAT has a record for each season, and in it lists of races, of
+// drivers and of teams. Results and points of a race are at its number from 1;
+// at 0 is the sum of the points.
+namespace season {
+constexpr int year = 0, races = 4, first_race = 8, race_size = 0xb8, most_races = 17;
+constexpr int drivers = 0xc40, first_driver = 0xc44, driver_size = 0x120, most_drivers = 30;
+constexpr int teams = 0x2e04, first_team = 0x2e08, team_size = 0x70, most_teams = 12;
+// of a race
+constexpr int code = 0, country = 4, laps = 0x18, length = 0x1c, pole = 0x20, fastest = 0x60, time = 0xa0, speed = 0xac;
+constexpr int best_team = 0x14, best_time = 0x28, best_speed = 0x34; // of the pole and the fastest lap
+// of a driver
+constexpr int surname = 0x28, team = 0x3c, points = 0x44, number = 0x8c, places = 0x90, reasons = 0xd8;
+// of a team
+constexpr int engine = 0x14, team_points = 0x28;
+// The place is -1 for who did not finish, and 0 for who was not there.
+constexpr int out = -1, absent = 0;
+constexpr struct {
+    int number, reason; // what the game has for it
+    Text name;
+} failures[] = {{101, 2000, {"Guasto", "Technical"}}, {102, 3000, {"Errore", "Error"}}, {103, 1000, {"Squalifica", "Excluded"}}, {104, 0, {"Ritirato", "Retired"}}};
+constexpr int points_of_places[] = {10, 6, 4, 3, 2, 1};
+constexpr int first_start = 1950, last_start = 2100;
 }
 
 const std::vector<Text> countries{{"Germania", "Germany"}, {"Austria", "Austria"}, {"Francia", "France"}, {"Inghilterra", "England"}, {"Giappone", "Japan"},
@@ -123,7 +147,8 @@ Editor::Editor(const std::filesystem::path& program)
                                 {"DATA97_I/TEAMS.DAT", 1212, Graphics::teams, {}, {}},
                                 {"DATA97_I/MOTOREN.DAT", 3324, Graphics::engines, {}, {}},
                                 {"DATA97_I/SPONSOR.DAT", 432, Graphics::sponsors, {}, {}},
-                                {"DATA97_I/STRINFO.DAT", 508, 17, {}, {}}}} {
+                                {"DATA97_I/STRINFO.DAT", 508, 17, {}, {}},
+                                {GameFiles::history, recomp::History::season, 2, {}, {}}}} {
     for (auto& table : tables_) {
         table.original = files_.original(table.file);
         if (table.original.size() != place(table.size, table.count, 0)) throw std::runtime_error(tr("I dati del gioco non sono quelli che conosco", "The game's data is not the data I know"));
@@ -154,13 +179,14 @@ Liveries& Editor::liveries() {
 
 const char* Editor::title(Section section) {
     constexpr Text titles[] = {{"Piloti", "Drivers"},   {"Ingegneri", "Engineers"}, {"Squadre", "Teams"}, {"Motori", "Engines"},
-                               {"Sponsor", "Sponsors"}, {"Circuiti", "Circuits"},   {"Auto 3D", "3D cars"}, {"Sfondi", "Backgrounds"}};
+                               {"Sponsor", "Sponsors"}, {"Circuiti", "Circuits"},   {"Stagioni", "Seasons"}, {"Auto 3D", "3D cars"}, {"Sfondi", "Backgrounds"}};
     return titles[section].get();
 }
 int Editor::count(Section section) const { return section == backgrounds ? backgrounds_->count() : section == cars ? Liveries::count : tables_[section].count; }
 std::string Editor::name(Section section, int number) const {
     if (section == backgrounds) return backgrounds_->name(number);
     if (section == cars) return number < Liveries::teams ? name(teams, number) : tr("Altre: ", "Others: ") + std::string(colours[static_cast<std::size_t>(number - Liveries::teams)].get());
+    if (section == seasons) return tr("Stagione ", "Season ") + std::to_string(get(section, number, season::year));
     return text(section, number, section == teams ? team::name : 0, section == engines ? 32 : 40);
 }
 
@@ -297,6 +323,182 @@ void Editor::set_sponsor_offsets(int sponsor, const Graphics::Offsets& offsets) 
     for (int i = 0; i < Graphics::sponsor_offsets; ++i) set(sponsors, sponsor, sponsor_pictures + i * 4, static_cast<int>(offsets[static_cast<std::size_t>(i)]));
 }
 
+// Seasons
+int Editor::start_year() const { return get(seasons, count(seasons) - 1, season::year) + 1; }
+void Editor::set_start_year(int year) {
+    year = std::clamp(year, season::first_start, season::last_start);
+    for (int i = 0; i < count(seasons); ++i) set(seasons, i, season::year, year - count(seasons) + i);
+}
+std::string Editor::race_name(int season, int race) const { return text(seasons, season, season::first_race + race * season::race_size + season::country, 20); }
+
+int Editor::driver_points(int season, int driver, int race) const { return get(seasons, season, season::first_driver + driver * season::driver_size + season::points + (race + 1) * 4); }
+void Editor::set_driver_points(int season, int driver, int race, int points) {
+    const int at = season::first_driver + driver * season::driver_size + season::points, more = points - driver_points(season, driver, race);
+    set(seasons, season, at + (race + 1) * 4, points);
+    set(seasons, season, at, std::max(0, get(seasons, season, at) + more));
+    if (const int team = team_of_driver(season, driver); team >= 0) set_team_points(season, team, race, std::max(0, team_points(season, team, race) + more));
+}
+int Editor::team_points(int season, int team, int race) const { return get(seasons, season, season::first_team + team * season::team_size + season::team_points + (race + 1) * 4); }
+void Editor::set_team_points(int season, int team, int race, int points) {
+    const int at = season::first_team + team * season::team_size + season::team_points, more = points - team_points(season, team, race);
+    set(seasons, season, at + (race + 1) * 4, points);
+    set(seasons, season, at, std::max(0, get(seasons, season, at) + more));
+}
+// Drivers only have a short name of their team, such as BEN for Benetton. In
+// the original, ARO is Arrows.
+int Editor::team_of_driver(int season, int driver) const {
+    const auto short_name = text(seasons, season, season::first_driver + driver * season::driver_size + season::team, 4);
+    for (const std::size_t length : {3, 2})
+        for (int i = 0; i < get(seasons, season, season::teams); ++i) {
+            const auto name = surname_of(text(seasons, season, season::first_team + i * season::team_size, 20));
+            if (short_name.size() >= length && name.substr(0, length) == surname_of(short_name).substr(0, length)) return i;
+        }
+    return -1;
+}
+
+int Editor::result(int season, int driver, int race) const {
+    const int at = season::first_driver + driver * season::driver_size + (race + 1) * 4;
+    const int place = get(seasons, season, at + season::places), reason = get(seasons, season, at + season::reasons);
+    if (place != season::out) return place;
+    for (const auto& failure : season::failures)
+        if (failure.reason == reason) return failure.number;
+    return 104;
+}
+void Editor::set_result(int season, int driver, int race, int result) {
+    const int at = season::first_driver + driver * season::driver_size + (race + 1) * 4;
+    int place = result, reason = 0;
+    for (const auto& failure : season::failures)
+        if (failure.number == result) place = season::out, reason = failure.reason;
+    set(seasons, season, at + season::places, place);
+    set(seasons, season, at + season::reasons, reason);
+    set_driver_points(season, driver, race, place >= 1 && place <= static_cast<int>(std::size(season::points_of_places)) ? season::points_of_places[place - 1] : 0);
+}
+
+std::string Editor::best(int season, bool of_teams) const {
+    const int count = get(seasons, season, of_teams ? season::teams : season::drivers);
+    int first = 0;
+    const auto points = [&](int i) { return of_teams ? team_points(season, i, -1) : driver_points(season, i, -1); };
+    for (int i = 1; i < count; ++i)
+        if (points(i) > points(first)) first = i;
+    const auto name = text(seasons, season, of_teams ? season::first_team + first * season::team_size : season::first_driver + first * season::driver_size, of_teams ? 20 : 40);
+    return name + ", " + std::to_string(points(first)) + tr(" punti", " points");
+}
+// New races, drivers and teams get a name, because the lists show it.
+void Editor::set_season_count(int season, int offset, int count) {
+    for (int i = get(seasons, season, offset); i < count; ++i) {
+        const auto number = std::to_string(i + 1);
+        const auto name = [&](int at, int room, const std::string& value) {
+            if (text(seasons, season, at, room).empty()) set_text(seasons, season, at, room, value);
+        };
+        if (offset == season::races) {
+            const int at = season::first_race + i * season::race_size;
+            name(at + season::country, 20, tr("Gara ", "Race ") + number);
+            name(at + season::code, 4, number);
+        } else if (offset == season::drivers) {
+            const int at = season::first_driver + i * season::driver_size;
+            name(at, 40, tr("Pilota ", "Driver ") + number);
+            name(at + season::surname, 20, tr("PILOTA ", "DRIVER ") + number);
+            name(at + season::team, 4, "-");
+            if (!get(seasons, season, at + season::number)) set(seasons, season, at + season::number, i + 1);
+        } else {
+            name(season::first_team + i * season::team_size, 20, tr("Squadra ", "Team ") + number);
+        }
+    }
+    set(seasons, season, offset, count);
+}
+
+std::vector<Group> Editor::season_groups(int n) {
+    const int race_count = std::clamp(get(seasons, n, season::races), 1, season::most_races), driver_count = std::clamp(get(seasons, n, season::drivers), 1, season::most_drivers),
+              team_count = std::clamp(get(seasons, n, season::teams), 1, season::most_teams);
+    race_ = std::min(race_, race_count - 1), season_driver_ = std::min(season_driver_, driver_count - 1), season_team_ = std::min(season_team_, team_count - 1);
+
+    // Which race, driver or team the other fields are about.
+    const auto chooser = [](const char* label, int& chosen, int count, const std::function<std::string(int)>& name) {
+        Field field{label, Field::Kind::choice};
+        for (int i = 0; i < count; ++i) field.options.emplace_back(i, std::to_string(i + 1) + ". " + name(i));
+        field.number = [&chosen] { return chosen; };
+        field.set_number = [&chosen](int value) { chosen = value; };
+        return field;
+    };
+    const auto shown = [](const char* label, std::function<std::string()> value) {
+        Field field{label, Field::Kind::text};
+        field.text = std::move(value);
+        return field;
+    };
+    const auto size = [&](const char* label, int offset, int most) {
+        auto field = number_field(label, seasons, n, offset, 1, most);
+        field.set_number = [=](int value) { set_season_count(n, offset, std::clamp(value, 1, most)); };
+        return field;
+    };
+
+    Field start{tr("Anno di partenza delle nuove partite", "First year of new games"), Field::Kind::text};
+    start.most = 4, start.digits = true;
+    start.text = [this] { return std::to_string(start_year()); };
+    start.set_text = [this](const std::string& value) {
+        if (!value.empty()) set_start_year(std::stoi(value));
+    };
+    std::vector<Group> all{{tr("Stagione", "Season"),
+                            {start, shown(tr("Anno di questa stagione", "Year of this season"), [=] { return std::to_string(get(seasons, n, season::year)); }),
+                             shown(tr("Campione piloti", "Drivers' champion"), [=] { return best(n, false); }), shown(tr("Campione costruttori", "Constructors' champion"), [=] { return best(n, true); }),
+                             size(tr("Numero di gare", "Number of races"), season::races, season::most_races), size(tr("Numero di piloti", "Number of drivers"), season::drivers, season::most_drivers), size(tr("Numero di squadre", "Number of teams"), season::teams, season::most_teams)}}};
+
+    const int race = season::first_race + race_ * season::race_size;
+    const auto choose_race = chooser(tr("Gara", "Race"), race_, race_count, [&](int i) { return race_name(n, i); });
+    all.push_back({tr("Gare", "Races"),
+                   {choose_race, text_field(tr("Paese", "Country"), seasons, n, race + season::country, 20, 14), text_field(tr("Sigla", "Abbreviation"), seasons, n, race + season::code, 4, 2),
+                    number_field(tr("Giri", "Laps"), seasons, n, race + season::laps, 1, 200), number_field(tr("Lunghezza del giro", "Lap length"), seasons, n, race + season::length, 1000, 30'000, "m"),
+                    text_field(tr("Tempo di gara", "Race time"), seasons, n, race + season::time, 12, 11), text_field(tr("Velocità media (km/h)", "Average speed (km/h)"), seasons, n, race + season::speed, 12, 7)}});
+    Group laps{tr("Pole e giri", "Best laps"), {choose_race, shown("", [] { return std::string(); })}};
+    const auto lap = [&](const char* driver, const char* team, const char* time, const char* speed, int offset) {
+        const int at = race + offset;
+        laps.fields.push_back(text_field(driver, seasons, n, at, 20, 14));
+        laps.fields.push_back(text_field(team, seasons, n, at + season::best_team, 20, 14));
+        laps.fields.push_back(text_field(time, seasons, n, at + season::best_time, 12, 11));
+        laps.fields.push_back(text_field(speed, seasons, n, at + season::best_speed, 12, 7));
+    };
+    lap(tr("Pole: pilota", "Pole: driver"), tr("Pole: squadra", "Pole: team"), tr("Pole: tempo", "Pole: time"), tr("Pole: velocità (km/h)", "Pole: speed (km/h)"), season::pole);
+    lap(tr("Giro veloce: pilota", "Fastest lap: driver"), tr("Giro veloce: squadra", "Fastest lap: team"), tr("Giro veloce: tempo", "Fastest lap: time"), tr("Giro veloce: velocità (km/h)", "Fastest lap: speed (km/h)"), season::fastest);
+    all.push_back(std::move(laps));
+
+    const int driver = season_driver_, person = season::first_driver + driver * season::driver_size;
+    const auto choose_driver = chooser(tr("Pilota", "Driver"), season_driver_, driver_count, [&](int i) { return text(seasons, n, season::first_driver + i * season::driver_size, 40); });
+    auto name = text_field(tr("Nome", "Name"), seasons, n, person, 40, 24);
+    name.set_text = [=](const std::string& value) {
+        if (surname_of(value).empty()) return;
+        set_text(seasons, n, person, 40, value);
+        set_text(seasons, n, person + season::surname, 20, surname_of(value));
+    };
+    Group results{tr("Piloti", "Drivers"), {choose_driver, name, text_field(tr("Sigla della squadra", "Team's abbreviation"), seasons, n, person + season::team, 4, 3), number_field(tr("Numero dell'auto", "Car number"), seasons, n, person + season::number, 1, 99)},
+                  Group::Shape::races};
+    Group points{tr("Punti piloti", "Driver points"), {choose_driver, shown(tr("Totale", "Total"), [=] { return std::to_string(driver_points(n, driver, -1)); }),
+                                                       shown("", [] { return std::string(tr("Punti dai risultati: 10, 6, 4, 3, 2, 1;", "Points from results: 10, 6, 4, 3, 2, 1;")); }),
+                                                       shown("", [] { return std::string(tr("qui puoi cambiarli.", "you can change them here.")); })}, Group::Shape::races};
+    const int team = season_team_, company = season::first_team + team * season::team_size;
+    Group constructors{tr("Squadre", "Teams"),
+                       {chooser(tr("Squadra", "Team"), season_team_, team_count, [&](int i) { return text(seasons, n, season::first_team + i * season::team_size, 20); }), text_field(tr("Nome", "Name"), seasons, n, company, 20, 10),
+                        text_field(tr("Motore", "Engine"), seasons, n, company + season::engine, 20, 10), shown(tr("Totale", "Total"), [=] { return std::to_string(team_points(n, team, -1)); })},
+                       Group::Shape::races};
+    for (int i = 0; i < race_count; ++i) {
+        const auto label = race_name(n, i);
+        Field place{label, Field::Kind::choice};
+        for (int k = 1; k <= season::most_drivers; ++k) place.options.emplace_back(k, std::to_string(k) + tr("°", ""));
+        for (const auto& failure : season::failures) place.options.emplace_back(failure.number, failure.name.get());
+        place.options.emplace_back(season::absent, tr("Assente", "Absent"));
+        place.number = [=] { return result(n, driver, i); };
+        place.set_number = [=](int value) { set_result(n, driver, i, value); };
+        results.fields.push_back(std::move(place));
+        auto points_field = number_field(label.c_str(), seasons, n, 0, 0, 99);
+        points_field.number = [=] { return driver_points(n, driver, i); };
+        points_field.set_number = [=](int value) { set_driver_points(n, driver, i, std::clamp(value, 0, 99)); };
+        points.fields.push_back(points_field);
+        points_field.number = [=] { return team_points(n, team, i); };
+        points_field.set_number = [=](int value) { set_team_points(n, team, i, std::clamp(value, 0, 99)); };
+        constructors.fields.push_back(std::move(points_field));
+    }
+    all.push_back(std::move(results)), all.push_back(std::move(points)), all.push_back(std::move(constructors));
+    return all;
+}
+
 std::vector<Group> Editor::groups(Section section, int n) {
     const auto stat = [&](const char* label, int offset) { return number_field(label, section, n, offset, 0, 9999); };
     switch (section) {
@@ -390,7 +592,8 @@ std::vector<Group> Editor::groups(Section section, int n) {
         return {{tr("Squadra", "Team"),
                  {text_field(tr("Nome", "Name"), section, n, team::name, 40, 10), text_field(tr("Abbreviazione", "Abbreviation"), section, n, team::short_name, 4, 3),
                   text_field(tr("Città", "Town"), section, n, team::town, 20, 15), choice_field(tr("Circuito di base", "Home circuit"), section, n, team::circuit, circuit_names), colour,
-                  choice_field(tr("Motore", "Engine"), section, n, team::engine, engine_names)}},
+                  choice_field(tr("Motore", "Engine"), section, n, team::engine, engine_names),
+                  number_field(tr("Posto nell'ultima stagione (0: nessuno)", "Rank in the last season (0: none)"), section, n, team::last_rank, 0, 13)}},
                 {tr("Persone", "People"), std::move(staff)},
                 {tr("Edifici", "Buildings"), std::move(houses)},
                 {tr("Meccanici", "Mechanics"), std::move(mechanics), Group::Shape::table, {tr("Progetti", "Design"), tr("Fabbrica", "Factory"), tr("Galleria", "Tunnel"), tr("Assembl.", "Assembly"), tr("Rampa", "Race")}, {tr("5 stelle", "5 stars"), tr("4 stelle", "4 stars"), tr("3 stelle", "3 stars"), tr("2 stelle", "2 stars"), tr("1 stella", "1 star")}}};
@@ -428,6 +631,7 @@ std::vector<Group> Editor::groups(Section section, int n) {
                 {tr("Ultimo podio", "Last podium"), std::move(podium)},
                 {tr("Descrizione", "Description"), std::move(notes), Group::Shape::lines}};
     }
+    case seasons: return season_groups(n);
     case cars:
     case backgrounds: break;
     }
@@ -471,7 +675,8 @@ std::vector<Image> Editor::images(Section section, int n) {
                        graphics().set_wide_sponsor(n, offsets, p);
                        set_sponsor_offsets(n, offsets);
                    }, tr("Rettangolare", "Wide"))};
-    case circuits: return {};
+    case circuits:
+    case seasons: return {};
     case cars:
         return {of(tr("Cambia livrea…", "Change livery…"), tr("Esporta questa, modificala senza spostare le parti e rimettila", "Export this one, edit it without moving the parts and put it back"), [=] { return liveries().picture(n); }, [=](const Picture& p) { liveries().set(n, p); })};
     case backgrounds:
@@ -506,6 +711,7 @@ void Editor::restore(Section section, int n) {
     const auto keep = [&](int offset) { kept.emplace_back(offset, get(section, n, offset)); };
     if (section == drivers) keep(driver::team);
     if (section == engineers) keep(engineer::team);
+    if (section == seasons) keep(season::year); // or there would be a gap
     if (section == teams) keep(team::first_driver), keep(team::first_driver + 4);
     const auto start = static_cast<std::ptrdiff_t>(place(table.size, n, 0));
     std::copy_n(table.original.begin() + start, table.size, table.contents.begin() + start);
