@@ -99,6 +99,7 @@ public:
     static constexpr int icon_count = 8, icon_left = 470, icon_height = 126, icon_scale = 3;
     const std::vector<std::uint8_t>& icons() const { return icons_; }
     static const Box& icon_box(int number);
+    static Box pointer_box(int x, int y); // what the game's mouse pointer covers when it is there
 
     // For a mouse at this place of the picture, in pixels of the game (left of
     // 0 and right of 639 on the wings): what to tell the game. The game cannot

@@ -17,6 +17,12 @@ layout(binding = 0, std140) uniform Settings {
     int sprites;         // whether there are any
     vec4 team[256];      // its colours
     ivec4 view;          // of the track: left, top, width, height in the picture; no width without it
+    // A wide view: its former left and right edge, and the rows, from the first to before the last, in which
+    // everything on both sides moves away by the width of a wing. All 0 without one.
+    ivec4 spread;
+    ivec4 pointer;       // left, top, right, bottom: where the game has its mouse pointer, when that is shown elsewhere
+    ivec4 pointer_by;    // how far from there; third: whether the view fills the window
+    ivec4 bar;           // left, top, width, height: in the window when the view fills it, otherwise in the picture
 };
 const int scenery = 1, front = 2, film = 4, icons = 8, behind_team = 16, front_team = 32, film_team = 64;
 
@@ -30,6 +36,7 @@ layout(binding = 9) uniform sampler2D panel_art;
 layout(binding = 10) uniform sampler2D sprite_art; // large letters and buttons: colours times cover, cover
 layout(binding = 11) uniform sampler2D view_art;
 layout(binding = 12) uniform sampler2D view_shows; // where the game has nothing in front of it
+layout(binding = 13) uniform sampler2D bar_art; // the bar on the view, or the button beside it
 layout(location = 0) out vec4 result;
 
 const vec2 game = vec2(640, 480);
@@ -75,9 +82,10 @@ vec3 colour_of(sampler2D image, sampler2D image_team, int has_team, vec2 at, vec
     return mix(colour, team[int(clamp(mask.g * 255 + shift, 0, 255) + 0.5)].rgb, mask.r);
 }
 
-vec3 with_scenery(vec2 at) {
+// Without what the game drew when "bare".
+vec3 with_scenery(vec2 at, bool bare) {
     const vec2 whole = vec2(picture.zw);
-    const float visible = textureLod(source, at / whole, 0).a;
+    const float visible = bare ? 0 : textureLod(source, at / whole, 0).a;
     const vec3 drawn = sharpened(ivec2(at));
     if (visible >= 254 / 255.0) return drawn;
     const vec2 unit = game / vec2(picture.z - 2 * wing, picture.w); // pixels of the game for one of the window
@@ -119,6 +127,13 @@ vec3 with_sprites(vec3 behind, vec2 at) {
     return behind * (1 - front.a) + front.rgb;
 }
 
+// How little the game has in front of its view at a place of the picture.
+float view_free(vec2 at) {
+    const vec2 pixel = vec2(picture.z - 2 * wing, picture.w) / game;
+    if (spread.y != 0) at.x = clamp(at.x, spread.x + pixel.x * 0.5 + 1, spread.y - pixel.x * 0.5 - 1); // a wide view goes on there
+    return textureLod(view_shows, (at - vec2(wing, 0)) / (pixel * game), 0).r;
+}
+
 void main() {
     const ivec2 here = ivec2(gl_FragCoord.xy);
     const ivec2 on_panel = here - panel.xy;
@@ -126,22 +141,53 @@ void main() {
         result = vec4(texelFetch(panel_art, on_panel, 0).rgb, 1);
         return;
     }
-    const ivec2 at = here - picture.xy;
+    if (pointer_by.z != 0) {
+        vec3 colour = texelFetch(view_art, clamp(here, ivec2(0), textureSize(view_art, 0) - 1), 0).rgb;
+        const ivec2 on_bar = here - bar.xy;
+        if (all(greaterThanEqual(on_bar, ivec2(0))) && all(lessThan(on_bar, bar.zw))) {
+            const vec4 own = texelFetch(bar_art, on_bar, 0);
+            colour = mix(colour, own.rgb, own.a);
+        }
+        result = vec4(colour * light, 1);
+        return;
+    }
+    const ivec2 place_there = here - picture.xy;
+    ivec2 at = place_there;
     if (any(lessThan(at, ivec2(0))) || any(greaterThanEqual(at, picture.zw))) {
         result = vec4(0, 0, 0, 1);
         return;
+    }
+    bool between = false; // the old edge of the view and the new one
+    if (at.y >= spread.z && at.y < spread.w) {
+        if (at.x < spread.x - wing) at.x += wing;
+        else if (at.x < spread.x) at.x = spread.x, between = true;
+        else if (at.x >= spread.y + wing) at.x -= wing;
+        else if (at.x >= spread.y) at.x = spread.y - 1, between = true;
     }
     const vec2 centre = vec2(at) + 0.5, share = centre / vec2(picture.zw);
     vec3 colour;
     if (filter_kind == 1) colour = textureLod(source, share, 0).rgb;
     else if (filter_kind == 2) colour = texelFetch(source, ivec2(share * vec2(textureSize(source, 0))), 0).rgb;
-    else if ((shows & scenery) != 0) colour = with_scenery(centre);
+    else if ((shows & scenery) != 0) colour = with_scenery(centre, between);
     else colour = sharpened(at);
-    const ivec2 in_view = at - view.xy;
-    if (filter_kind == 0 && all(greaterThanEqual(in_view, ivec2(0))) && all(lessThan(in_view, view.zw))) {
-        const vec2 place = (centre - vec2(wing, 0)) / vec2(picture.z - 2 * wing, picture.w);
-        colour = mix(colour, texelFetch(view_art, in_view, 0).rgb, textureLod(view_shows, place, 0).r);
+    const ivec2 on_button = at - bar.xy;
+    if (all(greaterThanEqual(on_button, ivec2(0))) && all(lessThan(on_button, bar.zw))) {
+        const vec4 own = texelFetch(bar_art, on_button, 0);
+        const float in_front_of_it = (shows & scenery) != 0 ? textureLod(source, share, 0).a : 0; // the mouse pointer
+        colour = mix(colour, own.rgb, own.a * (1 - in_front_of_it));
     }
-    if (filter_kind == 0 && sprites != 0) colour = with_sprites(colour, centre);
+    const bool moved = all(greaterThanEqual(at, pointer.xy)) && all(lessThan(at, pointer.zw)); // the mouse pointer from here
+    const ivec2 in_view = place_there - view.xy;
+    if (filter_kind == 0 && all(greaterThanEqual(in_view, ivec2(0))) && all(lessThan(in_view, view.zw))) {
+        colour = mix(colour, texelFetch(view_art, in_view, 0).rgb, between || moved ? 1 : view_free(centre));
+    }
+    if (filter_kind == 0 && sprites != 0 && !between && !moved) colour = with_sprites(colour, centre);
+    const ivec2 on_pointer = place_there - pointer_by.xy;
+    if (all(greaterThanEqual(on_pointer, pointer.xy)) && all(lessThan(on_pointer, pointer.zw))) {
+        const vec2 there = vec2(on_pointer) + 0.5;
+        // It is one of the large images, if there are any.
+        if (sprites != 0) colour = with_sprites(colour, there);
+        else colour = mix(sharpened(on_pointer), colour, view_free(there));
+    }
     result = vec4(colour * light, 1);
 }

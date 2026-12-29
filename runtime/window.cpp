@@ -3,6 +3,7 @@
 #include "gpu.hpp"
 #include "input.hpp"
 #include "sprites.hpp"
+#include "track.hpp"
 #include "upscale.hpp"
 
 #include <algorithm>
@@ -37,6 +38,16 @@ int wing(int width, int room) {
 // The mouse at a place in the window, and the game's picture there.
 void place_mouse(int x, int y, int left, int top, int width, int height) {
     if (width < 1 || height < 1) return;
+    if (gpu) {
+        const auto mouse = track::take_mouse(x, y);
+        if (!mouse) return;
+        x = mouse->x, y = mouse->y;
+        if (mouse->in_view) {
+            pointer = {x, y, 0, 0};
+            buttons_count = true;
+            return input::move_mouse(x, y, Scenery::game_width, Scenery::game_height);
+        }
+    }
     x -= left, y -= top;
     if (!wing(width, left)) {
         pointer = {};
@@ -52,7 +63,13 @@ void place_mouse(int x, int y, int left, int top, int width, int height) {
 
 // For a window of this size, with the game's picture there.
 void arrange(int window_width, int window_height, int left, int top, int width, int height) {
-    gpu->arrange({window_width, window_height, left, top, width, height, wing(width, left), static_cast<int>(look.filter)});
+    Gpu::Layout layout;
+    layout.window_width = window_width, layout.window_height = window_height;
+    layout.left = left, layout.top = top, layout.width = width, layout.height = height;
+    layout.wing = wing(width, left), layout.filter = static_cast<int>(look.filter);
+    if (track::update(*gpu, layout))
+        if (const auto mouse = track::mouse(); mouse.x > 0 || mouse.y > 0) place_mouse(mouse.x, mouse.y, left, top, width, height);
+    gpu->arrange(layout);
 }
 
 void open_scenery() {
@@ -90,10 +107,12 @@ bool try_again() {
 
 void close_gpu() {
     gpu.reset();
+    track::close();
     if (scenery) open_scenery(); // that one was no longer complete
 }
 
 void press(bool right, bool down) {
+    if (gpu && track::take_button(right, down)) return;
     if (buttons_count || !down) input::press_button(right, down);
 }
 
@@ -118,6 +137,7 @@ void window::use_scenery(const std::filesystem::path& file, const std::filesyste
     own_scenery = own;
     open_scenery();
 }
+window::View window::view() { return static_cast<View>(track::chosen()); }
 bool window::has_scenery() { return scenery != nullptr; }
 void window::use_vulkan(Vulkan wanted) { vulkan = wanted; }
 void window::keep_shaders(const std::filesystem::path& file) { shaders_file = file; }
@@ -319,7 +339,7 @@ LRESULT CALLBACK procedure(HWND w, UINT message, WPARAM wide, LPARAM value) {
         return 0;
     case WM_SETCURSOR:
         if (LOWORD(value) != HTCLIENT) break;
-        SetCursor(panel_open ? LoadCursor(nullptr, IDC_ARROW) : nullptr); // the game draws its own
+        SetCursor(panel_open || track::cursor() ? LoadCursor(nullptr, IDC_ARROW) : nullptr); // the game draws its own
         return TRUE;
     case WM_MOUSEMOVE: {
         if (menu::take_mouse(GET_X_LPARAM(value), GET_Y_LPARAM(value))) return 0;
@@ -339,7 +359,7 @@ LRESULT CALLBACK procedure(HWND w, UINT message, WPARAM wide, LPARAM value) {
         if (message == WM_SYSKEYDOWN && wide == VK_F4) break;
         const unsigned scan_code = value >> 16 & 0x7f;
         const bool extended = value >> 24 & 1, down = !(value >> 31 & 1);
-        if (!menu::take_key(scan_code, extended, down)) input::press_key(scan_code, extended, down);
+        if (!menu::take_key(scan_code, extended, down) && !track::take_key(scan_code, extended, down)) input::press_key(scan_code, extended, down);
         return 0;
     }
     }
@@ -380,6 +400,7 @@ void window::change(const Look& wanted) {
     if (!handle) return;
     const bool was_fullscreen = look.fullscreen;
     look = wanted;
+    track::choose(static_cast<track::Size>(look.view));
     if (look.filter != Filter::hd) upscaler.reset();
     {
         const std::lock_guard lock(shared.mutex);
@@ -467,6 +488,12 @@ void window::show(const std::uint8_t* pixels, int width, int height, const std::
     }
     if (gpu) {
         arrange();
+        static bool cursor = false;
+        if (cursor != track::cursor() && !panel_open) {
+            cursor = !cursor;
+            POINT at;
+            if (GetCursorPos(&at) && WindowFromPoint(at) == handle) SetCursor(cursor ? LoadCursor(nullptr, IDC_ARROW) : nullptr);
+        }
         return gpu->show(pixels, width, height, numbers, palette, pointer, sprites::drawn());
     }
     const std::size_t size = static_cast<std::size_t>((width * 3 + 3) & ~3) * static_cast<std::size_t>(height);
@@ -667,10 +694,10 @@ SDL_Point in_pixels(int x, int y) {
 }
 
 void move_mouse(int x, int y) {
-    int width = 0, height = 0;
-    SDL_GetWindowSize(handle, &width, &height);
+    const auto [width, height] = drawable();
+    const auto at = in_pixels(x, y);
     const auto to = target(width, height);
-    place_mouse(x, y, to.x, to.y, to.w, to.h);
+    place_mouse(at.x, at.y, to.x, to.y, to.w, to.h);
 }
 
 bool make_window(Uint32 more) {
@@ -743,6 +770,7 @@ void window::change(const Look& wanted) {
     const KeepFloatingPoint keep;
     const bool was_fullscreen = look.fullscreen;
     look = wanted;
+    track::choose(static_cast<track::Size>(look.view));
     if (look.filter != Filter::hd) upscaler.reset();
     if (look.fullscreen != was_fullscreen) SDL_SetWindowFullscreen(handle, look.fullscreen ? SDL_WINDOW_FULLSCREEN_DESKTOP : 0);
     if (!look.fullscreen) {
@@ -780,7 +808,7 @@ void window::show_panel(const std::uint32_t* pixels, int width, int height) {
         panel = SDL_CreateTexture(renderer, SDL_PIXELFORMAT_ARGB8888, SDL_TEXTUREACCESS_STATIC, width, height);
         if (panel) SDL_UpdateTexture(panel, nullptr, pixels, width * 4);
     }
-    SDL_ShowCursor(pixels ? SDL_ENABLE : SDL_DISABLE);
+    SDL_ShowCursor(pixels || track::cursor() ? SDL_ENABLE : SDL_DISABLE);
     paint();
 }
 
@@ -798,6 +826,8 @@ void window::show(const std::uint8_t* pixels, int width, int height, const std::
         const auto [wide, high] = drawable();
         const auto to = target(wide, high);
         arrange(wide, high, to.x, to.y, to.w, to.h);
+        static bool cursor = false;
+        if (cursor != track::cursor()) cursor = !cursor, SDL_ShowCursor(cursor ? SDL_ENABLE : SDL_DISABLE);
         return gpu->show(pixels, width, height, numbers, palette, pointer, sprites::drawn());
     }
     if (look.filter == Filter::hd) {
@@ -848,7 +878,7 @@ void window::handle_events() {
         case SDL_KEYDOWN: case SDL_KEYUP:
             if (const auto key = pc_key(event.key.keysym.scancode); key.code) {
                 const bool down = event.type == SDL_KEYDOWN;
-                if (!menu::take_key(key.code, key.extended, down)) input::press_key(key.code, key.extended, down);
+                if (!menu::take_key(key.code, key.extended, down) && !track::take_key(key.code, key.extended, down)) input::press_key(key.code, key.extended, down);
             }
             break;
         }

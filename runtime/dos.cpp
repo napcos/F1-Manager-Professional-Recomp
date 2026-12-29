@@ -7,6 +7,7 @@
 #include "input.hpp"
 #include "interrupts.hpp"
 #include "memory.hpp"
+#include "scene.hpp"
 #include "seasons.hpp"
 #include "sound.hpp"
 #include "state.hpp"
@@ -396,6 +397,7 @@ extern "C" void X86_InterruptProcedure(std::uint32_t number, std::uint32_t frame
     if (number == 0x100 || number == 0x101) return delay_call(number, r);
     if (number == 0x102) return drivers::loaded(r.eax, r.edx); // not a real one either
     if (number >= seasons::of_new_games && number <= seasons::points) return seasons::call(number, r);
+    if (number == scene::camera_call) return scene::camera_chosen();
     if (number == 0x31) return dpmi_call(r);
     if (number == 0x33 && input::mouse_call(r)) return;
     if (number == 0x10 && video::bios_call(r)) return;

@@ -36,6 +36,7 @@ struct Scene {
         std::uint32_t first, count;                  // corners
     };
     int width = 0, height = 0;
+    float aspect = 0; // width by height of what it shows. Different from that of its pixels while the view is widened
     std::vector<Corner> corners;
     std::vector<Run> runs;
     std::vector<std::uint8_t> shades;  // rows of 256 numbers of colours: each colour in this light
@@ -49,6 +50,7 @@ struct Scene {
 struct ShownScene {
     std::shared_ptr<const Scene> scene; // null when there is none in the picture
     int left = 0, top = 0;              // in the picture
+    float same = 0;                     // how much of it nothing is in front of, up to 1
 };
 
 namespace scene {
@@ -58,6 +60,15 @@ void start(Files& files);
 // Before the game changes what the monitor shows: its view may be ready. Also
 // makes the game draw what is far away.
 void finish();
+// The game's camera is to see this much from now on, width by height, or as
+// much as usual with 0. The game's own view gets narrow then, as its size
+// stays the same.
+void widen(float aspect);
+// The camera sees as much as usual until the next view: for saving the game.
+void narrow();
+// The game has just turned to a camera, see corrections.sci.
+constexpr std::uint32_t camera_call = 0x10B;
+void camera_chosen();
 // Whether a picture of 640x480 numbers of colours shows one of the last views.
 ShownScene find(const std::uint8_t* numbers);
 // For each pixel of such a picture 255 where it shows this one. Any thread may ask.

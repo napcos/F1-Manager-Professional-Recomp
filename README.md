@@ -69,6 +69,7 @@ Press **F10** at any time. The game stands still while the menu is open.
 - **Save game / Load game**: six places, in any screen of the game. These are separate from the game's own saves, which still work.
 - **Screen**: window or full screen, size of the window, and the shape of the picture: widescreen (see below), the original 4:3, or stretched to fill the window. The game itself still draws 640x480.
 - **Filter**, in the same place: how that picture is enlarged. *HD* removes the dots of the 256-colour palette and keeps edges sharp. *Soft* only blends pixels, *None* shows them as squares.
+- **3D view**, in the same place: *Widescreen*, *Original* (as wide as in the original game) or *Full screen* (see below).
 - **Cheats**: cheats, for the team of the player whose turn it is.
   - *Money*: type the exact amount of money you want, up to 999,999,999. The difference is booked under *Banca* in the balance sheet, which only lists what came in and went out during the season.
   - *Instant development*, *Instant production*: new designs and ordered parts are ready at once. An open list of orders shows it only when it is opened again.
@@ -81,7 +82,17 @@ The cheats stay on until you turn them off, also after a restart. Development, e
 
 The page **Screen** also says what draws the window: Vulkan with the name of the graphics card, or the processor.
 
-Saves and settings are in `f1-data/menu` next to the program. A save also loads in later versions, with their fixes: on Linux since version 0.9.1, on Windows since 0.9.2. It does not load in the other edition, nor on the other system.
+Saves and settings are in `f1-data/menu` next to the program. A save also loads in later versions, with their fixes: on Linux since version 0.9.1, on Windows since 0.10.0. It does not load in the other edition, nor on the other system.
+
+### 3D view of the track
+
+With the widescreen shape and `f1-hd.dat`, the monitor with the track takes the whole width of the window, and its camera sees more at the sides. The orange button to its right, or **F11**, makes the track fill the window. A bar at the bottom then has:
+
+- *TV*, *Overhead*, *Driver* (press it again to look back) and *Trackside*, whose arrows go from one camera to the next;
+- the followed car with its driver and place, and arrows for the car in front and the one behind;
+- *Normal view*, to go back.
+
+Keys: **left** and **right** change the car, **F11**, **Esc** or the right mouse button go back. When the game shows something that needs an answer, the normal screen comes back by itself. All this needs Vulkan and the *HD* filter; otherwise the 3D view looks as in the original game.
 
 ## Editor
 
@@ -113,7 +124,7 @@ With a file `f1-hd.dat` next to the program, the backgrounds appear in high defi
 
 The same file can hold letters, buttons and other small images four times as large as the game's. The program keeps a list of what the game draws and where (`runtime/draw.cpp`), and shows the large image for as long as the small one is still in the game's picture (`runtime/sprites.cpp`). Without `f1-hd.dat`, only the photos, logos and liveries of the editor are large.
 
-Textures of the cars, the circuits and the sky are there too. The runtime notes what the game's 3D drivers draw (`runtime/scene.asm`, `runtime/scene.cpp`), and the graphics card draws the same view again in the size of the window, with smooth edges. That also works without the file, with the game's own textures. The processor cannot do it: without Vulkan the 3D view looks as before. The game leaves out everything beyond a short distance; the runtime makes it draw the whole circuit.
+Textures of the cars, the circuits and the sky are there too. The runtime notes what the game's 3D drivers draw (`runtime/scene.asm`, `runtime/scene.cpp`), and the graphics card draws the same view again in the size of the window, with smooth edges. That also works without the file, with the game's own textures. The processor cannot do it: without Vulkan the 3D view looks as before. The game leaves out everything beyond a short distance; the runtime makes it draw the whole circuit. For the wide view it also widens the game's camera (`scene::widen`, called from `corrections.sci` when the game chooses a camera). `runtime/track.cpp` has the full screen view: its bar presses the game's own buttons.
 
 The file holds graphics made from those of the game, so it is not in this repository; the releases have it as a separate download. `tools/hd/pack.py` makes it from a folder of pictures and describes that folder; `tools/hd/pack_sprites.py` then adds the small images and the textures in the same way. A file made for one language also works with the other, but leaves faint traces of the other texts in some panels.
 

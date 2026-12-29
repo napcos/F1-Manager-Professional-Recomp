@@ -942,6 +942,8 @@ void Scenery::blend(std::uint32_t* row, int y) const {
     }
 }
 
+Scenery::Box Scenery::pointer_box(int x, int y) { return ::pointer_box(x, y); }
+
 Scenery::Spot Scenery::spot(int x, int y) {
     const std::lock_guard lock(mutex_);
     y = std::clamp(y, 0, game_height - 1);

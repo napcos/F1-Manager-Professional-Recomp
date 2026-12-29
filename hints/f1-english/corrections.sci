@@ -3,6 +3,7 @@ loc_10E5D,6,mov r9d, 0x103|CALL x86_int|imul edx, [ebp-4], 0x1fc|mov [edx+loc_19
 loc_2CFCB,6,imul eax, [ebp-0x3c], 0x740|mov r8d, [eax+loc_210A90]|cmp r8d, [eax+loc_210F18] ; a car moved in the 3D view only once it had driven another whole metre, each at its own time
 loc_2DCC2,6,ORIGINAL|fld dword [edx+loc_210A90]|fsub dword [edx+loc_210F18]|fabs|fld1|fcomi st0, st1|fcmovnbe st0, st1|fstp st1|fmulp st1, st0 ; its way back to the racing line, for each metre and not for each of those moves
 loc_2DD2D,6,ORIGINAL|fld dword [edx+loc_210A90]|fsub dword [edx+loc_210F18]|fabs|fld1|fcomi st0, st1|fcmovnbe st0, st1|fstp st1|fmulp st1, st0 ; the same from the other side
+loc_4EBD1,10,ORIGINAL|mov r9d, 0x10B|CALL x86_int ; the runtime may widen what the camera sees
 loc_55B92,5,mov eax, [loc_27F7DC]|mov r9d, 0x108|CALL x86_int|mov eax, loc_1820E7 ; a saved game keeps the seasons before its first one
 loc_5674E,4,mov eax, [ebp-0x28]|mov r9d, 0x109|CALL x86_int|mov eax, [ebp-0x28]|PUSH32 eax ; and gets them back
 loc_58CCA,4,cmp dword [ebp-0x58], 9 ; points for up to ten drivers

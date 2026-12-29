@@ -20,11 +20,13 @@ enum class Shape {
     original,  // 4:3
     stretched, // fills the window
 };
+enum class View { original, wide, full }; // as track::Size
 struct Look {
     bool fullscreen = false;
     Size size{1280, 720}; // when not full screen
     Shape shape = Shape::wide;
     Filter filter = Filter::hd;
+    View view = View::wide; // the 3D view of the track, which needs Vulkan
 };
 
 // High-definition backgrounds, see scenery.hpp. Without the file, or when it
@@ -43,6 +45,7 @@ void keep_shaders(const std::filesystem::path& file); // before open
 bool prepare_shaders();
 bool open(); // false when that is not possible
 void change(const Look& look);
+View view(); // which the player may have changed without the menu
 Size size();    // of the area to draw on
 Size monitor(); // zero when unknown
 // How often to call show. With Vulkan more often: it does not wait for the

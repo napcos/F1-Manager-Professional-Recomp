@@ -54,7 +54,7 @@ struct Settings {
     float light, brightness;
     std::int32_t filter, shows, lit, wing, wing_units, sprites;
     float team[256][4];
-    std::int32_t view[4];
+    std::int32_t view[4], spread[4], pointer[4], pointer_by[4], bar[4];
 };
 enum Shows { scenery_shows = 1, front_shows = 2, film_shows = 4, icons_show = 8, behind_team = 16, front_team = 32, film_team = 64 };
 
@@ -74,7 +74,7 @@ struct Buffer {
     VkDeviceSize size = 0;
 };
 
-enum Binding { settings_at, source_at, in_front_at, smooth_at, edges_at, large_at, art_at, team_at, icons_at, panel_at, sprites_at, scene_at, scene_shows_at, binding_count };
+enum Binding { settings_at, source_at, in_front_at, smooth_at, edges_at, large_at, art_at, team_at, icons_at, panel_at, sprites_at, scene_at, scene_shows_at, bar_at, binding_count };
 constexpr VkFormat depth_format = VK_FORMAT_D32_SFLOAT, view_format = VK_FORMAT_R8G8B8A8_UNORM;
 constexpr VkSampleCountFlagBits view_samples = VK_SAMPLE_COUNT_4_BIT; // which every graphics card has
 constexpr std::uint32_t arts = 3; // behind, in front, film
@@ -97,12 +97,14 @@ struct Gpu::Work {
     std::mutex mutex;
     std::condition_variable changed, ended;
     Picture waiting;
-    Panel waiting_panel;
+    Panel waiting_panel, waiting_bar;
+    int waiting_bar_left = 0, waiting_bar_top = 0;
     Layout waiting_layout;
-    bool has_picture = false, has_panel = false, repaint = false, stopping = false, has_ended = false;
+    bool has_picture = false, has_panel = false, has_bar = false, repaint = false, stopping = false, has_ended = false;
     std::atomic<bool> failed{false};
 
     Picture last; // of the game's thread
+    float track_same = 0; // the same; 0 without a view in its last picture
 
     // All others belong to the thread that draws, once it runs.
     std::shared_ptr<Scenery> scenery;
@@ -158,7 +160,9 @@ struct Gpu::Work {
     std::array<Frame, 2> frames;
     std::size_t next_frame = 0;
 
-    Texture source, in_front, smooth, edges, large, icons, panel, sprite_art, nothing;
+    Texture source, in_front, smooth, edges, large, icons, panel, sprite_art, bar, nothing;
+    bool bar_shown = false;
+    int bar_left = 0, bar_top = 0;
     bool new_source = false, enlarge = false, panel_open = false;
     struct Loaded { // pictures of the scenery
         std::weak_ptr<Scenery::Art> art;
@@ -205,9 +209,9 @@ struct Gpu::Work {
         make_frames();
         open_view();
         keep_shaders(system.shaders, known);
-        for (auto* texture : {&source, &in_front, &icons, &panel, &sprite_art, &nothing}) *texture = make(1, 1, VK_FORMAT_R8G8B8A8_UNORM, false);
+        for (auto* texture : {&source, &in_front, &icons, &panel, &sprite_art, &bar, &nothing}) *texture = make(1, 1, VK_FORMAT_R8G8B8A8_UNORM, false);
         const std::uint8_t black[4] = {};
-        for (auto* texture : {&source, &in_front, &icons, &panel, &sprite_art, &nothing}) load(*texture, black, sizeof black);
+        for (auto* texture : {&source, &in_front, &icons, &panel, &sprite_art, &bar, &nothing}) load(*texture, black, sizeof black);
         need_target(smooth, 1, 1, VK_FORMAT_A2B10G10R10_UNORM_PACK32, colour_pass);
         need_target(edges, 1, 1, VK_FORMAT_R16G16B16A16_SFLOAT, edges_pass);
         need_target(large, 1, 1, VK_FORMAT_A2B10G10R10_UNORM_PACK32, colour_pass);
@@ -784,7 +788,7 @@ struct Gpu::Work {
 
     std::unique_ptr<SceneArt> scene_art;
     bool smooth_ground = false; // whether the card can sharpen textures seen at a flat angle
-    bool can_view = false;
+    std::atomic<bool> can_view{false}; // the game's thread also looks at it
     VkSampler repeating = VK_NULL_HANDLE, sky_sampler = VK_NULL_HANDLE;
     VkDescriptorSetLayout one_texture = VK_NULL_HANDLE;
     VkDescriptorPool view_descriptors = VK_NULL_HANDLE;
@@ -824,6 +828,9 @@ struct Gpu::Work {
     std::vector<ViewRun> view_runs;
 
     bool view_shown() const { return can_view && layout.filter == 0 && view.scene && view_art.target; }
+    bool full() const { return layout.full && view_shown(); }
+    // Whether there is a screen to widen: its frame has to be that of the scenery.
+    bool wide() const { return layout.wide && !layout.full && can_view && layout.filter == 0 && view.scene && found && layout.wing > 0; }
     bool art_is_coming() const { return view_shown() && scene_art->waiting(); }
 
     // Without this everything else works, so failures do not matter.
@@ -1117,9 +1124,18 @@ struct Gpu::Work {
             // Its pixels are those of the window.
             const auto& scene = *view.scene;
             const float across = static_cast<float>(layout.width) / static_cast<float>(Scenery::game_width), down = static_cast<float>(layout.height) / static_cast<float>(Scenery::game_height);
-            const float left = static_cast<float>(layout.wing) + static_cast<float>(view.left) * across, top = static_cast<float>(view.top) * down;
-            const int box[] = {static_cast<int>(left), static_cast<int>(top), static_cast<int>(std::ceil(left + static_cast<float>(scene.width) * across)),
-                               static_cast<int>(std::ceil(top + static_cast<float>(scene.height) * down))};
+            float left = static_cast<float>(layout.wing) + static_cast<float>(view.left) * across, top = static_cast<float>(view.top) * down;
+            float right = left + static_cast<float>(scene.width) * across, bottom = top + static_cast<float>(scene.height) * down;
+            float aspect = static_cast<float>(scene.width) / static_cast<float>(scene.height); // of what belongs there
+            if (layout.full) {
+                left = top = 0, right = static_cast<float>(std::max(layout.window_width, 1)), bottom = static_cast<float>(std::max(layout.window_height, 1));
+                aspect = right / bottom;
+            } else if (wide()) {
+                const auto more = static_cast<float>(layout.wing);
+                left -= more, right += more;
+                aspect *= (right - left) / (right - left - 2 * more);
+            }
+            const int box[] = {static_cast<int>(left), static_cast<int>(top), static_cast<int>(std::ceil(right)), static_cast<int>(std::ceil(bottom))};
             const std::int32_t now[] = {box[0], box[1], box[2] - box[0], box[3] - box[1]};
             if (!std::equal(std::begin(now), std::end(now), view_box)) std::copy(std::begin(now), std::end(now), view_box), new_view = true;
             if (need(view_mask, Scenery::game_width, Scenery::game_height, VK_FORMAT_R8_UNORM)) new_mask = true;
@@ -1130,8 +1146,13 @@ struct Gpu::Work {
             view_corners.clear();
             view_runs.clear();
             const float width = static_cast<float>(now[2]), height = static_cast<float>(now[3]);
+            const float wide_as = static_cast<float>(scene.width), high_as = static_cast<float>(scene.height);
+            // How much of the view it takes across. When the camera has not followed yet, that differs from 1.
+            const float spread = scene.aspect / aspect;
             const auto add = [&](float x, float y, float w, float u, float v, const std::array<float, 3>& light) {
-                x = (left - static_cast<float>(now[0]) + x * across) * 2 / width - 1, y = (top - static_cast<float>(now[1]) + y * down) * 2 / height - 1;
+                x = (x / wide_as - 0.5f) * spread + 0.5f;
+                x = (left - static_cast<float>(now[0]) + x * (right - left)) * 2 / width - 1;
+                y = (top - static_cast<float>(now[1]) + y / high_as * (bottom - top)) * 2 / height - 1;
                 constexpr float nearest = 0.05f; // nothing of the game comes that close
                 view_corners.push_back({{x * w, y * w, nearest, w}, {u, v}, {light[0], light[1], light[2]}});
             };
@@ -1143,13 +1164,17 @@ struct Gpu::Work {
             if (scene.sky) {
                 const auto* texture = view_texture(scene.sky, true);
                 const float sky_width = static_cast<float>(scene.sky->width), sky_height = static_cast<float>(scene.sky->height);
-                const float right = static_cast<float>(scene.width), bottom = static_cast<float>(std::clamp(scene.sky->height - scene.sky_y, 0, scene.height));
+                const float bottom = static_cast<float>(std::clamp(scene.sky->height - scene.sky_y, 0, scene.height));
+                // The game does not make the sky narrower with the rest. It has
+                // the same middle, and more on both sides.
+                const float left = wide_as / 2 - wide_as / 2 / spread, right = wide_as / 2 + wide_as / 2 / spread;
+                const auto across_sky = [&](float x) { return wide_as / 2 + (x - wide_as / 2) * scene.aspect * high_as / wide_as; };
                 constexpr float far = 1e6f;
-                for (const auto& [x, y] : {std::pair{0.0f, 0.0f}, {right, 0.0f}, {0.0f, bottom}, {right, 0.0f}, {0.0f, bottom}, {right, bottom}})
-                    add(x, y, far, (x + static_cast<float>(scene.sky_x)) / sky_width, (y + static_cast<float>(scene.sky_y)) / sky_height, texture->light);
+                for (const auto& [x, y] : {std::pair{left, 0.0f}, {right, 0.0f}, {left, bottom}, {right, 0.0f}, {left, bottom}, {right, bottom}})
+                    add(x, y, far, (across_sky(x) + static_cast<float>(scene.sky_x)) / sky_width, (y + static_cast<float>(scene.sky_y)) / sky_height, texture->light);
                 view_runs.push_back({texture, 0, 6});
                 const float end = static_cast<float>(scene.height);
-                for (const auto& [x, y] : {std::pair{0.0f, bottom}, {right, bottom}, {0.0f, end}, {right, bottom}, {0.0f, end}, {right, end}}) add(x, y, far, 0, 0, view_palette[scene.below_sky]);
+                for (const auto& [x, y] : {std::pair{left, bottom}, {right, bottom}, {left, end}, {right, bottom}, {left, end}, {right, end}}) add(x, y, far, 0, 0, view_palette[scene.below_sky]);
                 view_runs.push_back({white_texture(white), 6, 6});
             }
             // How dark each row of the shades is.
@@ -1429,6 +1454,23 @@ struct Gpu::Work {
                 for (std::size_t c = 0; c < 3; ++c) s.team[i][c] = static_cast<float>((*layers.team)[i][c]) / 255;
         }
         if (view_shown()) std::copy(std::begin(view_box), std::end(view_box), s.view);
+        s.pointer_by[2] = full();
+        if (wide() && view_shown()) {
+            const auto across = [&](int x) { return layout.wing + x * layout.width / Scenery::game_width; };
+            const auto down = [&](int y) { return y * layout.height / Scenery::game_height; };
+            const int spread[] = {view_box[0] + layout.wing, view_box[0] + view_box[2] - layout.wing, down(wide_top), down(wide_bottom)};
+            std::copy(std::begin(spread), std::end(spread), s.spread);
+            if (layout.pointer_right || layout.pointer_down) {
+                const auto box = Scenery::pointer_box(picture.pointer.x, picture.pointer.y);
+                const int from[] = {across(box.left), down(box.top), across(box.right), down(box.bottom)};
+                std::copy(std::begin(from), std::end(from), s.pointer);
+                s.pointer_by[0] = layout.pointer_right, s.pointer_by[1] = layout.pointer_down;
+            }
+        }
+        if (bar_shown && view.scene) {
+            const int box[] = {bar_left, bar_top, bar.width, bar.height};
+            std::copy(std::begin(box), std::end(box), s.bar);
+        }
         std::memcpy(frame.settings.bytes, &s, sizeof s);
     }
 
@@ -1440,7 +1482,7 @@ struct Gpu::Work {
         const auto add = [&](const Texture& texture) {
             images[used++] = {sampler, texture.image ? texture.view : nothing.view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL};
         };
-        const Texture* single[binding_count] = {nullptr, &source, &in_front, &smooth, &edges, &large, nullptr, nullptr, &icons, &panel, &sprite_art, &view_art, &view_mask};
+        const Texture* single[binding_count] = {nullptr, &source, &in_front, &smooth, &edges, &large, nullptr, nullptr, &icons, &panel, &sprite_art, &view_art, &view_mask, &bar};
         for (std::uint32_t i = 0; i < binding_count; ++i) {
             auto& write = writes[i];
             write.sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
@@ -1559,7 +1601,7 @@ struct Gpu::Work {
         write_settings(frame, art.data());
         write_set(frame, art.data());
         CmdBindDescriptorSets(frame.buffer, VK_PIPELINE_BIND_POINT_GRAPHICS, pipeline_layout, 0, 1, &frame.set, 0, nullptr);
-        if (enlarge && layout.filter == 0) {
+        if (enlarge && layout.filter == 0 && !full()) {
             draw_on(frame.buffer, smooth_pipeline, colour_pass, smooth);
             draw_on(frame.buffer, edges_pipeline, edges_pass, edges);
             draw_on(frame.buffer, enlarge_pipeline, colour_pass, large);
@@ -1597,8 +1639,8 @@ struct Gpu::Work {
     void run() {
         bool again = false;
         for (;;) {
-            bool look = false, load_panel = false;
-            Panel next_panel;
+            bool look = false, load_panel = false, load_bar = false;
+            Panel next_panel, next_bar;
             {
                 std::unique_lock lock(mutex);
                 const auto ready = [&] { return stopping || repaint || again; };
@@ -1609,18 +1651,18 @@ struct Gpu::Work {
                 if (has_picture) std::swap(picture, waiting), has_picture = false, look = true;
                 if (!(layout == waiting_layout)) layout = waiting_layout, look = true;
                 if (has_panel) next_panel = std::move(waiting_panel), has_panel = false, load_panel = true;
+                if (has_bar) next_bar = std::move(waiting_bar), bar_left = waiting_bar_left, bar_top = waiting_bar_top, has_bar = false, load_bar = true;
             }
-            if (load_panel) {
-                panel_open = !next_panel.pixels.empty();
-                if (panel_open) {
-                    std::vector<std::uint8_t> bytes;
-                    bytes.reserve(next_panel.pixels.size() * 4);
-                    for (const auto p : next_panel.pixels)
-                        for (const int shift : {16, 8, 0, 24}) bytes.push_back(static_cast<std::uint8_t>(p >> shift));
-                    need(panel, next_panel.width, next_panel.height, VK_FORMAT_R8G8B8A8_UNORM);
-                    load(panel, bytes.data(), bytes.size());
-                }
-            }
+            const auto load_pixels = [&](Texture& texture, const Panel& from) {
+                std::vector<std::uint8_t> bytes;
+                bytes.reserve(from.pixels.size() * 4);
+                for (const auto p : from.pixels)
+                    for (const int shift : {16, 8, 0, 24}) bytes.push_back(static_cast<std::uint8_t>(p >> shift));
+                need(texture, from.width, from.height, VK_FORMAT_R8G8B8A8_UNORM);
+                load(texture, bytes.data(), bytes.size());
+            };
+            if (load_panel && (panel_open = !next_panel.pixels.empty())) load_pixels(panel, next_panel);
+            if (load_bar && (bar_shown = !next_bar.pixels.empty())) load_pixels(bar, next_bar);
             if (look && picture.width) analyse();
             again = !draw();
         }
@@ -1671,7 +1713,7 @@ struct Gpu::Work {
         destroy_screens();
         if (swapchain) DestroySwapchainKHR(device, swapchain, nullptr);
         close_view();
-        for (auto* texture : {&source, &in_front, &smooth, &edges, &large, &icons, &panel, &sprite_art, &nothing}) destroy(*texture);
+        for (auto* texture : {&source, &in_front, &smooth, &edges, &large, &icons, &panel, &sprite_art, &bar, &nothing}) destroy(*texture);
         for (auto& l : loaded) destroy(l.colours), destroy(l.team);
         for (auto& texture : spare) destroy(texture);
         destroy(large_upload);
@@ -1748,7 +1790,10 @@ void Gpu::show(const std::uint8_t* pixels, int width, int height, const std::uin
         last.numbers.assign(numbers, numbers + width * height);
         last.palette.assign(palette, palette + 768);
     }
-    last.scene = numbers && width == Scenery::game_width && height == Scenery::game_height ? scene::find(numbers) : ShownScene{};
+    auto scene = numbers && width == Scenery::game_width && height == Scenery::game_height ? scene::find(numbers) : ShownScene{};
+    work_->track_same = scene.scene ? scene.same : 0;
+    // A view that fills the window stays until track::update gives it up.
+    if (scene.scene || !work_->waiting_layout.full) last.scene = std::move(scene);
     work_->hand_over([this] {
         work_->waiting = work_->last;
         work_->has_picture = true;
@@ -1762,5 +1807,22 @@ void Gpu::show_panel(const std::uint32_t* pixels, int width, int height) {
         if (pixels) panel.pixels.assign(pixels, pixels + static_cast<std::size_t>(width) * static_cast<std::size_t>(height));
         panel.width = width, panel.height = height;
         work_->has_panel = true;
+    });
+}
+
+Gpu::Track Gpu::track() const {
+    const auto& last = work_->last;
+    if (!work_->can_view || work_->failed || !last.scene.scene || work_->track_same <= 0) return {};
+    return {true, last.scene.left, last.scene.top, last.scene.scene->width, last.scene.scene->height, work_->track_same};
+}
+
+void Gpu::show_bar(const std::uint32_t* pixels, int left, int top, int width, int height) {
+    work_->hand_over([&] {
+        auto& bar = work_->waiting_bar;
+        bar = {};
+        if (pixels) bar.pixels.assign(pixels, pixels + static_cast<std::size_t>(width) * static_cast<std::size_t>(height));
+        bar.width = width, bar.height = height;
+        work_->waiting_bar_left = left, work_->waiting_bar_top = top;
+        work_->has_bar = true;
     });
 }
