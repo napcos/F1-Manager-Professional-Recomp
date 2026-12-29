@@ -1,5 +1,6 @@
 cmake_minimum_required(VERSION 3.20)
-project(F1ManagerRecomp VERSION 0.12.0 LANGUAGES C CXX)
+project(F1ManagerRecomp VERSION 0.11.0 LANGUAGES C CXX)
+set(F1_VERSION RTBETA) # what the programs show: 0.11.0 with ray tracing, not a numbered release
 
 if(NOT CMAKE_SIZEOF_VOID_P EQUAL 8)
     message(FATAL_ERROR "A 64-bit x86 compiler is required.")
@@ -99,7 +100,7 @@ else()
 endif()
 target_link_libraries(runtime PRIVATE guest_code)
 target_compile_features(runtime PRIVATE cxx_std_17)
-target_compile_definitions(runtime PRIVATE F1_VERSION="${PROJECT_VERSION}")
+target_compile_definitions(runtime PRIVATE F1_VERSION="${F1_VERSION}")
 if(MSVC)
     target_compile_definitions(runtime PRIVATE _CRT_SECURE_NO_WARNINGS)
     target_compile_options(runtime PRIVATE $<$<COMPILE_LANGUAGE:CXX>:/utf-8>)

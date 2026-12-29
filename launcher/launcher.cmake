@@ -1,7 +1,7 @@
 # The program that players use. It holds the installer and the runtime.
 add_executable(launcher WIN32 launcher/main.cpp launcher/command_line.cpp launcher/download.cpp launcher/installation.cpp launcher/drawing.cpp launcher/editor_page.cpp runtime/canvas.cpp runtime/font.asm)
 set_target_properties(launcher PROPERTIES OUTPUT_NAME f1-launcher)
-target_compile_definitions(launcher PRIVATE F1_VERSION="${PROJECT_VERSION}"
+target_compile_definitions(launcher PRIVATE F1_VERSION="${F1_VERSION}"
     F1_HD_ITALIAN_URL="${F1_HD_ITALIAN_URL}" F1_HD_ENGLISH_URL="${F1_HD_ENGLISH_URL}")
 target_include_directories(launcher PRIVATE launcher runtime third_party/stb third_party/barlow)
 target_link_libraries(launcher PRIVATE installer editor)

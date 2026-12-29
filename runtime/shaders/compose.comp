@@ -31,7 +31,21 @@ void main() {
             }
             colour *= lit(uint(own.w + 0.5), normal, here.x, here.y);
         }
-        const vec4 other = imageLoad(mirrored, pixel);
+        vec4 other = imageLoad(mirrored, pixel);
+        if (mirrors != 0 && wet > 0 && uint(own.w + 0.5) == road) {
+            // Each pixel looks another way over the rough road: together with its neighbours it is smooth.
+            float weights = 1;
+            for (int y = -2; y <= 2; ++y)
+                for (int x = -2; x <= 2; ++x) {
+                    const ivec2 near = pixel + ivec2(x, y);
+                    if ((x == 0 && y == 0) || any(lessThan(near, ivec2(0))) || any(greaterThanEqual(near, all))) continue;
+                    const vec4 what = imageLoad(seen, near);
+                    if (what.z <= 0 || uint(what.w + 0.5) != road) continue;
+                    other += imageLoad(mirrored, near);
+                    weights += 1;
+                }
+            other /= weights;
+        }
         colour = mix(colour, other.rgb, clamp(other.a, 0, 1));
     }
     imageStore(finished, pixel, vec4(clamp(colour, 0, 1), 1));
