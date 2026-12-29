@@ -92,7 +92,9 @@ public:
         for (int y = 0; y < height; ++y) own->numbers.insert(own->numbers.end(), pixels + y * row, pixels + y * row + width);
         own->checksum = checksum(*own);
         const auto it = known_.find(own->checksum);
-        return it == known_.end() ? own : it->second;
+        if (it != known_.end()) return it->second;
+        const auto dark = darkened(*own);
+        return dark ? dark : own;
     }
 
     const std::vector<Texture>& skies() const { return skies_; }
@@ -100,6 +102,48 @@ public:
 private:
     std::map<std::uint64_t, Texture> known_; // by the checksums of all their sizes
     std::vector<Texture> skies_;
+    struct Small {
+        std::vector<std::uint8_t> numbers;
+        Texture whole;
+    };
+    std::map<std::pair<int, int>, std::vector<Small>> small_; // by their size
+
+    // The whole texture of one with other numbers, or null.
+    Texture darkened(const SceneTexture& seen) const {
+        const auto it = small_.find({seen.width, seen.height});
+        if (it == small_.end()) return nullptr;
+        const auto colours = [](const std::vector<std::uint8_t>& numbers) {
+            std::array<bool, 256> has{};
+            for (const auto n : numbers) has[n] = true;
+            return static_cast<std::size_t>(std::count(has.begin(), has.end(), true));
+        };
+        // Some become the same, but one with hardly any left could be made of each texture.
+        const auto left = colours(seen.numbers);
+        for (const auto& small : it->second) {
+            std::array<int, 256> now;
+            now.fill(-1);
+            std::size_t i = 0;
+            for (; i < small.numbers.size(); ++i) {
+                auto& n = now[small.numbers[i]];
+                if (n >= 0 && n != seen.numbers[i]) break;
+                n = seen.numbers[i];
+            }
+            if (i < small.numbers.size() || left < 3 || left * 4 < colours(small.numbers)) continue;
+            auto texture = std::make_shared<SceneTexture>();
+            texture->width = small.whole->width, texture->height = small.whole->height;
+            texture->brighter = small.whole;
+            for (int n = 0; n < 256; ++n) // those that the small one lacks are like their neighbours
+                for (int far = 0, found = 0; far < 256 && !found; ++far)
+                    for (const int other : {n - far, n + far})
+                        if (other >= 0 && other < 256 && now[static_cast<std::size_t>(other)] >= 0 && !found) texture->darker[static_cast<std::size_t>(n)] = static_cast<std::uint8_t>(now[static_cast<std::size_t>(other)]), found = 1;
+            if (now[0] < 0) texture->darker[0] = 0;
+            texture->numbers.reserve(small.whole->numbers.size());
+            for (const auto n : small.whole->numbers) texture->numbers.push_back(texture->darker[n]);
+            texture->checksum = checksum(*texture);
+            return texture;
+        }
+        return nullptr;
+    }
 
     static std::uint64_t checksum(const SceneTexture& texture) {
         return recomp::LargeImages::checksum(texture.width, texture.height, true, texture.numbers.data(), texture.numbers.size());
@@ -142,6 +186,7 @@ private:
             for (int y = 0; y < texture->height; y += step)
                 for (int x = 0; x < texture->width; x += step) small.numbers.push_back(texture->numbers[static_cast<std::size_t>(y * texture->width + x)]);
             known_.emplace(checksum(small), texture);
+            small_[{small.width, small.height}].push_back({std::move(small.numbers), texture});
         }
     }
 };

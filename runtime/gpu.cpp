@@ -803,6 +803,7 @@ struct Gpu::Work {
         std::shared_ptr<const SceneTexture> from;
         std::vector<std::uint8_t> used;        // which numbers of colours it has
         SceneArt::Palette made_for{};          // when it has the colours of the game
+        std::array<float, 256> amounts{};      // of the pixels of each colour, when the game made it darker
         std::array<float, 3> light{1, 1, 1};   // from those to the ones of now
         const SpriteArt::Look* look = nullptr; // of the large one, once that is here
         std::uint64_t last_use = 0;
@@ -1047,6 +1048,8 @@ struct Gpu::Work {
             for (const auto number : from->numbers) has[number] = true;
             for (std::size_t i = 1; i < has.size(); ++i)
                 if (has[i]) texture.used.push_back(static_cast<std::uint8_t>(i));
+            if (from->brighter)
+                for (const auto number : from->brighter->numbers) texture.amounts[number] += number ? 1.0f : 0.0f;
         }
         if (texture.look) {
             const auto& look = *texture.look;
@@ -1057,6 +1060,13 @@ struct Gpu::Work {
                 }
             }, texture.light);
             for (auto& l : texture.light) l = std::min(l, 1.25f);
+            if (from->brighter) // as much darker as all its pixels together
+                for (std::size_t c = 0; c < 3; ++c) {
+                    float before = 0, now = 0;
+                    for (std::size_t i = 0; i < texture.amounts.size(); ++i)
+                        before += texture.amounts[i] * view_palette[i][c], now += texture.amounts[i] * view_palette[from->darker[i]][c];
+                    if (before > 0) texture.light[c] = std::min(texture.light[c] * now / before, 1.25f);
+                }
             return &texture;
         }
         const bool same = texture.art.image && fit([&](const auto& each) {

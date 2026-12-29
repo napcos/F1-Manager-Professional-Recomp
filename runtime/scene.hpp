@@ -1,4 +1,5 @@
 #pragma once
+#include <array>
 #include <cstdint>
 #include <memory>
 #include <vector>
@@ -17,6 +18,10 @@ struct SceneTexture {
     int width = 0, height = 0;
     std::vector<std::uint8_t> numbers; // of colours, top row first; 0 is empty
     std::uint64_t checksum = 0;        // see recomp::LargeImages::checksum, "solid"
+    // In bad weather the game gives each colour of a texture the number of a
+    // darker one. This is then the texture as it was, and what became of its numbers.
+    std::shared_ptr<const SceneTexture> brighter;
+    std::array<std::uint8_t, 256> darker{};
 };
 
 struct Scene {

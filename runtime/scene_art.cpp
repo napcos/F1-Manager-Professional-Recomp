@@ -93,7 +93,7 @@ SceneArt::Levels SceneArt::plain(const SceneTexture& texture, const Palette& pal
 }
 
 const SpriteArt::Look* SceneArt::find(const SceneTexture& texture) const {
-    const auto* looks = art_ ? art_->find(texture.checksum) : nullptr;
+    const auto* looks = art_ ? art_->find(texture.brighter ? texture.brighter->checksum : texture.checksum) : nullptr;
     return looks && !looks->empty() ? &looks->front() : nullptr;
 }
 
