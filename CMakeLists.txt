@@ -73,10 +73,10 @@ target_sources(guest_code INTERFACE ${PROJECT_SOURCE_DIR}/runtime/game_memory.cp
 
 # Stands in for DOS and the PC hardware: the game's program without the game.
 # The installer adds the converted code and the disc.
-add_executable(runtime runtime/main.cpp runtime/canvas.cpp runtime/cheats.cpp runtime/divide.cpp runtime/dos.cpp runtime/drivers.cpp
-    runtime/files.cpp runtime/game.cpp runtime/gpu.cpp runtime/input.cpp runtime/memory.cpp runtime/menu.cpp runtime/scenery.cpp runtime/snapshot.cpp runtime/sound.cpp
+add_executable(runtime runtime/main.cpp runtime/canvas.cpp runtime/cheats.cpp runtime/divide.cpp runtime/dos.cpp runtime/draw.asm runtime/draw.cpp runtime/drivers.cpp
+    runtime/files.cpp runtime/game.cpp runtime/gpu.cpp runtime/input.cpp runtime/memory.cpp runtime/menu.cpp runtime/scenery.cpp runtime/snapshot.cpp runtime/sound.cpp runtime/sprites.cpp
     runtime/upscale.cpp runtime/video.cpp runtime/window.cpp runtime/font.asm)
-target_include_directories(runtime PRIVATE include runtime third_party/stb third_party/barlow third_party/vulkan)
+target_include_directories(runtime PRIVATE include runtime ${sr_asm} third_party/stb third_party/barlow third_party/vulkan)
 set_source_files_properties(runtime/font.asm PROPERTIES
     OBJECT_DEPENDS "${PROJECT_SOURCE_DIR}/third_party/barlow/BarlowCondensed-SemiBold.ttf")
 if(NOT WIN32)
@@ -97,7 +97,7 @@ else()
 endif()
 
 # Changes the data and pictures of an installed game.
-add_library(editor STATIC editor/backgrounds.cpp editor/editor.cpp editor/game_files.cpp editor/graphics.cpp editor/picture.cpp)
+add_library(editor STATIC editor/backgrounds.cpp editor/editor.cpp editor/game_files.cpp editor/graphics.cpp editor/large_pictures.cpp editor/picture.cpp)
 target_include_directories(editor PUBLIC include editor PRIVATE third_party/stb)
 target_compile_features(editor PUBLIC cxx_std_17)
 if(MSVC)
@@ -136,7 +136,7 @@ if(BUILD_TESTING)
     target_link_libraries(memory-tests PRIVATE guest_link)
     add_test(NAME memory-tests COMMAND memory-tests)
 
-    add_executable(upscale-tests tests/test_upscale.cpp runtime/upscale.cpp runtime/scenery.cpp)
+    add_executable(upscale-tests tests/test_upscale.cpp runtime/upscale.cpp runtime/scenery.cpp runtime/sprites.cpp)
     target_include_directories(upscale-tests PRIVATE include runtime third_party/stb)
     target_compile_features(upscale-tests PRIVATE cxx_std_17)
     target_link_libraries(upscale-tests PRIVATE Threads::Threads)
@@ -153,6 +153,15 @@ if(BUILD_TESTING)
         target_compile_options(editor-tests PRIVATE /utf-8)
     endif()
     add_test(NAME editor-tests COMMAND editor-tests)
+
+    add_executable(sprites-tests tests/test_sprites.cpp runtime/sprites.cpp)
+    target_include_directories(sprites-tests PRIVATE runtime third_party/stb)
+    target_link_libraries(sprites-tests PRIVATE editor)
+    if (MSVC)
+        target_compile_options(sprites-tests PRIVATE /utf-8)
+        target_compile_definitions(sprites-tests PRIVATE _CRT_SECURE_NO_WARNINGS)
+    endif()
+    add_test(NAME sprites-tests COMMAND sprites-tests)
 
     add_executable(divide-tests tests/test_divide.cpp runtime/divide.cpp)
     target_include_directories(divide-tests PRIVATE runtime)

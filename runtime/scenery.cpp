@@ -775,7 +775,7 @@ void Scenery::scale_icons() {
 }
 
 Scenery::Rows Scenery::look(const std::uint8_t* pixels, const std::uint8_t* palette, const Pointer& pointer, const Place& place, const Share& share,
-                            std::vector<std::uint8_t>& layer) {
+                            std::vector<std::uint8_t>& layer, const std::vector<std::uint8_t>* also_busy) {
     const int before = current_, over_before = over_, brightness_before = brightness_;
     const auto team_before = team_;
     const auto on_before = on_;
@@ -816,7 +816,8 @@ Scenery::Rows Scenery::look(const std::uint8_t* pixels, const std::uint8_t* pale
         compare(pictures_[static_cast<std::size_t>(current_)], pixels, pointer, share);
         if (current_ != before) on_ = {};
         arrange(pixels, palette, pointer, icons, layer);
-        busy.assign(game_width / cell * (game_height / cell), 0);
+        if (also_busy) busy = *also_busy;
+        else busy.assign(game_width / cell * (game_height / cell), 0);
         const Box box = pointer_box(pointer.x, pointer.y);
         for (int y = 0; y < game_height; ++y) {
             auto line = drawn_.begin() + y * game_width;

@@ -2,12 +2,11 @@
 
 #include "recomp/language.hpp"
 
-#include "recomp/backgrounds.hpp"
-
 #include <algorithm>
 #include <cmath>
 #include <limits>
 #include <memory>
+#include <new>
 #include <stdexcept>
 
 #ifdef __GNUC__
@@ -22,6 +21,10 @@
 #define STB_IMAGE_STATIC
 #define STB_IMAGE_IMPLEMENTATION
 #include "stb_image.h"
+#define STBI_WRITE_NO_STDIO
+#define STB_IMAGE_WRITE_STATIC
+#define STB_IMAGE_WRITE_IMPLEMENTATION
+#include "stb_image_write.h"
 #ifdef __GNUC__
 #pragma GCC diagnostic pop
 #endif
@@ -41,44 +44,13 @@ Picture decode_picture(const Bytes& file) {
     return picture;
 }
 
-// Without compression, so that it needs no library.
 Bytes encode_png(const Picture& picture) {
-    Bytes out{0x89, 'P', 'N', 'G', '\r', '\n', 0x1a, '\n'};
-    const auto word = [](Bytes& to, std::uint32_t value) {
-        for (int shift = 24; shift >= 0; shift -= 8) to.push_back(static_cast<std::uint8_t>(value >> shift));
+    Bytes out;
+    const auto add = [](void* to, void* data, int size) {
+        const auto* bytes = static_cast<const std::uint8_t*>(data);
+        static_cast<Bytes*>(to)->insert(static_cast<Bytes*>(to)->end(), bytes, bytes + size);
     };
-    const auto part = [&](const char* name, const Bytes& contents) {
-        word(out, static_cast<std::uint32_t>(contents.size()));
-        const auto start = out.size();
-        out.insert(out.end(), name, name + 4);
-        out.insert(out.end(), contents.begin(), contents.end());
-        word(out, recomp::OwnBackground::checksum(&out[start], out.size() - start));
-    };
-    Bytes head;
-    word(head, static_cast<std::uint32_t>(picture.width));
-    word(head, static_cast<std::uint32_t>(picture.height));
-    head.insert(head.end(), {8, 6, 0, 0, 0}); // 8 bits, red, green, blue and opacity
-    part("IHDR", head);
-
-    Bytes rows;
-    const auto stride = static_cast<std::size_t>(picture.width) * 4;
-    rows.reserve((stride + 1) * static_cast<std::size_t>(picture.height));
-    for (int y = 0; y < picture.height; ++y) {
-        rows.push_back(0);
-        rows.insert(rows.end(), picture.at(0, y), picture.at(0, y) + stride);
-    }
-    Bytes packed{0x78, 0x01};
-    std::uint32_t a = 1, b = 0;
-    for (const auto value : rows) a = (a + value) % 65521, b = (b + a) % 65521;
-    for (std::size_t at = 0; at < rows.size(); at += 65535) {
-        const auto size = std::min<std::size_t>(65535, rows.size() - at);
-        packed.push_back(at + size == rows.size());
-        for (const auto value : {size, ~size}) packed.push_back(static_cast<std::uint8_t>(value)), packed.push_back(static_cast<std::uint8_t>(value >> 8));
-        packed.insert(packed.end(), rows.begin() + static_cast<std::ptrdiff_t>(at), rows.begin() + static_cast<std::ptrdiff_t>(at + size));
-    }
-    word(packed, b << 16 | a);
-    part("IDAT", packed);
-    part("IEND", {});
+    if (!stbi_write_png_to_func(add, &out, picture.width, picture.height, 4, picture.pixels.data(), picture.width * 4)) throw std::bad_alloc();
     return out;
 }
 

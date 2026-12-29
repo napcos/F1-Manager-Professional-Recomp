@@ -426,9 +426,9 @@ std::vector<Group> Editor::groups(Section section, int n) {
     return {};
 }
 
-std::optional<Image> Editor::image(Section section, int n) {
-    const auto of = [&](const char* change, const char* hint, std::function<Picture()> show, std::function<void(const Picture&)> replace) {
-        return Image{change, hint, show,
+std::vector<Image> Editor::images(Section section, int n) {
+    const auto of = [&](const char* change, const char* hint, std::function<Picture()> show, std::function<void(const Picture&)> replace, std::string name = {}) {
+        return Image{std::move(name), change, hint, show,
                      [this, replace](const std::filesystem::path& file) {
                          replace(decode_picture(read_file(file)));
                          changed_ = true;
@@ -437,24 +437,30 @@ std::optional<Image> Editor::image(Section section, int n) {
     };
     switch (section) {
     case drivers:
-        return of(tr("Cambia foto…", "Change photo…"), tr("Quadrata, almeno 75 x 75", "Square, at least 75 x 75"), [=] { return graphics().driver(n); }, [=](const Picture& p) { graphics().set_driver(n, p); });
+        return {of(tr("Cambia foto…", "Change photo…"), tr("Quadrata, meglio almeno 300 x 300", "Square, best at least 300 x 300"), [=] { return graphics().driver(n); }, [=](const Picture& p) { graphics().set_driver(n, p); })};
     case engineers:
-        return of(tr("Cambia foto…", "Change photo…"), tr("Quadrata, almeno 75 x 75", "Square, at least 75 x 75"), [=] { return graphics().engineer(n); }, [=](const Picture& p) { graphics().set_engineer(n, p); });
+        return {of(tr("Cambia foto…", "Change photo…"), tr("Quadrata, meglio almeno 300 x 300", "Square, best at least 300 x 300"), [=] { return graphics().engineer(n); }, [=](const Picture& p) { graphics().set_engineer(n, p); })};
     case teams:
-        return of(tr("Cambia logo…", "Change logo…"), tr("Almeno 86 x 62, anche con sfondo trasparente", "At least 86 x 62, may be transparent"), [=] { return graphics().logo(n); }, [=](const Picture& p) { graphics().set_logo(n, p); });
-    case engines:
-        return of(tr("Cambia immagine…", "Change picture…"), tr("Orizzontale, almeno 298 x 194", "Landscape, at least 298 x 194"), [=] { return graphics().engine(n); }, [=](const Picture& p) { graphics().set_engine(n, p); });
+        return {of(tr("Cambia logo…", "Change logo…"), tr("Meglio almeno 350 x 250, anche trasparente", "Best at least 350 x 250, may be transparent"), [=] { return graphics().logo(n); }, [=](const Picture& p) { graphics().set_logo(n, p); })};
+    case engines: {
+        const int logo = Graphics::logo_of_engine(n);
+        std::string hint = tr("Meglio almeno 280 x 270, anche trasparente", "Best at least 280 x 270, may be transparent");
+        for (int i = 0; i < count(engines); ++i)
+            if (i != n && Graphics::logo_of_engine(i) == logo) hint = tr("Lo usa anche ", "Also used by ") + name(engines, i);
+        return {of(tr("Cambia foto…", "Change photo…"), tr("Orizzontale, meglio almeno 1200 x 780", "Landscape, best at least 1200 x 780"), [=] { return graphics().engine(n); }, [=](const Picture& p) { graphics().set_engine(n, p); }, tr("Foto", "Photo")),
+                of(tr("Cambia logo…", "Change logo…"), hint.c_str(), [=] { return graphics().engine_logo(logo); }, [=](const Picture& p) { graphics().set_engine_logo(logo, p); }, "Logo")};
+    }
     case sponsors:
-        return of(tr("Cambia logo…", "Change logo…"), tr("Orizzontale, meglio PNG trasparente", "Landscape, best a transparent PNG"), [=] { return graphics().sponsor(sponsor_offsets(n)); },
-                  [=](const Picture& p) {
-                      auto offsets = sponsor_offsets(n);
-                      graphics().set_sponsor(offsets, p);
-                      set_sponsor_offsets(n, offsets);
-                  });
+        return {of(tr("Cambia logo…", "Change logo…"), tr("Orizzontale, meglio PNG trasparente largo 640", "Landscape, best a transparent PNG 640 wide"), [=] { return graphics().sponsor(n, sponsor_offsets(n)); },
+                   [=](const Picture& p) {
+                       auto offsets = sponsor_offsets(n);
+                       graphics().set_sponsor(n, offsets, p);
+                       set_sponsor_offsets(n, offsets);
+                   })};
     case circuits: return {};
     case backgrounds:
-        return Image{tr("Cambia sfondo…", "Change picture…"), tr("Meglio 2568 x 1440. I pulsanti devono restare al loro posto", "Best 2568 x 1440. Buttons must stay in place"), [=] { return backgrounds_->picture(n); }, [=](const std::filesystem::path& file) { backgrounds_->replace(n, file); },
-                     [=](const std::filesystem::path& file) { backgrounds_->export_to(n, file); }, backgrounds_->extension(n)};
+        return {Image{{}, tr("Cambia sfondo…", "Change picture…"), tr("Meglio 2568 x 1440. I pulsanti devono restare al loro posto", "Best 2568 x 1440. Buttons must stay in place"), [=] { return backgrounds_->picture(n); }, [=](const std::filesystem::path& file) { backgrounds_->replace(n, file); },
+                     [=](const std::filesystem::path& file) { backgrounds_->export_to(n, file); }, backgrounds_->extension(n)}};
     }
     return {};
 }
@@ -487,12 +493,14 @@ void Editor::restore(Section section, int n) {
     if (section == drivers) graphics().restore_driver(n);
     if (section == engineers) graphics().restore_engineer(n);
     if (section == teams) graphics().restore_logo(n);
-    if (section == engines) graphics().restore_engine(n);
+    if (section == engines) graphics().restore_engine(n), graphics().restore_engine_logo(Graphics::logo_of_engine(n));
+    if (section == sponsors) graphics().restore_sponsor(n);
 }
 
 void Editor::restore_all() {
     for (const auto& table : tables_) files_.restore(table.file);
     for (const char* name : {"USER_I.RSC", "F1_I.RSC"}) files_.restore(name);
+    LargePictures(files_.large_pictures()).remove_all();
     for (int i = 0; i < backgrounds_->count(); ++i) backgrounds_->restore(i);
     load();
 }

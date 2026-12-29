@@ -14,6 +14,7 @@ layout(binding = 0, std140) uniform Settings {
     int lit;             // a bit for each icon
     int wing;            // width of each wing in the window
     int wing_units;      // and in pixels of the game
+    int sprites;         // whether there are any
     vec4 team[256];      // its colours
 };
 const int scenery = 1, front = 2, film = 4, icons = 8, behind_team = 16, front_team = 32, film_team = 64;
@@ -25,10 +26,11 @@ layout(binding = 6) uniform sampler2D art[3]; // behind, front, film
 layout(binding = 7) uniform sampler2D team_art[3];
 layout(binding = 8) uniform sampler2D icon_art; // light times cover, cover, how much of the lit icon shows
 layout(binding = 9) uniform sampler2D panel_art;
+layout(binding = 10) uniform sampler2D sprite_art; // large letters and buttons: colours times cover, cover
 layout(location = 0) out vec4 result;
 
 const vec2 game = vec2(640, 480);
-const float art_wing = 108, icon_left = 470, icon_scale = 3;
+const float art_wing = 108, icon_left = 470, icon_scale = 3, sprite_scale = 4;
 
 vec3 enlarged(ivec2 at) { return texelFetch(large, clamp(at, ivec2(0), textureSize(large, 0) - 1), 0).rgb; }
 
@@ -107,6 +109,13 @@ vec3 with_scenery(vec2 at) {
     return mix(colour, drawn, visible);
 }
 
+// The colour with the large letters and buttons in front, as in SpriteLayer::blend.
+vec3 with_sprites(vec3 behind, vec2 at) {
+    const vec2 unit = game / vec2(picture.z - 2 * wing, picture.w);
+    const vec4 front = scaled(sprite_art, ((at - vec2(wing, 0)) * unit + vec2(art_wing, 0)) * sprite_scale, unit * sprite_scale);
+    return behind * (1 - front.a) + front.rgb;
+}
+
 void main() {
     const ivec2 here = ivec2(gl_FragCoord.xy);
     const ivec2 on_panel = here - panel.xy;
@@ -125,5 +134,6 @@ void main() {
     else if (filter_kind == 2) colour = texelFetch(source, ivec2(share * vec2(textureSize(source, 0))), 0).rgb;
     else if ((shows & scenery) != 0) colour = with_scenery(centre);
     else colour = sharpened(at);
+    if (filter_kind == 0 && sprites != 0) colour = with_sprites(colour, centre);
     result = vec4(colour * light, 1);
 }

@@ -2,6 +2,7 @@
 
 #include "gpu.hpp"
 #include "input.hpp"
+#include "sprites.hpp"
 #include "upscale.hpp"
 
 #include <algorithm>
@@ -65,7 +66,7 @@ void open_scenery() {
 // Starts drawing with Vulkan if that is possible.
 bool open_gpu(const Gpu::System& system) {
     try {
-        gpu = std::make_unique<Gpu>(system, scenery, vulkan == window::Vulkan::slow);
+        gpu = std::make_unique<Gpu>(system, scenery, sprites::art(), vulkan == window::Vulkan::slow);
         std::fprintf(stderr, "Drawing with Vulkan on %s\n", gpu->name().c_str());
         return true;
     } catch (const std::exception& e) {
@@ -97,13 +98,13 @@ void press(bool right, bool down) {
 void enlarge(const std::uint8_t* pixels, int width, int height, int to_width, int to_height, int room, const std::uint8_t* numbers,
              const std::uint8_t* palette) {
     int side = wing(to_width, room);
-    if (!upscaler) upscaler = std::make_unique<Upscaler>();
+    if (!upscaler) upscaler = std::make_unique<Upscaler>(sprites::art());
     if (to_height > highest_enlarged) {
         to_width = to_width * highest_enlarged / to_height;
         side = side * highest_enlarged / to_height;
         to_height = highest_enlarged;
     }
-    const Upscaler::Indexed indexed{numbers, palette, pointer};
+    const Upscaler::Indexed indexed{numbers, palette, pointer, sprites::drawn()};
     upscaler->submit(pixels, width, height, to_width, to_height, side, side ? scenery.get() : nullptr, numbers ? &indexed : nullptr);
 }
 }
@@ -451,7 +452,7 @@ void window::show(const std::uint8_t* pixels, int width, int height, const std::
     }
     if (gpu) {
         arrange();
-        return gpu->show(pixels, width, height, numbers, palette, pointer);
+        return gpu->show(pixels, width, height, numbers, palette, pointer, sprites::drawn());
     }
     const std::size_t size = static_cast<std::size_t>((width * 3 + 3) & ~3) * static_cast<std::size_t>(height);
     auto& picture = shared.picture;
@@ -774,7 +775,7 @@ void window::show(const std::uint8_t* pixels, int width, int height, const std::
         const auto [wide, high] = drawable();
         const auto to = target(wide, high);
         arrange(wide, high, to.x, to.y, to.w, to.h);
-        return gpu->show(pixels, width, height, numbers, palette, pointer);
+        return gpu->show(pixels, width, height, numbers, palette, pointer, sprites::drawn());
     }
     if (look.filter == Filter::hd) {
         int wide = 0, high = 0;

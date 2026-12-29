@@ -43,6 +43,7 @@ struct Group {
 };
 // The picture of an entry.
 struct Image {
+    std::string name; // empty when there is only one
     std::string change, hint; // what the button says, and which picture fits
     std::function<Picture()> show;
     std::function<void(const std::filesystem::path&)> replace;
@@ -62,7 +63,7 @@ public:
     int count(Section section) const;
     std::string name(Section section, int number) const;
     std::vector<Group> groups(Section section, int number);
-    std::optional<Image> image(Section section, int number);
+    std::vector<Image> images(Section section, int number);
     Backgrounds& scenes() { return *backgrounds_; }
 
     bool changed() const { return changed_; }
