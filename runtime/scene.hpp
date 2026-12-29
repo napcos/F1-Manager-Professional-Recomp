@@ -55,7 +55,8 @@ namespace scene {
 // From now on the triangles are written down. Must come after game::load and
 // before snapshot::start.
 void start(Files& files);
-// Before the game changes what the monitor shows: its view may be ready.
+// Before the game changes what the monitor shows: its view may be ready. Also
+// makes the game draw what is far away.
 void finish();
 // Whether a picture of 640x480 numbers of colours shows one of the last views.
 ShownScene find(const std::uint8_t* numbers);

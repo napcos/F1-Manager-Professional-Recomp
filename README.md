@@ -108,7 +108,7 @@ With a file `f1-hd.dat` next to the program, the backgrounds appear in high defi
 
 The same file can hold letters, buttons and other small images four times as large as the game's. The program keeps a list of what the game draws and where (`runtime/draw.cpp`), and shows the large image for as long as the small one is still in the game's picture (`runtime/sprites.cpp`). Without `f1-hd.dat`, only the photos, logos and liveries of the editor are large.
 
-Textures of the cars, the circuits and the sky are there too. The runtime notes what the game's 3D drivers draw (`runtime/scene.asm`, `runtime/scene.cpp`), and the graphics card draws the same view again in the size of the window, with smooth edges. That also works without the file, with the game's own textures. The processor cannot do it: without Vulkan the 3D view looks as before.
+Textures of the cars, the circuits and the sky are there too. The runtime notes what the game's 3D drivers draw (`runtime/scene.asm`, `runtime/scene.cpp`), and the graphics card draws the same view again in the size of the window, with smooth edges. That also works without the file, with the game's own textures. The processor cannot do it: without Vulkan the 3D view looks as before. The game leaves out everything beyond a short distance; the runtime makes it draw the whole circuit.
 
 The file holds graphics made from those of the game, so it is not in this repository; the releases have it as a separate download. `tools/hd/pack.py` makes it from a folder of pictures and describes that folder; `tools/hd/pack_sprites.py` then adds the small images and the textures in the same way. A file made for one language also works with the other, but leaves faint traces of the other texts in some panels.
 

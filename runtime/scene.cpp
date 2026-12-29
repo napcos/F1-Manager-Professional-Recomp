@@ -17,6 +17,19 @@ namespace {
 using Texture = std::shared_ptr<const SceneTexture>;
 constexpr int screen_width = 640, screen_height = 480;
 
+// The game leaves out what is further away than this, so stands and trees would
+// appear in front of the player's eyes. Its own distances are 150 to 450, by the
+// level of detail; a whole circuit fits in the one here. The game gives it to
+// each camera that it turns to. Both places are as far from the "sliders" in all editions.
+constexpr std::int16_t far_away = 4000;
+void look_far() {
+    std::int16_t distance;
+    auto* place = game::sliders - 0x3f8;
+    std::memcpy(&distance, place, sizeof distance);
+    if (distance != 150 && distance != 250 && distance != 350 && distance != 450) return;
+    std::memcpy(place, &far_away, sizeof far_away);
+}
+
 // What the 3D library draws, in order of the numbers that "softizf.dll" gives
 // its functions: with (T) a texture, (I) light that varies between the corners,
 // (F) light of the first corner. All look at the distance. The size of the
@@ -390,6 +403,7 @@ void scene::start(Files& where) {
 }
 
 void scene::finish() {
+    look_far();
     if (!next || finished || !usable(work->colours, 1) || !usable(work->depth, 2) || next->width != static_cast<int>(work->colours.width) ||
         next->height != static_cast<int>(work->colours.height))
         return;
