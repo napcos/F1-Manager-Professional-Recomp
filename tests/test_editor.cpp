@@ -18,10 +18,10 @@ void word(std::string& bytes, std::size_t at, int value) {
 }
 int word(const editor::Bytes& bytes, std::size_t at) { return bytes[at] | bytes[at + 1] << 8 | bytes[at + 2] << 16 | bytes[at + 3] << 24; }
 
-// A disc with files in one folder, and next to it those whose names begin with a slash.
+// A disc with files in one folder, next to it those whose names begin with a slash, and the past seasons in theirs.
 std::string disc(const std::map<std::string, std::string>& files, const std::string& folder) {
     constexpr std::size_t sector = 2048;
-    std::string bytes(19 * sector, '\0');
+    std::string bytes(20 * sector, '\0');
     bytes.replace(16 * sector, 7, "\x01" "CD001" "\x01");
     bytes[16 * sector + 129] = 8;
     const auto record = [&](std::size_t at, std::size_t block, std::size_t size, const std::string& name, bool folder) {
@@ -36,10 +36,13 @@ std::string disc(const std::map<std::string, std::string>& files, const std::str
     };
     record(16 * sector + 156, 17, sector, std::string(1, '\0'), true);
     auto top = record(17 * sector, 18, sector, folder, true);
+    top = record(top, 19, sector, "SAVE", true);
     auto at = 18 * sector;
+    const std::string seasons = "SAVE/";
     for (const auto& [name, contents] : files) {
         const auto block = bytes.size() / sector;
         if (name[0] == '/') top = record(top, block, contents.size(), name.substr(1) + ";1", false);
+        else if (name.rfind(seasons, 0) == 0) record(19 * sector, block, contents.size(), name.substr(seasons.size()) + ";1", false);
         else at = record(at, block, contents.size(), name + ";1", false);
         bytes += contents;
         bytes.resize((bytes.size() + sector - 1) / sector * sector);
@@ -68,11 +71,16 @@ editor::Picture plain(int width, int height, int red, int green, int blue) {
     }
     return picture;
 }
+editor::Field& field(std::vector<editor::Field>& fields, const std::string& label) {
+    for (auto& each : fields)
+        if (each.label == label) return each;
+    throw std::runtime_error("no field " + label);
+}
 editor::Field& field(std::vector<editor::Group>& groups, const std::string& label) {
     for (auto& group : groups)
         for (auto& each : group.fields)
             if (each.label == label) return each;
-    throw std::logic_error("no field " + label);
+    throw std::runtime_error("no field " + label);
 }
 
 void test_data(const fs::path& program, const std::string& folder) {
@@ -189,6 +197,75 @@ std::string colour_file(std::size_t at) {
     std::string out(at + 768, '\0');
     for (std::size_t i = 0; i < 3; ++i) out[at + 3 + i * 4] = 63;
     return out;
+}
+
+// Two seasons, with races, drivers and teams as made in main().
+void test_seasons(const fs::path& program) {
+    const auto file = program.parent_path() / "f1-data" / "STORICO" / "HISTORY.DAT";
+    Editor game(program);
+    const auto group = [&](int season) { return game.groups(Editor::seasons, season); };
+    const auto choose = [&](const char* what, int number) {
+        auto all = group(1);
+        field(all, what).set_number(number);
+    };
+    check(game.count(Editor::seasons) == 3 && game.name(Editor::seasons, 1) == "Stagione 1996", "seasons");
+    auto last = group(1);
+    check(field(last, "Anno di partenza delle nuove partite").text() == "1997" && last.size() == 6, "the first year of the game");
+    field(last, "Anno di partenza delle nuove partite").set_text("2026");
+    check(game.name(Editor::seasons, 0) == "Stagione 2024" && game.name(Editor::seasons, 1) == "Stagione 2025", "the seasons before another year");
+    field(last, "Anno di partenza delle nuove partite").set_text("12");
+    check(game.name(Editor::seasons, 1) == "Stagione 1949", "the lowest year");
+    field(last, "Anno di partenza delle nuove partite").set_text("2026");
+
+    // Groups 3, 4 and 5 are results, points of drivers and points of teams; their races begin at field 4.
+    check(last[3].fields.size() == 4 + 2 && last[3].fields[4].label == "Italia", "a field for each race");
+    last[3].fields[4].set_number(1), last[3].fields[5].set_number(2);
+    check(last[4].fields[4].number() == 10 && field(last[4].fields, "Totale").text() == "16", "points of a driver");
+    check(last[5].fields[4].number() == 10 && field(last[5].fields, "Totale").text() == "16", "points of the driver's team");
+    choose("Pilota", 1);
+    last = group(1);
+    last[3].fields[4].set_number(3);
+    check(field(last[5].fields, "Totale").text() == "20" && field(last, "Campione piloti").text() == "Pilota Uno, 16 punti", "both drivers of a team");
+    last[3].fields[4].set_number(101); // broken down
+    check(last[3].fields[4].number() == 101 && last[4].fields[4].number() == 0 && field(last[5].fields, "Totale").text() == "16", "a driver who retired");
+    last[4].fields[5].set_number(5);
+    check(field(last[4].fields, "Totale").text() == "5" && field(last[5].fields, "Totale").text() == "21", "points of one's own");
+    field(last, "Numero di piloti").set_number(4);
+    field(last, "Numero di gare").set_number(40);
+    last = group(1);
+    check(last[3].fields[0].options.size() == 4 && last[3].fields[0].options[3].second == "4. Pilota 4", "a new driver has a name");
+    check(last[3].fields.size() == 4 + 17 && last[3].fields[6].label == "Gara 3", "no more races than the game has room for");
+    check(!fs::exists(file), "nothing written before saving");
+    game.save();
+
+    const auto seasons = editor::read_file(file);
+    constexpr std::size_t record = 0x3348, driver = record + 0xc44 + 0x120;
+    check(seasons.size() == 2 * record && word(seasons, 0) == 2024 && word(seasons, record) == 2025 && word(seasons, record + 4) == 17 && word(seasons, record + 0xc40) == 4, "seasons in the file");
+    check(word(seasons, driver + 0x90 + 4) == -1 && word(seasons, driver + 0xd8 + 4) == 2000 && word(seasons, driver + 0x44) == 5, "a result in the file");
+
+    // Points of a race, after the seasons.
+    const auto points_file = file.parent_path() / "PUNTI.DAT";
+    auto points = game.groups(Editor::seasons, 2);
+    check(!fs::exists(points_file) && field(points, "Sistema").number() == 2 && field(points, "1° posto").number() == 10 && field(points, "7° posto").number() == 0, "the game's own points");
+    field(points, "Sistema").set_number(4);
+    check(field(points, "1° posto").number() == 25 && field(points, "10° posto").number() == 1, "points since 2010");
+    field(points, "10° posto").set_number(500);
+    check(field(points, "10° posto").number() == 99 && field(points, "Sistema").number() == 0, "points of one's own");
+    choose("Pilota", 0);
+    last = group(1);
+    last[3].fields[4].set_number(2);
+    check(last[4].fields[4].number() == 18, "a result with other points");
+    game.save();
+    const auto saved = editor::read_file(points_file);
+    check(saved.size() == 40 && word(saved, 0) == 25 && word(saved, 36) == 99, "points in the file");
+    Editor reopened(program);
+    auto again = reopened.groups(Editor::seasons, 2);
+    check(field(again, "10° posto").number() == 99, "points read again");
+    game.restore(Editor::seasons, 2);
+    check(field(points, "1° posto").number() == 10 && field(points, "10° posto").number() == 0, "the original points again");
+    game.restore(Editor::seasons, 1);
+    last = group(1);
+    check(game.name(Editor::seasons, 1) == "Stagione 2025" && last[3].fields.size() == 4 + 2 && field(last[5].fields, "Totale").text() == "0", "a restored season keeps its year");
 }
 
 void test_liveries(const fs::path& program) {
@@ -340,6 +417,21 @@ int main() {
             for (std::size_t k = 0; k < 22; ++k) word(files["MOTOREN.DAT"], i * 3324 + 0x70 + list * 800 + k * 4, k == 21 ? 300 : static_cast<int>(k) * 20);
         word(files["MOTOREN.DAT"], i * 3324 + 0xcec, 800);
     }
+    auto& seasons = files["SAVE/HISTORY.DAT"];
+    seasons.assign(2 * 0x3348, '\0');
+    const auto write = [&](std::size_t at, const std::string& text) { seasons.replace(at, text.size(), text); };
+    for (std::size_t i = 0; i < 2; ++i) { // two races, and one team with two drivers
+        const auto season = i * 0x3348;
+        word(seasons, season, 1995 + static_cast<int>(i));
+        for (const std::size_t count : {0x4, 0xc40}) word(seasons, season + count, 2);
+        word(seasons, season + 0x2e04, 1);
+        write(season + 8 + 4, "Italia"), write(season + 8 + 0xb8 + 4, "Monaco");
+        for (std::size_t k = 0; k < 2; ++k) {
+            const auto driver = season + 0xc44 + k * 0x120;
+            write(driver, std::string("Pilota ") + numbers[k]), write(driver + 0x3c, "SQU");
+        }
+        write(season + 0x2e08, "Squadra");
+    }
 
     const auto folder = fs::temp_directory_path() / "f1-editor-test";
     fs::remove_all(folder);
@@ -356,7 +448,7 @@ int main() {
     std::ofstream(folder / "nothing") << "program";
     check(fails([&] { Editor none(folder / "nothing"); }), "a program without the game");
     try {
-        for (const char* data : {"DATA97_I", "DATA97_E"}) test_data(folder / data / "game", data), test_liveries(folder / data / "game");
+        for (const char* data : {"DATA97_I", "DATA97_E"}) test_data(folder / data / "game", data), test_seasons(folder / data / "game"), test_liveries(folder / data / "game");
         test_backgrounds(folder);
         test_pictures(), test_background_of_logos();
     } catch (const std::exception& e) {

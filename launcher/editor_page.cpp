@@ -352,6 +352,17 @@ void EditorPage::draw_group(Canvas& canvas, const editor::Group& group, float y)
         }
         return;
     }
+    if (group.shape == editor::Group::Shape::races) {
+        for (std::size_t i = 0; i < fields.size(); ++i) {
+            const bool top = i < 4;
+            const std::size_t place = top ? i : i - 4, columns = top ? 2 : 4;
+            const float wide = top ? 292 : 140.5f, gap = top ? 20 : 14;
+            const Box box{left + static_cast<float>(place % columns) * (wide + gap), y + static_cast<float>(place / columns) * 50 + (top ? 18.f : 118.f), wide, 27};
+            canvas.text(shorten(fields[i].label, 15, wide), box.x, box.y - 11, 15, grey);
+            draw_field(canvas, fields[i], i, box);
+        }
+        return;
+    }
     const bool lines = group.shape == editor::Group::Shape::lines;
     const std::size_t columns = lines ? 1 : 2, rows = (fields.size() + columns - 1) / columns;
     const float wide = lines ? right - left : 292, step = rows > 4 ? 50 : 54;
@@ -370,6 +381,11 @@ void EditorPage::draw_entry(Canvas& canvas, float scale) {
         x = box.x + box.w + 18;
     }
     canvas.text(shorten(editor_.name(section_, number_), 26, right - x), x, y + 18, 26, white);
+    if (section_ == Editor::seasons && !current_) {
+        float line = y + 9;
+        for (const auto& text : wrap(tr("Il gioco installato è di una versione precedente e parte dal 1997: usa «Reinstalla o aggiorna».", "The installed game is an older version and starts in 1997: use \"Reinstall or update\"."), 15, 400, 2))
+            canvas.text(text, right - 400, line, 15, red), line += 18;
+    }
     if (!images_.empty()) {
         const bool several = images_.size() > 1;
         if (several) {

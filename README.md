@@ -28,7 +28,7 @@ The converted game starts, plays its films with sound and plays a whole race wee
 | Menu with screen settings and saved games (F10) | Working, also during a race weekend and in the 3D view |
 | Launcher | Working on Linux, and on Windows under Wine |
 | 3D view in the size of the window, with high-definition textures | Working, needs Vulkan |
-| Editor for people, teams, engines, sponsors, circuits, liveries and backgrounds | Working |
+| Editor for people, teams, engines, sponsors, circuits, past seasons, liveries and backgrounds | Working |
 | Music | To do. It is on audio tracks of the CD, which an ISO file cannot hold; the launcher copies them from a BIN/CUE image |
 
 ## Launcher
@@ -81,7 +81,7 @@ The cheats stay on until you turn them off, also after a restart. Development, e
 
 The page **Screen** also says what draws the window: Vulkan with the name of the graphics card, or the processor.
 
-Saves and settings are in `f1-data/menu` next to the program. A save holds the memory of the running program, so it only fits the same conversion of the game: a build with different hints in `hints/f1`, and on Windows any other build, may refuse it. Linux and Windows saves cannot be exchanged.
+Saves and settings are in `f1-data/menu` next to the program. A save also loads in later versions, with their fixes: on Linux since version 0.9.1, on Windows since 0.9.2. It does not load in the other edition, nor on the other system.
 
 ## Editor
 
@@ -95,6 +95,7 @@ Saves and settings are in `f1-data/menu` next to the program. A save holds the m
 | **Engines** | Photo and logo, name, top speed, power, reliability, price and technical data. The top speed changes the whole curve of the engine. Some engines share a maker and its logo; the page says which |
 | **Sponsors** | Name and logo, which also goes on the car, the helmet and the clothes; a second, wide logo is optional and goes to the wide places, as with many sponsors of the game. White around a logo is left out, also when the picture has no transparency |
 | **Circuits** | Country, description and the podium of the year before. The game finds its races by the names of the circuits, so those cannot change |
+| **Seasons** | The first year of new games, and the statistics of the two seasons before it: races, pole positions, fastest laps, results and points. Points follow from the results and can be changed. **Points system**, below the seasons, sets what a race gives to the first ten drivers, also in the races of new games. The rank of a team in the last season is on its own page |
 | **3D cars** | The livery of the cars on the track: one for each of the twelve teams, and sixteen for teams without their own, by their colour. Drag the car to turn it |
 | **Backgrounds** | The [high-definition backgrounds](#high-definition-graphics), each with a picture of your own |
 
@@ -102,9 +103,9 @@ Pictures can be PNG, JPEG or BMP files of any size, also dropped on the window. 
 
 A livery is one square picture with all parts of the car, seen from above, from below and from the side. *Export* it, paint on it without moving the parts, and choose it with *Change livery*; with `f1-hd.dat` it has 2048 x 2048 pixels. Parts that are empty in the original stay empty. Without Vulkan the game shows a small copy in its own colours.
 
-Data and logos are read when a new game starts, so saved games keep most of what they had. Liveries are read when you leave for a race, also in saved games; one saved with F10 during a race weekend keeps those it had until the next. Backgrounds, and photos and logos in high resolution, need a game installed with this launcher or a newer one: use *Reinstall or update* once. Backgrounds change in all games. Keep the buttons of a background where they are, because the game only draws some of them itself. A changed copy of an exported background with the same size keeps its areas in the team's colour.
+Data and logos are read when a new game starts, so saved games keep most of what they had, also their year. The first year can be from 1950 to 2100; dates of races stay as they are. Liveries are read when you leave for a race, also in saved games; one saved with F10 during a race weekend keeps those it had until the next. Seasons, backgrounds, and photos and logos in high resolution, need a game installed with this launcher or a newer one: use *Reinstall or update* once. Backgrounds change in all games. Keep the buttons of a background where they are, because the game only draws some of them itself. A changed copy of an exported background with the same size keeps its areas in the team's colour.
 
-The changes are in `f1-data` next to the program: the game's own files `DATA97_I/*.DAT`, `USER_I.RSC`, `F1_I.RSC` and `3D.RSC` (the first ones with an `E` for the `I` in the English game), `sfondi` with the backgrounds, named after the checksum of the picture they replace (`include/recomp/backgrounds.hpp`), and `immagini` with the photos, logos and liveries in high resolution (`include/recomp/large_images.hpp`). `editor` has the code for them, `launcher/editor_page.cpp` the page. Files with the game's graphics must not be published.
+The changes are in `f1-data` next to the program: the game's own files `DATA97_I/*.DAT`, `USER_I.RSC`, `F1_I.RSC` and `3D.RSC` (the first ones with an `E` for the `I` in the English game), `STORICO/HISTORY.DAT` with the past seasons, which the runtime copies to `SAVE` for each new game, and to `SAVE/STAGIONI.*` with each of the game's own saves (`runtime/seasons.cpp`), `STORICO/PUNTI.DAT` with the points of a race, copied the same way, `sfondi` with the backgrounds, named after the checksum of the picture they replace (`include/recomp/backgrounds.hpp`), and `immagini` with the photos, logos and liveries in high resolution (`include/recomp/large_images.hpp`). `editor` has the code for them, `launcher/editor_page.cpp` the page. Files with the game's graphics must not be published.
 
 ## High-definition graphics
 
@@ -139,7 +140,9 @@ SR and NASM are command line programs, but they are compiled into the launcher, 
 
 The program reads the game files from its own copy of the disc and never changes it. Whatever the game writes goes to `f1-data` next to the program, and those files then take priority over the disc.
 
-The menu stops the game between two of its instructions, where all its registers are on its own stack. A saved game holds the game's memory and the state of the runtime at that moment, so it works in any screen. Everything it can point to must be at the same address when it is loaded: the converted game always is, and on Linux the linker also puts the runtime's entry points at fixed addresses.
+The menu stops the game between two of its instructions, where all its registers are on its own stack. A saved game holds the game's memory and the state of the runtime at that moment, so it works in any screen. Everything it can point to must be at the same address when it is loaded: the converted game always is, and so are the few places in the runtime that the game knows (`runtime/entries.hpp`).
+
+This also holds from one version to the next, as long as the game's own code does not move. Changes to it therefore go into `corrections.sci`: the changed instructions become a jump to a section of its own, and everything else stays in its place (`installer/corrections.hpp`). `hints-tests` fails when another file with hints changes, and a build with `F1_ISO` fails when the converted game differs from that of version 0.9.1 in its layout. New state of the runtime goes to the end of the save, and has to be optional (`runtime/snapshot.cpp`).
 
 Converted code uses 32-bit addresses, some of them fixed: DOS memory at `80000h` and the VGA window at `A0000h`. The program is therefore linked at a low fixed address, with free space where the converted game goes (`include/recomp/game_image.hpp`). On Windows it starts itself a second time when something already occupies that memory.
 
@@ -152,7 +155,8 @@ The game mixes its own sound with the Miles Sound System 3.50. The runtime takes
 | File | Purpose |
 |---|---|
 | `fixup_interpret_as_code.sci`, `fixup_do_not_interpret_as_code.sci` | Addresses in the code segment that hold code and data. Generated by `tools/find_code_data.py`. |
-| `instruction_replacements.sci` | Instructions SR cannot convert, code that must behave differently outside DOS, and fixes for mistakes of the game that DOS let pass. |
+| `instruction_replacements.sci` | Instructions SR cannot convert, code that must behave differently outside DOS, and fixes for mistakes of the game that DOS let pass. Since version 0.9.1 this file must not change, because that would move code. |
+| `corrections.sci` | All later changes to the game's code, with the same syntax, sorted by address. `ORIGINAL` stands for the instructions as they were. They must take at least 5 bytes and may not contain jumps, calls or their targets. |
 | `global_aliases.sci` | Names for addresses the runtime uses. They are how it finds the game's variables in either edition. |
 
 Addresses are for `F1.EXE` loaded at `0x10000`. Its SHA-256 is `7fa367e78a3ed20ddbb4aecf52e1b88bfa7422e178b7274ea076e1039507be25` for `hints/f1` and `30e5ae68e4a0592f709a4a9b918d2d2315a05ad663494ceedb3c43aa66891ccb` for `hints/f1-english`. The two programs have nearly the same code at slightly different addresses, so a change to the hints of one belongs in the other too. `3D.RSC` is the same on both discs. Those in `hints/drivers` are for the executable that `installer/link_drivers.cpp` makes from `3D.RSC`. Some addresses marked as data may be code that is only reached in ways the script cannot follow; running into one crashes the program. A program that crashes writes the address, the registers and the top of the game's stack to its error output, which the launcher keeps in `f1.log`.

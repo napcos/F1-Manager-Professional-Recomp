@@ -4,6 +4,7 @@
 
 #include "dos.hpp"
 #include "drivers.hpp"
+#include "entries.hpp"
 #include "files.hpp"
 #include "game.hpp"
 #include "guest.hpp"
@@ -21,8 +22,6 @@
 #include <stdexcept>
 
 extern "C" {
-extern std::uint8_t guest_call_return[], guest_interrupt_return[];
-void guest_default_interrupt();
 void save_fpu(void* state);
 void load_fpu(const void* state);
 }
@@ -125,7 +124,9 @@ void everything(State& state) {
     sound::state(state);
     dos::state(state);
     processor_state(state);
-    sprites::state(state); // last, because older saves do not have it
+    sprites::state(state); // older saves do not have it
+    // Saved games must fit later versions too. So nothing above may change, and
+    // what is new goes here, with a value for when state.at_end().
 }
 
 bool read_header(std::ifstream& in, Header& header, std::vector<std::uint8_t>& thumbnail) {
@@ -144,8 +145,7 @@ void snapshot::start(Files& source) {
     // everything the game can point to in the same place. The data has
     // pointers to most functions, so it changes when the code moves.
     const std::uint32_t places[] = {guest_address(game::code), guest_address(game::code_end), guest_address(game::data), guest_address(game::stack),
-                                    memory::arena_address(), guest_address(guest_call_return), guest_address(guest_interrupt_return),
-                                    guest_address(reinterpret_cast<const void*>(&guest_default_interrupt))};
+                                    memory::arena_address(), entries::call_return(), entries::interrupt_return(), entries::default_interrupt()};
     layout = hash(reinterpret_cast<const std::uint8_t*>(places), sizeof places);
     layout = hash(original_data.data(), original_data.size(), layout);
     for (const auto& driver : drivers::data()) {

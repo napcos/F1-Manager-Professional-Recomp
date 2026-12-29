@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.20)
-project(F1ManagerRecomp VERSION 0.9.1 LANGUAGES C CXX)
+project(F1ManagerRecomp VERSION 0.10.0 LANGUAGES C CXX)
 
 if(NOT CMAKE_SIZEOF_VOID_P EQUAL 8)
     message(FATAL_ERROR "A 64-bit x86 compiler is required.")
@@ -45,7 +45,7 @@ include(cmake/BuildTools.cmake)
 set(sr_asm third_party/sr/x64-support)
 find_package(Threads REQUIRED)
 add_library(guest_entry OBJECT runtime/entry.asm runtime/interrupts.cpp)
-target_include_directories(guest_entry PRIVATE ${sr_asm})
+target_include_directories(guest_entry PRIVATE include ${sr_asm})
 target_compile_features(guest_entry PRIVATE cxx_std_17)
 add_library(guest_link INTERFACE)
 target_include_directories(guest_link INTERFACE include runtime)
@@ -71,8 +71,8 @@ else()
     target_compile_options(guest_entry PRIVATE $<$<COMPILE_LANGUAGE:CXX>:-fno-pie;-Wall;-Wextra>)
     target_compile_options(guest_link INTERFACE $<$<COMPILE_LANGUAGE:CXX>:-fno-pie>)
     target_link_options(guest_link INTERFACE -no-pie)
-    # Changing these numbers makes existing saved games unusable. Not done on
-    # Windows, which refuses programs with gaps between sections.
+    # Changing these numbers makes existing saved games unusable. Windows
+    # refuses programs with gaps between sections; see runtime/entries.hpp.
     target_link_options(guest_link INTERFACE -Wl,--section-start=gentry=0x1000000
         -Wl,--section-start=gspace=0x1010000)
 endif()
@@ -87,7 +87,7 @@ target_sources(guest_code INTERFACE ${PROJECT_SOURCE_DIR}/runtime/game_memory.cp
 # Stands in for DOS and the PC hardware: the game's program without the game.
 # The installer adds the converted code and the disc.
 add_executable(runtime runtime/main.cpp runtime/canvas.cpp runtime/cheats.cpp runtime/crash.cpp runtime/divide.cpp runtime/dos.cpp runtime/draw.asm runtime/draw.cpp runtime/drivers.cpp
-    runtime/files.cpp runtime/game.cpp runtime/gpu.cpp runtime/input.cpp runtime/memory.cpp runtime/menu.cpp runtime/scene.asm runtime/scene.cpp runtime/scene_art.cpp runtime/scenery.cpp runtime/snapshot.cpp runtime/sound.cpp runtime/sprites.cpp
+    runtime/files.cpp runtime/game.cpp runtime/gpu.cpp runtime/input.cpp runtime/memory.cpp runtime/menu.cpp runtime/scene.asm runtime/scene.cpp runtime/scene_art.cpp runtime/scenery.cpp runtime/seasons.cpp runtime/snapshot.cpp runtime/sound.cpp runtime/sprites.cpp
     runtime/upscale.cpp runtime/video.cpp runtime/window.cpp runtime/font.asm)
 target_include_directories(runtime PRIVATE include runtime ${sr_asm} third_party/stb third_party/barlow third_party/vulkan)
 set_source_files_properties(runtime/font.asm PROPERTIES
@@ -146,6 +146,10 @@ if(BUILD_TESTING)
         add_test(NAME ${test}-tests COMMAND ${test}-tests)
     endforeach()
 
+    add_executable(hints-tests tests/test_hints.cpp)
+    target_link_libraries(hints-tests PRIVATE recomp_le)
+    add_test(NAME hints-tests COMMAND hints-tests "${PROJECT_SOURCE_DIR}/hints")
+
     add_executable(memory-tests tests/test_memory.cpp runtime/memory.cpp)
     target_link_libraries(memory-tests PRIVATE guest_link)
     add_test(NAME memory-tests COMMAND memory-tests)
@@ -199,7 +203,7 @@ if(BUILD_TESTING)
     set(hints "${PROJECT_SOURCE_DIR}/tests/sr_fixture")
     set(image "${CMAKE_CURRENT_BINARY_DIR}/fixture.image")
     add_custom_command(OUTPUT "${image}" COMMAND convert-game --image "${fixture}" "${hints}" "${image}"
-        DEPENDS convert-game "${fixture}" "${hints}/global_aliases.sci" VERBATIM)
+        DEPENDS convert-game "${fixture}" "${hints}/global_aliases.sci" "${hints}/corrections.sci" VERBATIM)
     add_custom_target(fixture-image ALL DEPENDS "${image}")
     add_executable(sr-tests tests/test_sr.cpp)
     target_link_libraries(sr-tests PRIVATE guest_code)

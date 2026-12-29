@@ -16,6 +16,12 @@ struct GameImage {
     // extended memory of the game.
     static constexpr std::uint32_t start = 0x1010000, end = 0x2000000;
     static constexpr std::uint32_t arena_size = 64u << 20;
+    // The code that may be different in each version, see installer/corrections.hpp.
+    static constexpr std::uint32_t corrections = 0x12e0000;
+    // On Windows, jumps to the runtime's own functions that the game knows the
+    // address of. On Linux those functions themselves have fixed addresses.
+    static constexpr std::uint32_t entries = 0x12ef000, entry_size = 16;
+    static constexpr std::uint32_t data = 0x1300000;
 
     struct Segment {
         std::uint32_t address;
