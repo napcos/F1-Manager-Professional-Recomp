@@ -1,3 +1,4 @@
+#include "crash.hpp"
 #include "dos.hpp"
 #include "files.hpp"
 #include "game.hpp"
@@ -69,6 +70,7 @@ std::filesystem::path program_path() {
 }
 
 int main(int argc, char** argv) {
+    crash::report_failures();
     const auto program = program_path();
     bool trace = false, only_shaders = false;
     std::string arguments, screenshot, recording;
