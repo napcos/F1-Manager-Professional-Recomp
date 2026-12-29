@@ -564,7 +564,7 @@ void EditorPage::draw(Canvas& canvas, float scale) {
         colour = editor_.changed() ? orange : lilac;
         status = editor_.changed()                        ? tr("Editor: modifiche non salvate", "Editor: unsaved changes")
                  : section_ == Editor::backgrounds ? tr("Editor: gli sfondi cambiano subito, anche nelle partite salvate", "Editor: backgrounds change at once, also in saved games")
-                 : section_ == Editor::cars        ? tr("Editor: le livree cambiano dalla prossima volta in pista", "Editor: liveries change the next time on the track")
+                 : section_ == Editor::cars        ? tr("Editor: le livree cambiano dalla prossima partenza per una gara", "Editor: liveries change the next time you leave for a race")
                                                    : tr("Editor: le modifiche valgono per le nuove partite", "Editor: changes apply to new games");
     }
     canvas.text(shorten(status, 18, 760), 40, 84, 18, colour);
