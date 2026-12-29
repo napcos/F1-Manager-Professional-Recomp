@@ -459,12 +459,18 @@ std::vector<Image> Editor::images(Section section, int n) {
                 of(tr("Cambia logo…", "Change logo…"), hint.c_str(), [=] { return graphics().engine_logo(logo); }, [=](const Picture& p) { graphics().set_engine_logo(logo, p); }, "Logo")};
     }
     case sponsors:
-        return {of(tr("Cambia logo…", "Change logo…"), tr("Orizzontale, meglio PNG trasparente largo 640", "Landscape, best a transparent PNG 640 wide"), [=] { return graphics().sponsor(n, sponsor_offsets(n)); },
+        return {of(tr("Cambia logo…", "Change logo…"), tr("Per menu e auto, meglio PNG trasparente", "For menus and car, best a transparent PNG"), [=] { return graphics().sponsor(n, sponsor_offsets(n)); },
                    [=](const Picture& p) {
                        auto offsets = sponsor_offsets(n);
                        graphics().set_sponsor(n, offsets, p);
                        set_sponsor_offsets(n, offsets);
-                   })};
+                   }, "Logo"),
+                of(tr("Cambia logo…", "Change logo…"), tr("Solo per auto e pilota, meglio largo", "Only for car and driver, best a wide one"), [=] { return graphics().sponsor_on_car(n, sponsor_offsets(n)); },
+                   [=](const Picture& p) {
+                       auto offsets = sponsor_offsets(n);
+                       graphics().set_sponsor_on_car(n, offsets, p);
+                       set_sponsor_offsets(n, offsets);
+                   }, tr("Sull'auto", "On the car"))};
     case circuits: return {};
     case cars:
         return {of(tr("Cambia livrea…", "Change livery…"), tr("Esporta questa, modificala senza spostare le parti e rimettila", "Export this one, edit it without moving the parts and put it back"), [=] { return liveries().picture(n); }, [=](const Picture& p) { liveries().set(n, p); })};

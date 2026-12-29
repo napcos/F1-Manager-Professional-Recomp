@@ -36,7 +36,7 @@ public:
     void restore_logo(int team);
     void restore_engine(int number);
     void restore_engine_logo(int logo);
-    void restore_sponsor(int number) { large_.remove(sponsor_owner(number)); }
+    void restore_sponsor(int number);
 
     // SPONSOR.DAT says where the pictures of a sponsor are: "offsets" are the
     // 60 of its record. Those on the car, its driver and the helmet are drawn
@@ -46,6 +46,9 @@ public:
     using Offsets = std::vector<std::uint32_t>;
     Picture sponsor(int number, const Offsets& offsets) const;
     void set_sponsor(int number, Offsets& offsets, const Picture& picture);
+    // Only those on the car, its driver and the helmet.
+    Picture sponsor_on_car(int number, const Offsets& offsets) const;
+    void set_sponsor_on_car(int number, Offsets& offsets, const Picture& picture);
     // What the stickers on the car look like, for the tests.
     Picture sticker(const Offsets& offsets, int number) const;
 
@@ -92,6 +95,8 @@ private:
     Palette office_, contract_, sketch_, garage_, talk_, start_, car_, film_;
     Offsets all_sponsors_; // of the disc, one sponsor after the other
     Colours sticker_colours_{};
+    // For each sticker, the places that any sponsor of the disc uses.
+    std::array<std::vector<bool>, sponsor_offsets> sticker_rooms_;
 
     const Image& image(int number) const { return images_[static_cast<std::size_t>(number)]; }
     Places driver_places(int number) const;
@@ -112,6 +117,8 @@ private:
     std::vector<std::uint8_t> numbers_at(const MainPlace& place) const; // 0: nothing, if packed
     void restore(const MainPlaces& places);
     static std::string sponsor_owner(int number);
+    static std::string car_sponsor_owner(int number);
+    void add_stickers(Offsets& offsets, const Picture& logo, Entries& large);
     std::vector<std::uint8_t> frame_around_logo(std::size_t which) const; // of framed_logo_places
 };
 }

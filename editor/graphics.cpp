@@ -42,7 +42,7 @@ constexpr Sticker stickers[] = {
     {{{0, 39}, {282, 99}, {282, 147}, {-2, 86}}, 55}, {{{8, 23}, {337, 141}, {338, 176}, {-3, 50}}, 53},
     {{{-1, 82}, {424, 18}, {383, 64}, {99, 103}}, 44}, {{{16, 1}, {477, 11}, {456, 168}, {-2, 160}}, 100},
     {{{1, 94}, {65, 62}, {77, 137}, {4, 173}}, 99}, {{{81, 171}, {245, 54}, {240, 177}, {45, 276}}, 40},
-    {{{142, 94}, {182, 40}, {176, 283}, {137, 302}}, 46}, {{{5, 47}, {423, 43}, {420, 182}, {-5, 175}}, 62},
+    {{{5, 145}, {185, 40}, {255, 160}, {85, 265}}, 46}, {{{5, 47}, {423, 43}, {420, 182}, {-5, 175}}, 62},
     {{{38, 100}, {137, 187}, {98, 279}, {10, 141}}, 55}, {{{1, 74}, {197, 226}, {180, 296}, {28, 149}}, 59},
     {{{13, 80}, {122, 152}, {117, 231}, {31, 144}}, 55}, {{{-30, 39}, {493, 138}, {462, 193}, {82, 117}}, 50},
     {{{45, 91}, {265, 33}, {227, 101}, {15, 153}}, 27}, {{{6, 17}, {343, 11}, {363, 54}, {17, 60}}, 99},
@@ -181,6 +181,66 @@ public:
 private:
     double m_[9];
 };
+// The other way: from places on the logo to places in the picture, between and
+// beyond the corners.
+class Seen {
+public:
+    explicit Seen(const int (&corners)[4][2]) {
+        double x[4], y[4];
+        for (int i = 0; i < 4; ++i) x[i] = corners[i][0] / 10.0, y[i] = corners[i][1] / 10.0;
+        const double dx1 = x[1] - x[2], dx2 = x[3] - x[2], sx = x[0] - x[1] + x[2] - x[3];
+        const double dy1 = y[1] - y[2], dy2 = y[3] - y[2], sy = y[0] - y[1] + y[2] - y[3];
+        const double all = dx1 * dy2 - dx2 * dy1, g = (sx * dy2 - dx2 * sy) / all, h = (dx1 * sy - sx * dy1) / all;
+        const double m[9] = {x[1] - x[0] + g * x[1], x[3] - x[0] + h * x[3], x[0], y[1] - y[0] + g * y[1], y[3] - y[0] + h * y[3], y[0], g, h, 1};
+        std::copy(std::begin(m), std::end(m), m_);
+    }
+    bool operator()(double u, double v, double& x, double& y) const {
+        const double w = m_[6] * u + m_[7] * v + m_[8];
+        x = (m_[0] * u + m_[1] * v + m_[2]) / w, y = (m_[3] * u + m_[4] * v + m_[5]) / w;
+        return w > 0.2;
+    }
+
+private:
+    double m_[9];
+};
+
+// Where a logo goes on a sticker, in the measures of its corners. Those are of
+// wide logos; "room" has the places that any logo of the disc uses, which is
+// more for logos that are not as wide.
+struct Spot {
+    double left, top, width, height;
+};
+constexpr double corners_shape = 3.7; // width by height of what has these corners, seen from the front
+Spot spot_for(const Seen& seen, const std::vector<bool>& room, int width, int height, double shape) {
+    const auto fits = [&](const Spot& spot) {
+        constexpr int steps = 14;
+        int outside = 0;
+        for (int i = 0; i < steps * steps; ++i) {
+            double x, y;
+            if (!seen(spot.left + spot.width * (i % steps + 0.5) / steps, spot.top + spot.height * (i / steps + 0.5) / steps, x, y)) return false;
+            if (x >= 0 && y >= 0 && x < width && y < height && room[static_cast<std::size_t>(y) * static_cast<std::size_t>(width) + static_cast<std::size_t>(x)]) continue;
+            if (++outside > steps * steps * 4 / 100) return false;
+        }
+        return true;
+    };
+    const auto spot = [&](double size, double x, double y) {
+        const double w = size, h = size * corners_shape / shape;
+        return Spot{x - w / 2, y - h / 2, w, h};
+    };
+    // The largest one, and of those the one nearest to the middle.
+    const double inside_corners = std::min(1.0, shape / corners_shape);
+    for (double size = 1.1; size > inside_corners; size -= 0.02) {
+        std::optional<Spot> best;
+        double nearest = 1e9;
+        for (int i = -10; i <= 10; ++i)
+            for (int k = -10; k <= 10; ++k) {
+                const double x = i * 0.02, y = k * 0.08, far = x * x * corners_shape * corners_shape + y * y;
+                if (far < nearest && fits(spot(size, 0.5 + x, 0.5 + y))) best = spot(size, 0.5 + x, 0.5 + y), nearest = far;
+            }
+        if (best) return *best;
+    }
+    return spot(inside_corners, 0.5, 0.5);
+}
 }
 
 // The English pictures have other texts and so other sizes, but the same order.
@@ -221,8 +281,14 @@ Graphics::Graphics(GameFiles& files) : files_(files), user_(files.read(user_name
     for (std::size_t i = 0; i < all_sponsors_.size(); ++i) {
         if (i % sponsor_offsets < flat_sponsors) continue;
         Header h;
-        for (const int number : unpack(main_, all_sponsors_[i], h))
-            if (number > 0) sticker_colours_[static_cast<std::size_t>(number)] = true;
+        const auto numbers = unpack(main_, all_sponsors_[i], h);
+        auto& room = sticker_rooms_[i % sponsor_offsets - flat_sponsors];
+        room.resize(numbers.size());
+        if (header(main_, all_sponsors_[i % sponsor_offsets]).width != h.width) unknown();
+        for (std::size_t k = 0; k < std::min(numbers.size(), room.size()); ++k) {
+            if (numbers[k] >= 0) room[k] = true;
+            if (numbers[k] > 0) sticker_colours_[static_cast<std::size_t>(numbers[k])] = true;
+        }
     }
 }
 
@@ -291,6 +357,11 @@ namespace {
 std::string owned_by(const char* kind, int number) { return kind + ("-" + std::to_string(number)); }
 }
 std::string Graphics::sponsor_owner(int number) { return owned_by("sponsor", number); }
+std::string Graphics::car_sponsor_owner(int number) { return owned_by("sponsor-auto", number); }
+void Graphics::restore_sponsor(int number) {
+    large_.remove(sponsor_owner(number));
+    large_.remove(car_sponsor_owner(number));
+}
 Picture Graphics::driver(int number) const { return show(owned_by("pilota", number), driver_places(number)[0]); }
 Picture Graphics::engineer(int number) const { return show(owned_by("ingegnere", number), engineer_places(number)[0]); }
 void Graphics::set_driver(int number, const Picture& picture) {
@@ -547,6 +618,16 @@ Picture Graphics::sticker(const Offsets& offsets, int number) const {
     return out;
 }
 
+Picture Graphics::sponsor_on_car(int number, const Offsets& offsets) const {
+    constexpr std::size_t straight = 44; // on the helmet, almost from the front
+    Header h;
+    std::vector<std::uint8_t> numbers;
+    for (const int value : unpack(main_, offsets.at(straight), h)) numbers.push_back(static_cast<std::uint8_t>(std::max(value, 0)));
+    for (const auto& owner : {car_sponsor_owner(number), sponsor_owner(number)})
+        if (auto own = large_.find(owner, numbers.data(), static_cast<int>(h.width), static_cast<int>(h.height))) return trimmed(*own);
+    return trimmed(sticker(offsets, static_cast<int>(straight) - flat_sponsors));
+}
+
 void Graphics::set_sponsor(int number, Offsets& offsets, const Picture& picture) {
     Entries large_ones;
     const auto logo = trimmed(picture);
@@ -587,7 +668,17 @@ void Graphics::set_sponsor(int number, Offsets& offsets, const Picture& picture)
         main_.insert(main_.end(), numbers.begin(), numbers.end());
         offsets.at(kind) = at;
     }
+    add_stickers(offsets, logo, large_ones);
+    large_.set(sponsor_owner(number), std::move(large_ones));
+    large_.remove(car_sponsor_owner(number));
+}
+void Graphics::set_sponsor_on_car(int number, Offsets& offsets, const Picture& picture) {
+    Entries large_ones;
+    add_stickers(offsets, trimmed(picture), large_ones);
+    large_.set(car_sponsor_owner(number), std::move(large_ones));
+}
 
+void Graphics::add_stickers(Offsets& offsets, const Picture& logo, Entries& large_ones) {
     // Large enough for all of them, and no larger, so that few samples do.
     double w, h;
     const auto source_for = [&](double most) {
@@ -600,10 +691,7 @@ void Graphics::set_sponsor(int number, Offsets& offsets, const Picture& picture)
         const auto size = header(main_, all_sponsors_[flat_sponsors + i]);
         const int width = static_cast<int>(size.width), height = static_cast<int>(size.height);
         const Perspective to_logo(s.corners);
-        const auto length = [&](int a, int b) { return std::hypot(s.corners[a][0] - s.corners[b][0], s.corners[a][1] - s.corners[b][1]); };
-        const double across = length(0, 1) + length(3, 2), down = length(1, 2) + length(0, 3);
-        fit(source, across, down, w, h);
-        const double part_x = w / across, part_y = h / down;
+        const auto spot = spot_for(Seen(s.corners), sticker_rooms_[i], width, height, static_cast<double>(logo.width) / logo.height);
         const auto seen = [&](const Picture& from_picture, int scale, int samples) {
             Picture sticker(width * scale, height * scale);
             for (int y = 0; y < sticker.height; ++y) {
@@ -612,7 +700,7 @@ void Graphics::set_sponsor(int number, Offsets& offsets, const Picture& picture)
                     for (int k = 0; k < samples * samples; ++k) {
                         double u, v;
                         to_logo((x + (k % samples + 0.5) / samples) / scale, (y + (k / samples + 0.5) / samples) / scale, u, v);
-                        u = (u - 0.5) / part_x + 0.5, v = (v - 0.5) / part_y + 0.5;
+                        u = (u - spot.left) / spot.width, v = (v - spot.top) / spot.height;
                         if (!(u >= 0 && u < 1 && v >= 0 && v < 1)) continue;
                         const auto* from = from_picture.at(static_cast<int>(u * from_picture.width), static_cast<int>(v * from_picture.height));
                         for (int c = 0; c < 3; ++c) sum[c] += from[c] * from[3];
@@ -636,7 +724,6 @@ void Graphics::set_sponsor(int number, Offsets& offsets, const Picture& picture)
         offsets.at(flat_sponsors + i) = static_cast<std::uint32_t>(main_.size());
         add_packed(main_, numbers, width, height);
     }
-    large_.set(sponsor_owner(number), std::move(large_ones));
     main_changed_ = true;
 }
 
