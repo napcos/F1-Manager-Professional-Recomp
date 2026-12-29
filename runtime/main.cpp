@@ -69,7 +69,7 @@ std::filesystem::path program_path() {
 
 int main(int argc, char** argv) {
     const auto program = program_path();
-    bool trace = false;
+    bool trace = false, only_shaders = false;
     std::string arguments, screenshot, recording;
     menu::Wanted wanted;
     for (int i = 1; i < argc; ++i) {
@@ -78,6 +78,7 @@ int main(int argc, char** argv) {
         else if (!std::strcmp(argv[i], "--record") && i + 1 < argc) recording = argv[++i];
         else if (!std::strcmp(argv[i], "--no-vulkan")) window::use_vulkan(window::Vulkan::off);
         else if (!std::strcmp(argv[i], "--slow-vulkan")) window::use_vulkan(window::Vulkan::slow);
+        else if (!std::strcmp(argv[i], "--prepare-shaders")) only_shaders = true;
         else if (!std::strcmp(argv[i], "--full-screen")) wanted.fullscreen = true;
         else if (!std::strcmp(argv[i], "--window")) wanted.fullscreen = false;
         else if (!std::strcmp(argv[i], "--shape=wide")) wanted.shape = window::Shape::wide;
@@ -88,14 +89,17 @@ int main(int argc, char** argv) {
         else if (!std::strcmp(argv[i], "--filter=none")) wanted.filter = window::Filter::none;
         else arguments += (arguments.empty() ? "" : " ") + std::string(argv[i]);
     }
+    // Saved games and other files the game writes go next to the program.
+    const auto data = program.parent_path() / "f1-data";
+    window::keep_shaders(data / "shaders.bin");
+    // For the launcher, after it installed the game.
+    if (only_shaders) return window::prepare_shaders() ? 0 : 3;
     try {
         memory::map_low();
         {
             std::ifstream self(program, std::ios::binary);
             game::load(self);
         }
-        // Saved games and other files the game writes go next to the program.
-        const auto data = program.parent_path() / "f1-data";
         Files files(program, data);
         sprites::start(std::make_shared<SpriteArt>(program.parent_path() / "f1-hd.dat", data / "immagini"));
         snapshot::start(files);

@@ -1,6 +1,7 @@
 #include "command_line.hpp"
 
 #include "desktop.hpp"
+#include "download.hpp"
 #include "edition.hpp"
 #include "installation.hpp"
 #include "recomp/language.hpp"
@@ -62,8 +63,33 @@ int refuse(const char* input, const std::exception& e) {
     return 1;
 }
 
-int prepare(const fs::path& folder, fs::path disc, const fs::path& backgrounds) {
+// After the game, which can be played whether this works or not.
+void get_backgrounds(const fs::path& folder) {
+    DiscSource disc(folder / install::program_name);
+    const auto edition = recognize(disc).edition;
+    const std::atomic<bool> cancel{false};
+    int shown = -1;
+    try {
+        download::backgrounds(edition, folder, [&](std::uint64_t done, std::uint64_t all) {
+            const int part = all ? static_cast<int>(done * 100 / all) : 0;
+            if (part == shown) return;
+            shown = part;
+            char number[16];
+            std::snprintf(number, sizeof number, "%d.%02d", part / 100, part % 100);
+            say(std::string("progress ") + number + " " + tr("Scarico la grafica HD da GitHub", "Downloading the HD graphics from GitHub"));
+        }, cancel);
+    } catch (const std::exception& e) {
+        std::error_code error;
+        if (!fs::is_regular_file(folder / install::backgrounds_name, error)) throw;
+        say(std::string(tr("Resta la grafica HD di prima. ", "The earlier HD graphics stay. ")) + e.what());
+    }
+}
+
+int prepare(const fs::path& folder, fs::path disc, const fs::path& backgrounds, bool with_download) {
+    // A file that the player chose comes first.
+    with_download = with_download && backgrounds.empty();
     if (install::is_current(folder, disc, backgrounds)) {
+        if (with_download) get_backgrounds(folder);
         say("progress 1 Already built");
         return 0;
     }
@@ -96,7 +122,8 @@ int prepare(const fs::path& folder, fs::path disc, const fs::path& backgrounds) 
                  {tr("Conversione del gioco per il tuo computer", "Converting the game for your computer"), 0.5f},
                  {tr("Scrittura del gioco", "Writing the game"), 0.3f},
                  {tr("Copia della musica", "Copying the music"), has_music ? 0.3f : 0},
-                 {tr("Copia della grafica HD", "Copying the HD graphics"), backgrounds.empty() ? 0 : 0.1f}};
+                 {tr("Copia della grafica HD", "Copying the HD graphics"), backgrounds.empty() ? 0 : 0.1f},
+                 {tr("Preparazione degli shader", "Preparing the shaders"), 0.05f}};
     float all = 0;
     for (const auto& step : steps) all += step.share;
     std::string shown;
@@ -112,6 +139,7 @@ int prepare(const fs::path& folder, fs::path disc, const fs::path& backgrounds) 
         if (line != shown) say(line);
         shown = line;
     }, cancel);
+    if (with_download) get_backgrounds(folder);
     say(std::string("progress 1 ") + tr("Gioco pronto", "The game is ready"));
     return 0;
 }
@@ -135,9 +163,10 @@ bool command_line::run(int argc, char** argv, int& code) {
         if (folder.empty()) throw std::runtime_error("--folder=<folder> is missing");
         folder = fs::absolute(folder);
         if (preparing) {
+            const bool with_download = has("--download-backgrounds");
             const auto disc = take(words, "--game"), backgrounds = take(words, "--backgrounds");
             if (!words.empty()) throw std::runtime_error("Unknown option " + words[0]);
-            code = prepare(folder, disc, backgrounds);
+            code = prepare(folder, disc, backgrounds, with_download);
         } else if (const auto program = folder / install::program_name; fs::is_regular_file(program)) {
             code = desktop::run_program(program, words, folder / "f1.log");
         } else {

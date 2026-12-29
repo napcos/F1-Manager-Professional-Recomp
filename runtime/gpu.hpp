@@ -3,6 +3,7 @@
 #include "sprites.hpp"
 
 #include <cstdint>
+#include <filesystem>
 #include <functional>
 #include <memory>
 #include <string>
@@ -19,6 +20,7 @@ public:
         void* get_instance_proc_addr;                             // of the Vulkan library
         std::vector<std::string> extensions;                      // that its surfaces need
         std::function<std::uint64_t(void* instance)> new_surface; // a VkSurfaceKHR, or 0
+        std::filesystem::path shaders;                            // keeps them as the driver compiled them; may be empty
     };
     // Throws std::runtime_error where Vulkan cannot be used. Otherwise the
     // scenery, which may be null, is left unscaled from now on. Vulkan on the

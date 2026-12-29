@@ -14,12 +14,13 @@
 
 namespace {
 std::shared_ptr<Scenery> scenery;
-std::filesystem::path scenery_file, own_scenery;
+std::filesystem::path scenery_file, own_scenery, shaders_file;
 // One of these draws. The second is for computers without Vulkan.
 std::unique_ptr<Gpu> gpu;
 std::unique_ptr<Upscaler> upscaler; // made when first needed; ends before the scenery
 window::Vulkan vulkan = window::Vulkan::on;
 window::Look look;
+bool hidden = false; // the window
 Scenery::Pointer pointer;    // of the mouse
 bool buttons_count = true;   // whether presses go to the game
 
@@ -64,7 +65,8 @@ void open_scenery() {
 }
 
 // Starts drawing with Vulkan if that is possible.
-bool open_gpu(const Gpu::System& system) {
+bool open_gpu(Gpu::System system) {
+    system.shaders = shaders_file;
     try {
         gpu = std::make_unique<Gpu>(system, scenery, sprites::art(), vulkan == window::Vulkan::slow);
         std::fprintf(stderr, "Drawing with Vulkan on %s\n", gpu->name().c_str());
@@ -118,6 +120,7 @@ void window::use_scenery(const std::filesystem::path& file, const std::filesyste
 }
 bool window::has_scenery() { return scenery != nullptr; }
 void window::use_vulkan(Vulkan wanted) { vulkan = wanted; }
+void window::keep_shaders(const std::filesystem::path& file) { shaders_file = file; }
 std::chrono::milliseconds window::refresh_time() { return std::chrono::milliseconds(gpu ? 7 : 16); }
 std::string window::graphics_card() { return gpu ? gpu->name() : ""; }
 
@@ -287,7 +290,7 @@ bool try_vulkan() {
         if (!create || create(static_cast<VkInstance>(instance), &info, nullptr, &made) != VK_SUCCESS) return std::uint64_t{0};
         return reinterpret_cast<std::uint64_t>(made);
     };
-    if (!open_gpu({reinterpret_cast<void*>(get), {VK_KHR_SURFACE_EXTENSION_NAME, VK_KHR_WIN32_SURFACE_EXTENSION_NAME}, surface})) return false;
+    if (!open_gpu({reinterpret_cast<void*>(get), {VK_KHR_SURFACE_EXTENSION_NAME, VK_KHR_WIN32_SURFACE_EXTENSION_NAME}, surface, {}})) return false;
     arrange();
     return true;
 }
@@ -342,9 +345,8 @@ LRESULT CALLBACK procedure(HWND w, UINT message, WPARAM wide, LPARAM value) {
     }
     return DefWindowProcW(w, message, wide, value);
 }
-}
 
-bool window::open() {
+bool make_window() {
     SetProcessDPIAware(); // or Windows enlarges the finished picture and blurs it
     WNDCLASSW type{};
     type.style = CS_HREDRAW | CS_VREDRAW; // a new size moves the whole picture
@@ -355,10 +357,23 @@ bool window::open() {
     RegisterClassW(&type);
     RECT size{0, 0, look.size.width, look.size.height};
     AdjustWindowRect(&size, WS_OVERLAPPEDWINDOW, FALSE);
-    handle = CreateWindowW(type.lpszClassName, L"F1 Manager Professional (F10: menu)", WS_OVERLAPPEDWINDOW | WS_VISIBLE, CW_USEDEFAULT,
+    handle = CreateWindowW(type.lpszClassName, L"F1 Manager Professional (F10: menu)", WS_OVERLAPPEDWINDOW | (hidden ? 0 : WS_VISIBLE), CW_USEDEFAULT,
                            CW_USEDEFAULT, size.right - size.left, size.bottom - size.top, nullptr, nullptr, type.hInstance, nullptr);
-    if (handle && !try_vulkan()) std::thread(paint_pictures).detach();
     return handle != nullptr;
+}
+}
+
+bool window::open() {
+    if (!make_window()) return false;
+    if (!try_vulkan()) std::thread(paint_pictures).detach();
+    return true;
+}
+
+bool window::prepare_shaders() {
+    hidden = true;
+    const bool done = make_window() && try_vulkan();
+    gpu.reset();
+    return done;
 }
 
 void window::change(const Look& wanted) {
@@ -660,7 +675,7 @@ void move_mouse(int x, int y) {
 
 bool make_window(Uint32 more) {
     handle = SDL_CreateWindow("F1 Manager Professional (F10: menu)", SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED, look.size.width, look.size.height,
-                              SDL_WINDOW_RESIZABLE | SDL_WINDOW_ALLOW_HIGHDPI | (look.fullscreen ? SDL_WINDOW_FULLSCREEN_DESKTOP : 0) | more);
+                              SDL_WINDOW_RESIZABLE | SDL_WINDOW_ALLOW_HIGHDPI | (look.fullscreen ? SDL_WINDOW_FULLSCREEN_DESKTOP : 0) | (hidden ? SDL_WINDOW_HIDDEN : 0) | more);
     return handle != nullptr;
 }
 
@@ -680,7 +695,7 @@ bool try_vulkan() {
         if (!SDL_Vulkan_CreateSurface(handle, static_cast<VkInstance>(instance), &made)) return std::uint64_t{0};
         return reinterpret_cast<std::uint64_t>(made);
     };
-    if (open_gpu({SDL_Vulkan_GetVkGetInstanceProcAddr(), {names.begin(), names.end()}, surface})) return true;
+    if (open_gpu({SDL_Vulkan_GetVkGetInstanceProcAddr(), {names.begin(), names.end()}, surface, {}})) return true;
     SDL_DestroyWindow(handle);
     handle = nullptr;
     return false;
@@ -713,6 +728,14 @@ bool window::open() {
     SDL_ShowCursor(SDL_DISABLE); // the game draws its own
     paint();
     return true;
+}
+
+bool window::prepare_shaders() {
+    hidden = true;
+    const bool done = SDL_Init(SDL_INIT_VIDEO) == 0 && try_vulkan();
+    gpu.reset();
+    SDL_Quit();
+    return done;
 }
 
 void window::change(const Look& wanted) {

@@ -1,7 +1,7 @@
 #pragma once
 
 // The launcher without its window, for other launchers and scripts:
-//   f1-launcher --prepare --folder=<folder> [--game=<disc>] [--backgrounds=<f1-hd.dat>]
+//   f1-launcher --prepare --folder=<folder> [--game=<disc>] [--backgrounds=<f1-hd.dat> | --download-backgrounds]
 //   f1-launcher --play --folder=<folder> [options of the game]
 // Without a disc, --prepare makes the game again from the one in the folder.
 // The folder may be left out when RECOMPLAUNCHER_DATA is set.

@@ -2,7 +2,9 @@
 
 #include "payload.hpp"
 #include "recomp/language.hpp"
+#include "tools.hpp"
 
+#include <chrono>
 #include <cstdlib>
 #include <cstring>
 #include <fstream>
@@ -26,6 +28,9 @@ void installation::run(const fs::path& disc, const fs::path& backgrounds, const 
     std::ofstream(folder / "LICENZE.txt", std::ios::binary).write(reinterpret_cast<const char*>(licenses.data), static_cast<std::streamsize>(licenses.size));
     std::error_code error;
     if (!fs::exists(recomp::language_file(folder / "f1-data"), error)) recomp::write_language(folder / "f1-data");
+    // The game would do this at its first start. Nothing is lost without it.
+    report({install::Step::shaders, -1});
+    tools::run_program(folder / install::program_name, {"--prepare-shaders"}, folder / "f1.log", std::chrono::seconds(60), cancel);
 }
 
 fs::path installation::data_folder() {

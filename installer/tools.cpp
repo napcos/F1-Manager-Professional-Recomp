@@ -38,9 +38,8 @@ std::string messages(const fs::path& log) {
 
 #ifdef _WIN32
 // Returns the exit code. The arguments are plain words.
-int wait_for(const std::vector<std::string>& arguments, const fs::path& folder, const fs::path& log, const std::atomic<bool>& cancel) {
-    const auto program = tools::own_program().wstring();
-    std::wstring line = L"\"" + program + L"\"";
+int wait_for(const fs::path& program, const std::vector<std::string>& arguments, const fs::path& folder, const fs::path& log, const std::atomic<bool>& cancel) {
+    std::wstring line = L"\"" + program.wstring() + L"\"";
     for (const auto& argument : arguments) line += L" " + std::wstring(argument.begin(), argument.end());
 
     SECURITY_ATTRIBUTES inherit{sizeof inherit, nullptr, TRUE};
@@ -53,7 +52,7 @@ int wait_for(const std::vector<std::string>& arguments, const fs::path& folder, 
     PROCESS_INFORMATION process{};
     const BOOL started = CreateProcessW(program.c_str(), line.data(), nullptr, nullptr, TRUE, CREATE_NO_WINDOW, nullptr, folder.c_str(), &startup, &process);
     CloseHandle(out);
-    if (!started) throw std::runtime_error("Cannot start " + arguments[1]);
+    if (!started) throw std::runtime_error("Cannot start " + program.u8string());
     CloseHandle(process.hThread);
     while (WaitForSingleObject(process.hProcess, static_cast<DWORD>(pause.count())) == WAIT_TIMEOUT)
         if (cancel) TerminateProcess(process.hProcess, 1);
@@ -63,9 +62,8 @@ int wait_for(const std::vector<std::string>& arguments, const fs::path& folder, 
     return static_cast<int>(code);
 }
 #else
-int wait_for(const std::vector<std::string>& arguments, const fs::path& folder, const fs::path& log, const std::atomic<bool>& cancel) {
+int wait_for(const fs::path& program, const std::vector<std::string>& arguments, const fs::path& folder, const fs::path& log, const std::atomic<bool>& cancel) {
     // Everything is prepared before fork, after which little is allowed.
-    const auto program = tools::own_program().string();
     std::vector<char*> words{const_cast<char*>(program.c_str())};
     for (const auto& argument : arguments) words.push_back(const_cast<char*>(argument.c_str()));
     words.push_back(nullptr);
@@ -79,7 +77,7 @@ int wait_for(const std::vector<std::string>& arguments, const fs::path& folder, 
         _exit(127);
     }
     close(out);
-    if (child < 0) throw std::runtime_error("Cannot start " + arguments[1]);
+    if (child < 0) throw std::runtime_error("Cannot start " + program.u8string());
     int status = 0;
     while (waitpid(child, &status, WNOHANG) == 0) {
         if (cancel) kill(child, SIGKILL);
@@ -111,7 +109,28 @@ void tools::run(const std::string& tool, const std::vector<std::string>& argumen
     std::vector<std::string> all{option, tool};
     all.insert(all.end(), arguments.begin(), arguments.end());
     const auto log = folder / (tool + ".log");
-    const int code = wait_for(all, folder, log, cancel);
+    const int code = wait_for(own_program(), all, folder, log, cancel);
     if (cancel) throw Cancelled();
     if (code != 0) throw std::runtime_error(tool + " failed (" + std::to_string(code) + "): " + messages(log));
+}
+
+int tools::run_program(const fs::path& program, const std::vector<std::string>& arguments, const fs::path& log, std::chrono::seconds limit, const std::atomic<bool>& cancel) {
+    std::atomic<bool> stop{false}, ended{false};
+    std::thread watch([&] {
+        const auto last = std::chrono::steady_clock::now() + limit;
+        while (!ended && !stop) {
+            stop = cancel || std::chrono::steady_clock::now() > last;
+            std::this_thread::sleep_for(pause);
+        }
+    });
+    int code = -1;
+    try {
+        code = wait_for(program, arguments, program.parent_path(), log, stop);
+    } catch (const std::exception&) {
+        // as when it fails
+    }
+    ended = true;
+    watch.join();
+    if (cancel) throw Cancelled();
+    return code;
 }
