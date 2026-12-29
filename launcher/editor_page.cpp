@@ -69,7 +69,7 @@ void EditorPage::go(Editor::Section section) {
 void EditorPage::select(int number) {
     if (editor_.count(section_) == 0) {
         groups_.clear();
-        image_.reset();
+        images_.clear();
         return;
     }
     number_ = std::clamp(number, 0, editor_.count(section_) - 1);
@@ -82,10 +82,11 @@ void EditorPage::refresh(bool picture) {
     groups_ = editor_.groups(section_, number_);
     if (group_ >= groups_.size()) group_ = 0;
     if (!picture) return;
-    image_ = editor_.image(section_, number_);
+    images_ = editor_.images(section_, number_);
+    if (which_ >= images_.size()) which_ = 0;
     drawn_picture_.clear();
     picture_ = {};
-    if (image_) attempt([&] { picture_ = image_->show(); });
+    if (!images_.empty()) attempt([&] { picture_ = images_[which_].show(); });
     can_keep_team_ = false;
     if (section_ == Editor::backgrounds) attempt([&] { can_keep_team_ = editor_.scenes().can_keep_team(number_); });
 }
@@ -102,7 +103,7 @@ void EditorPage::language_changed() {
 // Changes
 void EditorPage::replace_picture(const fs::path& file) {
     attempt([&] {
-        image_->replace(file);
+        images_[which_].replace(file);
         refresh(true);
         tell(section_ == Editor::backgrounds ? tr("Sfondo cambiato", "Background changed") : tr("Immagine cambiata: premi Salva per tenerla", "Picture changed: press Save to keep it"));
     });
@@ -111,11 +112,12 @@ void EditorPage::export_picture() {
     host_.choose(tr("Scegli la cartella per l'immagine", "Choose the folder for the picture"), nullptr, [this](const fs::path& folder) {
         attempt([&] {
             auto name = editor_.name(section_, number_);
+            if (which_) name += " " + images_[which_].name;
             for (auto& c : name)
                 if (std::string("/\\:*?\"<>|").find(c) != std::string::npos) c = '-';
-            auto file = folder / fs::u8path(name + "." + image_->export_extension);
-            for (int i = 2; fs::exists(file); ++i) file = folder / fs::u8path(name + " " + std::to_string(i) + "." + image_->export_extension);
-            image_->export_to(file);
+            auto file = folder / fs::u8path(name + "." + images_[which_].export_extension);
+            for (int i = 2; fs::exists(file); ++i) file = folder / fs::u8path(name + " " + std::to_string(i) + "." + images_[which_].export_extension);
+            images_[which_].export_to(file);
             tell(tr("Esportata: ", "Exported: ") + file.u8string());
         });
     });
@@ -356,16 +358,31 @@ void EditorPage::draw_group(Canvas& canvas, const editor::Group& group, float y)
 
 void EditorPage::draw_entry(Canvas& canvas, float scale) {
     float y = list_top - 4, x = left;
-    if (image_) {
+    if (!images_.empty()) {
         const Box box{left, y, section_ == Editor::engines ? 200.f : section_ == Editor::sponsors ? 240.f : 132.f, 132};
         draw_picture(canvas, box, scale);
         x = box.x + box.w + 18;
     }
     canvas.text(shorten(editor_.name(section_, number_), 26, right - x), x, y + 18, 26, white);
-    if (image_) {
-        canvas.text(shorten(image_->hint, 15, right - x), x, y + 48, 15, grey);
+    if (!images_.empty()) {
+        const bool several = images_.size() > 1;
+        if (several) {
+            float at = x;
+            for (std::size_t i = 0; i < images_.size(); ++i) {
+                const float wide_name = Canvas::text_width(images_[i].name, 16) + 24;
+                const Box tab{at, y + 36, wide_name, 25};
+                const bool here = i == which_;
+                if (!here && hovers(tab)) canvas.fill(tab, violet, violet_end, 8);
+                canvas.text(images_[i].name, at + 12, y + 47, 16, here ? orange : lilac);
+                if (here) canvas.fill({at + 8, y + 58, wide_name - 16, 2.5f}, orange, orange);
+                area(tab, [this, i] { which_ = i, refresh(true); });
+                at += wide_name + 6;
+            }
+        } else {
+            canvas.text(shorten(images_[which_].hint, 15, right - x), x, y + 48, 15, grey);
+        }
         const float wide = section_ == Editor::engines ? 180.f : 150.f;
-        button(canvas, {x, y + 66, wide, 32}, image_->change, [this] {
+        button(canvas, {x, y + 66, wide, 32}, images_[which_].change, [this] {
             end_typing(true);
             host_.choose(tr("Scegli la nuova immagine", "Choose the new picture"), &image_type, [this](const fs::path& file) { replace_picture(file); });
         });
@@ -373,7 +390,7 @@ void EditorPage::draw_entry(Canvas& canvas, float scale) {
             end_typing(true);
             export_picture();
         });
-        canvas.text(tr("Oppure trascina qui un file.", "Or drop a file here."), x, y + 118, 15, grey);
+        canvas.text(several ? shorten(images_[which_].hint, 15, right - x) : tr("Oppure trascina qui un file.", "Or drop a file here."), x, y + 118, 15, grey);
         y += 146;
     } else {
         y += 46;
@@ -408,8 +425,8 @@ void EditorPage::draw_background(Canvas& canvas, float scale) {
     draw_picture(canvas, box, scale);
     float y = box.y + box.h + 24;
     canvas.text(shorten(editor_.name(section_, number_), 22, 300), left, y, 22, white);
-    canvas.text(image_->hint, left, y + 26, 15, grey);
-    button(canvas, {right - 285, y - 14, 165, 32}, image_->change, [this] { host_.choose(tr("Scegli il nuovo sfondo", "Choose the new background"), &image_type, [this](const fs::path& file) { replace_picture(file); }); });
+    canvas.text(images_[which_].hint, left, y + 26, 15, grey);
+    button(canvas, {right - 285, y - 14, 165, 32}, images_[which_].change, [this] { host_.choose(tr("Scegli il nuovo sfondo", "Choose the new background"), &image_type, [this](const fs::path& file) { replace_picture(file); }); });
     button(canvas, {right - 110, y - 14, 110, 32}, tr("Esporta…", "Export…"), [this] { export_picture(); });
     y += 54;
     if (!current_) {
@@ -641,7 +658,7 @@ void EditorPage::typed(const std::string& text) {
     typing.caret += text.size();
 }
 void EditorPage::dropped(const fs::path& file) {
-    if (question_ || list_ || !image_) return;
+    if (question_ || list_ || images_.empty()) return;
     end_typing(true);
     replace_picture(file);
 }

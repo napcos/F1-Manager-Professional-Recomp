@@ -14,6 +14,7 @@ public:
     explicit State(std::vector<std::uint8_t> saved) : loading_(true), bytes_(std::move(saved)) {}
 
     bool loading() const { return loading_; }
+    bool at_end() const { return at_ == bytes_.size(); } // when loading: whether nothing is left
     const std::vector<std::uint8_t>& bytes() const { return bytes_; }
 
     void block(void* data, std::size_t size) {

@@ -7,6 +7,8 @@
 #include <vector>
 
 std::uint8_t *game::code, *game::code_end, *game::data, *game::stack, *game::c_runtime, *game::sliders, *game::turn;
+std::uint8_t *game::draw_normal, *game::draw_coloured, *game::draw_clipped, *game::draw_solid;
+std::uint8_t *game::draw_ahead, *game::draw_ahead_too, *game::draw_ready, *game::draw_part;
 const std::uint8_t* game::drivers;
 std::uint32_t game::entry;
 
@@ -28,6 +30,14 @@ void game::load(std::istream& program) {
     c_runtime = guest_pointer(image.symbol("guest_c_runtime"));
     sliders = guest_pointer(image.symbol("guest_sliders"));
     turn = guest_pointer(image.symbol("guest_turn"));
+    draw_normal = guest_pointer(image.symbol("guest_draw_normal"));
+    draw_coloured = guest_pointer(image.symbol("guest_draw_coloured"));
+    draw_clipped = guest_pointer(image.symbol("guest_draw_clipped"));
+    draw_solid = guest_pointer(image.symbol("guest_draw_solid"));
+    draw_ahead = guest_pointer(image.symbol("guest_draw_ahead"));
+    draw_ahead_too = guest_pointer(image.symbol("guest_draw_ahead_too"));
+    draw_ready = guest_pointer(image.symbol("guest_draw_ready"));
+    draw_part = guest_pointer(image.symbol("guest_draw_part"));
     drivers = guest_pointer(image.symbol("driver_table"));
     entry = image.symbol("guest_crt_start");
 }

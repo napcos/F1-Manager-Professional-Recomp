@@ -12,8 +12,9 @@ namespace editor {
 namespace {
 constexpr char user_name[] = "USER_I.RSC", main_name[] = "F1_I.RSC", sponsors_name[] = "DATA97_I/SPONSOR.DAT";
 constexpr std::uint32_t user_size = 3185322;
-constexpr int engine_width = 298, engine_height = 194;
-constexpr std::uint32_t engine_size = 20 + engine_width * engine_height;
+constexpr std::uint32_t engine_size = 20 + 298 * 194; // of a large picture of an engine, with its numbers
+constexpr int engine_logo_of[Graphics::engines] = {6, 0, 0, 7, 3, 2, 6, 4, 5, 1}; // as in the game's program
+constexpr int large = LargePictures::scale;
 constexpr std::uint32_t team_colour_size = 1544;
 constexpr int flat_sponsors = 4, flat_size = 50; // of the 60 pictures of a sponsor, the first ones, seen from the front
 constexpr std::uint32_t sponsor_record = 432, sponsor_table = 0xc0;
@@ -133,6 +134,30 @@ void fit(const Picture& picture, double room_width, double room_height, double& 
     width = picture.width * scale, height = picture.height * scale;
 }
 
+Picture darker(Picture picture, double light) {
+    if (light < 1)
+        for (std::size_t i = 0; i < picture.pixels.size(); ++i)
+            if (i % 4 != 3) picture.pixels[i] = static_cast<std::uint8_t>(picture.pixels[i] * light + 0.5);
+    return picture;
+}
+Picture with_colours(const std::uint8_t* numbers, int width, int height, const Palette& palette, bool holes = false) {
+    Picture out(width, height);
+    for (std::size_t k = 0; k < out.pixels.size(); ++k) out.pixels[k] = k % 4 == 3 ? (holes && !numbers[k / 4] ? 0 : 255) : palette[numbers[k / 4]][k % 4];
+    return out;
+}
+// Puts a picture on another one.
+void lay(Picture& below, const Picture& picture, int left, int top) {
+    for (int y = 0; y < picture.height; ++y)
+        for (int x = 0; x < picture.width; ++x) {
+            const auto* from = picture.at(x, y);
+            auto* to = below.at(left + x, top + y);
+            const int rest = to[3] * (255 - from[3]) / 255, all = from[3] + rest;
+            if (!all) continue;
+            for (int c = 0; c < 3; ++c) to[c] = static_cast<std::uint8_t>((from[c] * from[3] + to[c] * rest + all / 2) / all);
+            to[3] = static_cast<std::uint8_t>(all);
+        }
+}
+
 // From places in a picture to places on the logo, both 0 to 1 there, for a
 // logo with these corners.
 class Perspective {
@@ -160,12 +185,12 @@ private:
 
 // The English pictures have other texts and so other sizes, but the same order.
 const Graphics::Layout& Graphics::layout(const GameFiles& files) {
-    static constexpr Layout italian{35262287, 0xeefb5c, 10363058, 0x52e218, 0x43b9be, 0x12b41d4, 0xe99344, 0x706ecf, 0xabfa19, 0x142e72c, 0x1032229};
-    static constexpr Layout english{35094831, 0xed292e, 10260143, 0x529735, 0x4376b8, 0x12926bd, 0xe7c621, 0x6ffa28, 0xaa4ea5, 0x140c3e7, 0x1014d3a};
+    static constexpr Layout italian{35262287, 0xeefb5c, 10363058, {0xa41484, 0x17d198e, 0x217cb9a}, {0xb0d878, 0x17eefae}, 0x52e218, 0x43b9be, 0x12b41d4, 0xe99344, 0x706ecf, 0xabfa19, 0x142e72c, 0x1032229};
+    static constexpr Layout english{35094831, 0xed292e, 10260143, {0xa26910, 0x17ac0bb, 0x2153d72}, {0xaf2c1e, 0x17c96db}, 0x529735, 0x4376b8, 0x12926bd, 0xe7c621, 0x6ffa28, 0xaa4ea5, 0x140c3e7, 0x1014d3a};
     return files.english() ? english : italian;
 }
 
-Graphics::Graphics(GameFiles& files) : files_(files), user_(files.read(user_name)), user_original_(files.original(user_name)), main_(files.read(main_name)) {
+Graphics::Graphics(GameFiles& files) : files_(files), user_(files.read(user_name)), user_original_(files.original(user_name)), main_(files.read(main_name)), large_(files.large_pictures()) {
     if (user_original_.size() != user_size || user_.size() != user_size || main_.size() < layout(files).size) unknown();
     for (std::uint32_t at = 64; at < user_size;) {
         const auto h = header(user_original_, at);
@@ -215,10 +240,12 @@ Graphics::Places Graphics::framed_logo_places(int n) const {
 
 Picture Graphics::show(const Place& place) const {
     const auto& i = image(place.image);
-    Picture out(i.width, i.height);
-    const auto* from = &user_[i.frames[static_cast<std::size_t>(place.frame)]];
-    for (std::size_t k = 0; k < out.pixels.size(); ++k) out.pixels[k] = k % 4 == 3 ? 255 : (*place.palette)[from[k / 4]][k % 4];
-    return out;
+    return with_colours(&user_[i.frames[static_cast<std::size_t>(place.frame)]], i.width, i.height, *place.palette);
+}
+Picture Graphics::show(const std::string& owner, const Place& place) const {
+    const auto& i = image(place.image);
+    if (auto own = large_.find(owner, &user_[i.frames[static_cast<std::size_t>(place.frame)]], i.width, i.height)) return *own;
+    return show(place);
 }
 
 // Those that the game itself uses in pictures of this kind: it changes some
@@ -245,9 +272,11 @@ void Graphics::put(const Place& place, const std::vector<std::uint8_t>& numbers)
     std::copy(numbers.begin(), numbers.end(), user_.begin() + image(place.image).frames[static_cast<std::size_t>(place.frame)]);
     user_changed_ = true;
 }
-void Graphics::put(const Place& place, const Picture& picture, const Colours& usable) {
+void Graphics::put(const Place& place, const Picture& picture, const Colours& usable, Entries& all) {
     const auto& i = image(place.image);
-    put(place, to_palette(resized(picture, i.width, i.height), *place.palette, usable, place.light));
+    const auto numbers = to_palette(resized(picture, i.width, i.height), *place.palette, usable, place.light);
+    put(place, numbers);
+    all.push_back(LargePictures::entry(numbers.data(), i.width, i.height, *place.palette, darker(resized(picture, i.width * large, i.height * large), place.light)));
 }
 void Graphics::restore(const Places& places) {
     for (const auto& place : places) {
@@ -258,24 +287,41 @@ void Graphics::restore(const Places& places) {
     user_changed_ = true;
 }
 
-Picture Graphics::driver(int number) const { return show(driver_places(number)[0]); }
-Picture Graphics::engineer(int number) const { return show(engineer_places(number)[0]); }
+namespace {
+std::string owned_by(const char* kind, int number) { return kind + ("-" + std::to_string(number)); }
+}
+std::string Graphics::sponsor_owner(int number) { return owned_by("sponsor", number); }
+Picture Graphics::driver(int number) const { return show(owned_by("pilota", number), driver_places(number)[0]); }
+Picture Graphics::engineer(int number) const { return show(owned_by("ingegnere", number), engineer_places(number)[0]); }
 void Graphics::set_driver(int number, const Picture& picture) {
     const auto portrait = cropped(flattened(picture), 1, 0.3); // a face is in the upper half
-    for (const auto& place : driver_places(number)) put(place, portrait, colours_of(place));
+    Entries all;
+    for (const auto& place : driver_places(number)) put(place, portrait, colours_of(place), all);
+    large_.set(owned_by("pilota", number), std::move(all));
 }
 void Graphics::set_engineer(int number, const Picture& picture) {
     const auto portrait = cropped(flattened(picture), 1, 0.3);
-    for (const auto& place : engineer_places(number)) put(place, portrait, colours_of(place));
+    Entries all;
+    for (const auto& place : engineer_places(number)) put(place, portrait, colours_of(place), all);
+    large_.set(owned_by("ingegnere", number), std::move(all));
 }
-void Graphics::restore_driver(int number) { restore(driver_places(number)); }
-void Graphics::restore_engineer(int number) { restore(engineer_places(number)); }
+void Graphics::restore_driver(int number) {
+    restore(driver_places(number));
+    large_.remove(owned_by("pilota", number));
+}
+void Graphics::restore_engineer(int number) {
+    restore(engineer_places(number));
+    large_.remove(owned_by("ingegnere", number));
+}
 
 // Logos have different shapes, at most this large.
 namespace {
 constexpr int logo_width = 86, logo_height = 62, narrowest_logo = 46;
 }
 Picture Graphics::logo(int team) const {
+    const auto place = logo_places(team)[0];
+    const auto& i = image(place.image);
+    if (auto own = large_.find(owned_by("squadra", team), &user_[i.frames[0]], i.width, i.height)) return *own;
     const auto whole = show(framed_logo_places(team)[0]);
     Picture out(logo_width, logo_height);
     const int left = (whole.width - logo_width) / 2, top = (whole.height - logo_height) / 2;
@@ -304,7 +350,8 @@ std::vector<std::uint8_t> Graphics::frame_around_logo(std::size_t which) const {
 
 void Graphics::set_logo(int team, const Picture& picture) {
     const auto logo = padded(flattened(trimmed(picture)), static_cast<double>(narrowest_logo) / logo_height, static_cast<double>(logo_width) / logo_height);
-    for (const auto& place : logo_places(team)) put(place, logo, colours_of(place));
+    Entries all;
+    for (const auto& place : logo_places(team)) put(place, logo, colours_of(place), all);
     double w, h;
     fit(logo, logo_width, logo_height, w, h);
     const int width = static_cast<int>(std::lround(w)), height = static_cast<int>(std::lround(h));
@@ -321,48 +368,171 @@ void Graphics::set_logo(int team, const Picture& picture) {
         const auto& i = image(place.image);
         const int left = (i.width - width) / 2, top = (i.height - height) / 2;
         for (int y = 0; y < height; ++y) std::copy_n(&numbers[static_cast<std::size_t>(y * width)], width, &whole[static_cast<std::size_t>((top + y) * i.width + left)]);
+        auto around = resized(with_colours(whole.data(), i.width, i.height, *place.palette), i.width * large, i.height * large);
+        lay(around, resized(logo, width * large, height * large), left * large, top * large);
+        all.push_back(LargePictures::entry(whole.data(), i.width, i.height, *place.palette, std::move(around)));
         put(place, whole);
     }
+    large_.set(owned_by("squadra", team), std::move(all));
 }
 void Graphics::restore_logo(int team) {
+    large_.remove(owned_by("squadra", team));
     restore(logo_places(team));
     restore(framed_logo_places(team));
 }
 
-std::uint32_t Graphics::engine_pixels(int number) const {
-    const auto at = layout(files_).first_engine + static_cast<std::uint32_t>(number) * engine_size;
+// The engines: a large picture of each, three smaller ones, and two of the
+// logo, one of which has a hole where the logo is not.
+Graphics::MainPlace Graphics::main_place(std::uint32_t at, int frame, const Palette& palette) const {
     const auto h = header(main_, at);
-    if (h.kind != 1 || h.width != engine_width || h.height != engine_height) unknown();
-    return at + 20;
+    if (static_cast<std::uint32_t>(frame) >= h.frames) unknown();
+    std::uint64_t start = at + std::uint64_t{16};
+    for (; frame; --frame) start += 4 + word(main_, start);
+    const auto size = word(main_, start);
+    if (start + 4 + size > main_.size() || (h.kind == 1 && size != h.width * h.height)) unknown();
+    return {static_cast<std::uint32_t>(start + 4), size, static_cast<int>(h.width), static_cast<int>(h.height), &palette, h.kind == 0};
 }
-Picture Graphics::engine(int number) const {
-    const auto start = engine_pixels(number);
-    Picture out(engine_width, engine_height);
-    for (std::size_t k = 0; k < out.pixels.size(); ++k) out.pixels[k] = k % 4 == 3 ? 255 : office_[main_[start + k / 4]][k % 4];
-    return out;
+Graphics::MainPlaces Graphics::engine_places(int n) const {
+    const auto& at = layout(files_);
+    return {main_place(at.first_engine + static_cast<std::uint32_t>(n) * engine_size, 0, office_), main_place(at.engine_sheets[0], n, talk_),
+            main_place(at.engine_sheets[1], n, start_), main_place(at.engine_sheets[2], n, office_)};
 }
-void Graphics::set_engine(int number, const Picture& picture) {
-    Colours usable{};
-    for (int n = 0; n < engines; ++n)
-        for (const auto value : files_.original(main_name, engine_pixels(n), engine_width * engine_height)) usable[value] = true;
-    const auto numbers = to_palette(resized(cropped(flattened(picture), static_cast<double>(engine_width) / engine_height), engine_width, engine_height), office_, usable);
-    std::copy(numbers.begin(), numbers.end(), main_.begin() + engine_pixels(number));
-    main_changed_ = true;
+Graphics::MainPlaces Graphics::engine_logo_places(int n) const {
+    const auto& at = layout(files_);
+    return {main_place(at.logo_sheets[0], n, start_), main_place(at.logo_sheets[1], n, start_)};
 }
-void Graphics::restore_engine(int number) {
-    const auto start = engine_pixels(number);
-    const auto old = files_.original(main_name, start, engine_width * engine_height);
-    std::copy(old.begin(), old.end(), main_.begin() + start);
+std::vector<std::uint8_t> Graphics::numbers_at(const MainPlace& place) const {
+    const auto* from = &main_[place.start];
+    if (!place.packed) return {from, from + place.size};
+    std::vector<std::uint8_t> numbers(static_cast<std::size_t>(place.width) * static_cast<std::size_t>(place.height));
+    std::size_t to = 0;
+    for (std::uint32_t at = 0; at < place.size && to < numbers.size();) {
+        if (from[at]) numbers[to++] = from[at++];
+        else if (at + 1 < place.size) to += from[at + 1], at += 2;
+        else break;
+    }
+    return numbers;
+}
+void Graphics::restore(const MainPlaces& places) {
+    for (const auto& place : places) {
+        const auto old = files_.original(main_name, place.start, place.size);
+        std::copy(old.begin(), old.end(), main_.begin() + place.start);
+    }
     main_changed_ = true;
 }
 
-Picture Graphics::sponsor(const Offsets& offsets) const {
+Picture Graphics::engine(int number) const {
+    const auto place = engine_places(number)[0];
+    const auto* numbers = &main_[place.start];
+    if (auto own = large_.find(owned_by("motore", number), numbers, place.width, place.height)) return *own;
+    return with_colours(numbers, place.width, place.height, *place.palette);
+}
+void Graphics::set_engine(int number, const Picture& picture) {
+    const auto whole = flattened(picture);
+    const auto places = engine_places(number);
+    std::vector<MainPlaces> others;
+    for (int n = 0; n < engines; ++n) others.push_back(engine_places(n));
+    Entries all;
+    for (std::size_t which = 0; which < places.size(); ++which) {
+        const auto& place = places[which];
+        Colours usable{};
+        for (const auto& other : others)
+            for (const auto value : files_.original(main_name, other[which].start, other[which].size)) usable[value] = true;
+        if (place.packed) {
+            usable[0] = false;
+            if (place.size != static_cast<std::uint32_t>(place.width * place.height)) unknown(); // none has holes
+        }
+        const auto part = cropped(whole, static_cast<double>(place.width) / place.height);
+        const auto numbers = to_palette(resized(part, place.width, place.height), *place.palette, usable);
+        std::copy(numbers.begin(), numbers.end(), main_.begin() + place.start);
+        all.push_back(LargePictures::entry(numbers.data(), place.width, place.height, *place.palette, resized(part, place.width * large, place.height * large)));
+    }
+    large_.set(owned_by("motore", number), std::move(all));
+    main_changed_ = true;
+}
+void Graphics::restore_engine(int number) {
+    restore(engine_places(number));
+    large_.remove(owned_by("motore", number));
+}
+
+int Graphics::logo_of_engine(int engine) { return engine_logo_of[engine]; }
+Picture Graphics::engine_logo(int logo) const {
+    const auto place = engine_logo_places(logo)[1];
+    const auto numbers = numbers_at(place);
+    if (auto own = large_.find(owned_by("logo-motore", logo), numbers.data(), place.width, place.height)) return trimmed(*own);
+    return trimmed(with_colours(numbers.data(), place.width, place.height, *place.palette, true));
+}
+void Graphics::set_engine_logo(int number, const Picture& picture) {
+    const auto logo = flattened(trimmed(picture));
+    const auto places = engine_logo_places(number);
+    Colours usable{};
+    for (int n = 0; n < engine_logos; ++n)
+        for (const auto value : numbers_at(engine_logo_places(n)[0])) usable[value] = true;
+    usable[0] = false;
+    Entries all;
+
+    // In the middle of a plain area.
+    const auto& plain = places[0];
+    const auto background = files_.original(main_name, plain.start, 1)[0];
+    std::vector<std::uint8_t> numbers(plain.size, background);
+    double w, h;
+    fit(logo, plain.width - 8, plain.height, w, h);
+    int width = std::max(1, static_cast<int>(std::lround(w))), height = std::max(1, static_cast<int>(std::lround(h)));
+    const auto place_logo = [&](std::vector<std::uint8_t>& to, int across, int left, int top) {
+        const auto small = to_palette(resized(logo, width, height), start_, usable);
+        for (int y = 0; y < height; ++y) std::copy_n(&small[static_cast<std::size_t>(y * width)], width, &to[static_cast<std::size_t>((top + y) * across + left)]);
+    };
+    int left = (plain.width - width) / 2, top = (plain.height - height) / 2;
+    place_logo(numbers, plain.width, left, top);
+    std::copy(numbers.begin(), numbers.end(), main_.begin() + plain.start);
+    Picture whole(plain.width * large, plain.height * large);
+    for (std::size_t k = 0; k < whole.pixels.size(); ++k) whole.pixels[k] = k % 4 == 3 ? 255 : start_[background][k % 4];
+    lay(whole, resized(logo, width * large, height * large), left * large, top * large);
+    all.push_back(LargePictures::entry(numbers.data(), plain.width, plain.height, start_, std::move(whole)));
+
+    // At the top right in front of the engine. There is only as much room in
+    // the file as the old logo needed, so the game's image may be smaller than
+    // the large one, which covers all of it.
+    const auto& corner = places[1];
+    double most_w, most_h;
+    fit(logo, corner.width, corner.height, most_w, most_h);
+    const auto large_width = std::max(1, static_cast<int>(most_w * large)), large_height = std::max(1, static_cast<int>(most_h * large));
+    Bytes packed;
+    for (double part = 1; part > 0.1; part -= 0.02) {
+        width = std::max(1, static_cast<int>(most_w * part)), height = std::max(1, static_cast<int>(most_h * part));
+        numbers.assign(static_cast<std::size_t>(corner.width) * static_cast<std::size_t>(corner.height), 0);
+        place_logo(numbers, corner.width, corner.width - width, 0);
+        packed.clear();
+        for (int y = 0; y < corner.height; ++y) {
+            const int empty = y < height ? corner.width - width : corner.width;
+            if (empty) packed.push_back(0), packed.push_back(static_cast<std::uint8_t>(empty));
+            const auto* row = &numbers[static_cast<std::size_t>(y * corner.width)];
+            packed.insert(packed.end(), row + empty, row + corner.width);
+        }
+        if (packed.size() <= corner.size) break;
+    }
+    if (packed.size() > corner.size) unknown();
+    packed.resize(corner.size);
+    std::copy(packed.begin(), packed.end(), main_.begin() + corner.start);
+    Picture over(corner.width * large, corner.height * large);
+    lay(over, resized(logo, large_width, large_height), over.width - large_width, 0);
+    all.push_back(LargePictures::entry(numbers.data(), corner.width, corner.height, start_, std::move(over)));
+    large_.set(owned_by("logo-motore", number), std::move(all));
+    main_changed_ = true;
+}
+void Graphics::restore_engine_logo(int logo) {
+    restore(engine_logo_places(logo));
+    large_.remove(owned_by("logo-motore", logo));
+}
+
+Picture Graphics::sponsor(int number, const Offsets& offsets) const {
     Header h;
-    const auto numbers = unpack(main_, offsets.at(2), h);
-    Picture out(static_cast<int>(h.width), static_cast<int>(h.height));
-    for (std::size_t k = 0; k < numbers.size(); ++k)
-        for (std::size_t c = 0; c < 4; ++c) out.pixels[k * 4 + c] = c == 3 ? 255 : numbers[k] < 0 ? 0 : office_[static_cast<std::size_t>(numbers[k])][c];
-    return out;
+    const auto found = unpack(main_, offsets.at(2), h);
+    std::vector<std::uint8_t> numbers;
+    for (const int value : found) numbers.push_back(static_cast<std::uint8_t>(std::max(value, 0)));
+    const int width = static_cast<int>(h.width), height = static_cast<int>(h.height);
+    if (auto own = large_.find(sponsor_owner(number), numbers.data(), width, height)) return *own;
+    return with_colours(numbers.data(), width, height, office_);
 }
 Picture Graphics::sticker(const Offsets& offsets, int number) const {
     Header h;
@@ -377,7 +547,8 @@ Picture Graphics::sticker(const Offsets& offsets, int number) const {
     return out;
 }
 
-void Graphics::set_sponsor(Offsets& offsets, const Picture& picture) {
+void Graphics::set_sponsor(int number, Offsets& offsets, const Picture& picture) {
+    Entries large_ones;
     const auto logo = trimmed(picture);
     // From the front, on what is behind most of the logos.
     const Palette* palettes[flat_sponsors] = {&office_, &talk_, &office_, &start_};
@@ -405,15 +576,12 @@ void Graphics::set_sponsor(Offsets& offsets, const Picture& picture) {
         double w, h;
         fit(logo, flat_size - 6, flat_size - 6, w, h);
         const int width = std::max(1, static_cast<int>(std::lround(w))), height = std::max(1, static_cast<int>(std::lround(h)));
-        const auto small = resized(logo, width, height);
-        for (int y = 0; y < height; ++y) {
-            for (int x = 0; x < width; ++x) {
-                const auto* from = small.at(x, y);
-                auto* to = front.at((flat_size - width) / 2 + x, (flat_size - height) / 2 + y);
-                for (int c = 0; c < 3; ++c) to[c] = static_cast<std::uint8_t>((from[c] * from[3] + to[c] * (255 - from[3])) / 255);
-            }
-        }
+        auto larger = resized(front, flat_size * large, flat_size * large);
+        const int left = (flat_size - width) / 2, top = (flat_size - height) / 2;
+        lay(front, resized(logo, width, height), left, top);
+        lay(larger, resized(logo, width * large, height * large), left * large, top * large);
         const auto numbers = to_palette(front, *palettes[kind], usable);
+        large_ones.push_back(LargePictures::entry(numbers.data(), flat_size, flat_size, *palettes[kind], std::move(larger)));
         const auto at = static_cast<std::uint32_t>(main_.size());
         for (const int value : {1, flat_size, flat_size, 1, flat_size * flat_size}) add_word(main_, static_cast<std::uint32_t>(value));
         main_.insert(main_.end(), numbers.begin(), numbers.end());
@@ -422,8 +590,11 @@ void Graphics::set_sponsor(Offsets& offsets, const Picture& picture) {
 
     // Large enough for all of them, and no larger, so that few samples do.
     double w, h;
-    fit(logo, 160, 160, w, h);
-    const auto source = resized(logo, std::max(1, static_cast<int>(w)), std::max(1, static_cast<int>(h)));
+    const auto source_for = [&](double most) {
+        fit(logo, most, most, w, h);
+        return resized(logo, std::max(1, static_cast<int>(w)), std::max(1, static_cast<int>(h)));
+    };
+    const auto source = source_for(160), large_source = source_for(160 * large);
     for (std::size_t i = 0; i < std::size(stickers); ++i) {
         const auto& s = stickers[i];
         const auto size = header(main_, all_sponsors_[flat_sponsors + i]);
@@ -433,32 +604,39 @@ void Graphics::set_sponsor(Offsets& offsets, const Picture& picture) {
         const double across = length(0, 1) + length(3, 2), down = length(1, 2) + length(0, 3);
         fit(source, across, down, w, h);
         const double part_x = w / across, part_y = h / down;
-        constexpr int samples = 5;
-        Picture sticker(width, height);
-        for (int y = 0; y < height; ++y) {
-            for (int x = 0; x < width; ++x) {
-                int sum[4] = {};
-                for (int k = 0; k < samples * samples; ++k) {
-                    double u, v;
-                    to_logo(x + (k % samples + 0.5) / samples, y + (k / samples + 0.5) / samples, u, v);
-                    u = (u - 0.5) / part_x + 0.5, v = (v - 0.5) / part_y + 0.5;
-                    if (u < 0 || u >= 1 || v < 0 || v >= 1) continue;
-                    const auto* from = source.at(static_cast<int>(u * source.width), static_cast<int>(v * source.height));
-                    for (int c = 0; c < 3; ++c) sum[c] += from[c] * from[3];
-                    sum[3] += from[3];
+        const auto seen = [&](const Picture& from_picture, int scale, int samples) {
+            Picture sticker(width * scale, height * scale);
+            for (int y = 0; y < sticker.height; ++y) {
+                for (int x = 0; x < sticker.width; ++x) {
+                    int sum[4] = {};
+                    for (int k = 0; k < samples * samples; ++k) {
+                        double u, v;
+                        to_logo((x + (k % samples + 0.5) / samples) / scale, (y + (k / samples + 0.5) / samples) / scale, u, v);
+                        u = (u - 0.5) / part_x + 0.5, v = (v - 0.5) / part_y + 0.5;
+                        if (!(u >= 0 && u < 1 && v >= 0 && v < 1)) continue;
+                        const auto* from = from_picture.at(static_cast<int>(u * from_picture.width), static_cast<int>(v * from_picture.height));
+                        for (int c = 0; c < 3; ++c) sum[c] += from[c] * from[3];
+                        sum[3] += from[3];
+                    }
+                    auto* to = sticker.at(x, y);
+                    if (sum[3]) for (int c = 0; c < 3; ++c) to[c] = static_cast<std::uint8_t>(sum[c] / sum[3]);
+                    to[3] = static_cast<std::uint8_t>(sum[3] / (samples * samples));
                 }
-                auto* to = sticker.at(x, y);
-                if (sum[3]) for (int c = 0; c < 3; ++c) to[c] = static_cast<std::uint8_t>(sum[c] / sum[3]);
-                to[3] = static_cast<std::uint8_t>(sum[3] / (samples * samples));
             }
-        }
+            return sticker;
+        };
+        const auto sticker = seen(source, 1, 5);
         const auto colours = to_palette(sticker, car_, sticker_colours_, s.light / 100.0);
         std::vector<int> numbers(colours.begin(), colours.end());
         for (std::size_t k = 0; k < numbers.size(); ++k)
             if (sticker.pixels[k * 4 + 3] < 128) numbers[k] = -1;
+        Bytes drawn;
+        for (const int value : numbers) drawn.push_back(static_cast<std::uint8_t>(std::max(value, 0)));
+        large_ones.push_back(LargePictures::entry(drawn.data(), width, height, car_, darker(seen(large_source, large, 3), s.light / 100.0)));
         offsets.at(flat_sponsors + i) = static_cast<std::uint32_t>(main_.size());
         add_packed(main_, numbers, width, height);
     }
+    large_.set(sponsor_owner(number), std::move(large_ones));
     main_changed_ = true;
 }
 
@@ -471,6 +649,7 @@ std::array<std::uint8_t, 3> Graphics::team_colour(int number) const {
 void Graphics::save() {
     if (user_changed_) files_.write(user_name, user_);
     if (main_changed_) files_.write(main_name, main_);
+    large_.save();
     user_changed_ = main_changed_ = false;
 }
 }

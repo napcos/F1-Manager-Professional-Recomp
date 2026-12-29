@@ -198,6 +198,7 @@ struct Upscaler::Work {
         Scenery* scenery = nullptr;
         std::vector<std::uint8_t> numbers, palette; // see Indexed
         Scenery::Pointer pointer;
+        std::shared_ptr<const std::vector<DrawnSprite>> drawn;
         bool same_pointer(const Picture& o) const {
             const auto &a = pointer, &b = o.pointer;
             return a.right == b.right && a.down == b.down && a.x == b.x && a.y == b.y;
@@ -233,9 +234,11 @@ struct Upscaler::Work {
     // Of the first thread
     Picture current;
     Plane source, smooth, edges;
+    std::unique_ptr<SpriteLayer> sprites;
     std::vector<Position> columns, lines;
 
-    Work() {
+    explicit Work(std::shared_ptr<SpriteArt> large) {
+        if (large) sprites = std::make_unique<SpriteLayer>(std::move(large));
         // The game itself needs a processor too.
         const int threads = std::clamp(static_cast<int>(std::thread::hardware_concurrency()) - 1, 1, 8);
         for (int i = 1; i < threads; ++i) helpers.emplace_back([this] { help(); });
@@ -313,14 +316,29 @@ struct Upscaler::Work {
         Scenery::Rows changed{0, 0};
         auto* scenery = next.numbers.empty() ? nullptr : next.scenery;
         const Scenery::Place place{next.wanted_width, next.wanted_height, next.wing};
+        Scenery::Rows new_sprites{0, 0}; // from the top
+        const bool with_sprites = sprites && !next.numbers.empty();
+        if (sprites) {
+            if (with_sprites) {
+                new_sprites = take_sprites(next);
+            } else if (showed_sprites) {
+                new_sprites = {0, height};
+            }
+            showed_sprites = with_sprites && sprites->any();
+        }
         if (scenery) {
             std::vector<std::uint8_t> layer;
-            const auto rows = scenery->look(next.numbers.data(), next.palette.data(), next.pointer, place, [this](int count, const auto& work) { share(count, work); }, layer);
+            const auto rows = scenery->look(next.numbers.data(), next.palette.data(), next.pointer, place, [this](int count, const auto& work) { share(count, work); }, layer,
+                                             with_sprites ? &sprites->busy() : nullptr);
             changed = {height - rows.last, height - rows.first};
             if (scenery->found()) {
                 next.pixels = std::move(layer);
                 next.width += 2 * place.wing_units();
             }
+        }
+        if (new_sprites.first < new_sprites.last) {
+            const int first = height - new_sprites.last, last = height - new_sprites.first;
+            changed = changed.first < changed.last ? Scenery::Rows{std::min(changed.first, first), std::max(changed.last, last)} : Scenery::Rows{first, last};
         }
         if (next.wing && !(scenery && scenery->found())) {
             Picture wide = next;
@@ -401,6 +419,7 @@ struct Upscaler::Work {
                 auto* out = &finished[static_cast<std::size_t>(y) * static_cast<std::size_t>(width)];
                 sharpen_row(line(y - 1), line(y), line(y + 1), width, out);
                 if (replaced) scenery->blend(out, wanted - 1 - y);
+                if (showed_sprites) sprites->blend(out, wanted - 1 - y, place);
             }
         });
 
@@ -417,10 +436,31 @@ struct Upscaler::Work {
         new_last = std::max(new_last, to);
     }
     std::vector<std::uint32_t> finished;
-    bool was_replaced = false;
+    bool was_replaced = false, showed_sprites = false;
+
+    // Takes the images with large ones out of the picture. Returns which rows of large ones changed.
+    Scenery::Rows take_sprites(Picture& picture) {
+        const auto before = picture.numbers;
+        sprites->look(picture.numbers, picture.palette.data(), picture.pointer, picture.drawn);
+        const auto width = static_cast<std::size_t>(picture.width), height = static_cast<std::size_t>(picture.height);
+        for (std::size_t y = 0; y < height; ++y)
+            for (std::size_t x = 0; x < width; ++x)
+                if (const auto number = picture.numbers[y * width + x]; number != before[y * width + x])
+                    for (std::size_t c = 0; c < 3; ++c)
+                        picture.pixels[(height - 1 - y) * picture.row() + x * 3 + c] = static_cast<std::uint8_t>(picture.palette[number * std::size_t{3} + 2 - c] * 255 / 63);
+        Scenery::Rows rows{0, 0};
+        const auto& changed = sprites->changed();
+        for (int at = 0; at < static_cast<int>(changed.size()); ++at) {
+            if (!changed[static_cast<std::size_t>(at)]) continue;
+            const int top = at / SpriteLayer::tiles_across * SpriteLayer::tile;
+            if (rows.first == rows.last) rows.first = std::max(top - 1, 0);
+            rows.last = std::min(top + SpriteLayer::tile + 1, Scenery::game_height);
+        }
+        return rows;
+    }
 };
 
-Upscaler::Upscaler() : work_(std::make_unique<Work>()) {}
+Upscaler::Upscaler(std::shared_ptr<SpriteArt> sprites) : work_(std::make_unique<Work>(std::move(sprites))) {}
 Upscaler::~Upscaler() = default;
 
 void Upscaler::submit(const std::uint8_t* pixels, int width, int height, int wanted_width, int wanted_height, int wing,
@@ -430,12 +470,14 @@ void Upscaler::submit(const std::uint8_t* pixels, int width, int height, int wan
     next.width = width, next.height = height, next.wanted_width = wanted_width, next.wanted_height = wanted_height, next.wing = wing;
     const auto size = next.row() * static_cast<std::size_t>(height);
     auto& last = work_->submitted;
-    if (scenery && indexed && width == Scenery::game_width && height == Scenery::game_height) {
-        next.scenery = scenery;
+    const bool known_size = indexed && width == Scenery::game_width && height == Scenery::game_height;
+    if (scenery && known_size) next.scenery = scenery;
+    if (known_size) {
         next.pointer = indexed->pointer;
+        next.drawn = indexed->drawn;
     }
     if (last.same_shape(next) && last.scenery == next.scenery && last.same_pointer(next) && std::equal(last.pixels.begin(), last.pixels.end(), pixels)) return;
-    if (next.scenery) {
+    if (known_size) {
         next.numbers.assign(indexed->pixels, indexed->pixels + width * height);
         next.palette.assign(indexed->palette, indexed->palette + 768);
     }

@@ -14,7 +14,7 @@
     },
     {
       "id": "hd",
-      "label": "High-definition backgrounds (f1-hd.dat, or f1-hd-english.dat for the English game)",
+      "label": "High-definition graphics (f1-hd.dat, or f1-hd-english.dat for the English game)",
       "help": "Optional. Without this file the game uses its original graphics.",
       "role": "other",
       "optional": true,

@@ -45,7 +45,7 @@ void check(VkResult result, const char* what) {
 struct Settings {
     std::int32_t picture[4], panel[4], film_box[4], icon_boxes[Scenery::icon_count][4];
     float light, brightness;
-    std::int32_t filter, shows, lit, wing, wing_units, unused;
+    std::int32_t filter, shows, lit, wing, wing_units, sprites;
     float team[256][4];
 };
 enum Shows { scenery_shows = 1, front_shows = 2, film_shows = 4, icons_show = 8, behind_team = 16, front_team = 32, film_team = 64 };
@@ -65,7 +65,7 @@ struct Buffer {
     VkDeviceSize size = 0;
 };
 
-enum Binding { settings_at, source_at, in_front_at, smooth_at, edges_at, large_at, art_at, team_at, icons_at, panel_at, binding_count };
+enum Binding { settings_at, source_at, in_front_at, smooth_at, edges_at, large_at, art_at, team_at, icons_at, panel_at, sprites_at, binding_count };
 constexpr std::uint32_t arts = 3; // behind, in front, film
 constexpr std::uint32_t textures_in_set = binding_count - 1 + 2 * (arts - 1);
 }
@@ -76,6 +76,7 @@ struct Gpu::Work {
         std::vector<std::uint8_t> pixels, numbers, palette;
         int width = 0, height = 0;
         Scenery::Pointer pointer;
+        std::shared_ptr<const std::vector<DrawnSprite>> drawn;
     };
     struct Panel {
         std::vector<std::uint32_t> pixels;
@@ -93,6 +94,9 @@ struct Gpu::Work {
 
     // All others belong to the thread that draws, once it runs.
     std::shared_ptr<Scenery> scenery;
+    std::unique_ptr<SpriteLayer> sprites; // null without large ones
+    bool new_sprites = false;              // whether some tiles of them are not on the graphics card yet
+    std::vector<std::uint8_t> stale_tiles; // these
     Picture picture;
     Layout layout;
     std::vector<std::uint8_t> layer; // bottom row first, 24 bits
@@ -141,7 +145,7 @@ struct Gpu::Work {
     std::array<Frame, 2> frames;
     std::size_t next_frame = 0;
 
-    Texture source, in_front, smooth, edges, large, icons, panel, nothing;
+    Texture source, in_front, smooth, edges, large, icons, panel, sprite_art, nothing;
     bool new_source = false, enlarge = false, panel_open = false;
     struct Loaded { // pictures of the scenery
         std::weak_ptr<Scenery::Art> art;
@@ -185,9 +189,9 @@ struct Gpu::Work {
         open_card();
         make_passes_and_pipelines();
         make_frames();
-        for (auto* texture : {&source, &in_front, &icons, &panel, &nothing}) *texture = make(1, 1, VK_FORMAT_R8G8B8A8_UNORM, false);
+        for (auto* texture : {&source, &in_front, &icons, &panel, &sprite_art, &nothing}) *texture = make(1, 1, VK_FORMAT_R8G8B8A8_UNORM, false);
         const std::uint8_t black[4] = {};
-        for (auto* texture : {&source, &in_front, &icons, &panel, &nothing}) load(*texture, black, sizeof black);
+        for (auto* texture : {&source, &in_front, &icons, &panel, &sprite_art, &nothing}) load(*texture, black, sizeof black);
         need_target(smooth, 1, 1, VK_FORMAT_A2B10G10R10_UNORM_PACK32, colour_pass);
         need_target(edges, 1, 1, VK_FORMAT_R16G16B16A16_SFLOAT, edges_pass);
         need_target(large, 1, 1, VK_FORMAT_A2B10G10R10_UNORM_PACK32, colour_pass);
@@ -761,11 +765,16 @@ struct Gpu::Work {
         found = false;
         layer_width = picture.width;
         const Scenery::Place place{layout.width, layout.height, layout.wing};
+        const bool with_sprites = sprites && layout.filter == 0 && !picture.numbers.empty();
+        if (sprites) {
+            if (with_sprites) take_sprites();
+            else show_sprites = false;
+        }
         if (layout.wing && scenery && !picture.numbers.empty()) {
             const auto alone = [](int count, const std::function<void(int)>& work) {
                 for (int i = 0; i < count; ++i) work(i);
             };
-            scenery->look(picture.numbers.data(), picture.palette.data(), picture.pointer, place, alone, layer);
+            scenery->look(with_sprites ? numbers.data() : picture.numbers.data(), picture.palette.data(), picture.pointer, place, alone, layer, with_sprites ? &sprites->busy() : nullptr);
             found = scenery->found();
         }
         // Films have fewer pixels, so their wings are narrower too.
@@ -774,18 +783,66 @@ struct Gpu::Work {
         new_source = true;
     }
 
+    // Takes the images with large ones out of the picture.
+    void take_sprites() {
+        numbers = picture.numbers;
+        sprites->look(numbers, picture.palette.data(), picture.pointer, picture.drawn);
+        show_sprites = sprites->any();
+        const auto& changed = sprites->changed();
+        stale_tiles.resize(changed.size());
+        for (std::size_t i = 0; i < changed.size(); ++i) stale_tiles[i] |= changed[i], new_sprites |= changed[i] != 0;
+        pixels = picture.pixels;
+        const auto width = static_cast<std::size_t>(picture.width), height = static_cast<std::size_t>(picture.height), row = (width * 3 + 3) & ~std::size_t{3};
+        for (std::size_t y = 0; y < height; ++y) {
+            auto* to = &pixels[(height - 1 - y) * row];
+            for (std::size_t x = 0; x < width; ++x)
+                if (const auto number = numbers[y * width + x]; number != picture.numbers[y * width + x])
+                    for (std::size_t c = 0; c < 3; ++c) to[x * 3 + c] = static_cast<std::uint8_t>(picture.palette[number * std::size_t{3} + 2 - c] * 255 / 63);
+        }
+    }
+    std::vector<std::uint8_t> numbers, pixels; // of the picture without them, when it has any
+    bool show_sprites = false;
+
+    // Adds the changed tiles to the upload buffer, which must have room for them.
+    std::vector<VkBufferImageCopy> write_sprites(Frame& frame, std::size_t offset) {
+        constexpr std::size_t tile = SpriteLayer::tile * SpriteLayer::scale, across = SpriteLayer::tiles_across;
+        std::vector<VkBufferImageCopy> regions;
+        for (std::size_t at = 0; at < stale_tiles.size();) {
+            if (!stale_tiles[at]) {
+                ++at;
+                continue;
+            }
+            const auto first = at, end = (at / across + 1) * across; // as many as there are next to each other
+            while (at < end && stale_tiles[at]) stale_tiles[at++] = 0;
+            const auto width = (at - first) * tile, x = first % across * tile, y = first / across * tile;
+            VkBufferImageCopy region{};
+            region.bufferOffset = offset;
+            region.imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
+            region.imageOffset = {static_cast<std::int32_t>(x), static_cast<std::int32_t>(y), 0};
+            region.imageExtent = {static_cast<std::uint32_t>(width), static_cast<std::uint32_t>(tile), 1};
+            regions.push_back(region);
+            for (std::size_t row = 0; row < tile; ++row, offset += width * 4)
+                std::memcpy(frame.upload.bytes + offset, &sprites->pixels()[((y + row) * SpriteLayer::width + x) * 4], width * 4);
+        }
+        new_sprites = false;
+        return regions;
+    }
+    std::size_t sprite_bytes() const {
+        const auto count = static_cast<std::size_t>(std::count(stale_tiles.begin(), stale_tiles.end(), std::uint8_t{1}));
+        return new_sprites ? count * SpriteLayer::tile * SpriteLayer::tile * SpriteLayer::scale * SpriteLayer::scale * 4 : 0;
+    }
+
     // Fills the upload buffer of the frame with the layer, top row first.
     void write_source(Frame& frame) {
         const auto width = static_cast<std::size_t>(layer_width), height = static_cast<std::size_t>(picture.height);
         const auto row = [](std::size_t pixels) { return (pixels * 3 + 3) & ~std::size_t{3}; };
-        need_buffer(frame.upload, width * height * 4 + 2 * Scenery::game_width * Scenery::game_height, VK_BUFFER_USAGE_TRANSFER_SRC_BIT);
         const auto* visible = found ? scenery->layers().visible : nullptr;
         const std::size_t own = found ? width : static_cast<std::size_t>(picture.width), side = (width - own) / 2;
-        const auto& pixels = found ? layer : picture.pixels;
+        const auto& from_pixels = found ? layer : show_sprites ? pixels : picture.pixels;
         std::vector<std::uint8_t> line(width * 4); // reading back from the buffer could be slow
         for (std::size_t i = 0; i < width; ++i) line[i * 4 + 3] = 255;
         for (std::size_t y = 0; y < height; ++y) {
-            const auto* from = &pixels[(height - 1 - y) * row(own)];
+            const auto* from = &from_pixels[(height - 1 - y) * row(own)];
             auto* to = &line[side * 4];
             for (std::size_t x = 0; x < own; ++x) to[x * 4] = from[x * 3 + 2], to[x * 4 + 1] = from[x * 3 + 1], to[x * 4 + 2] = from[x * 3];
             if (visible)
@@ -811,6 +868,7 @@ struct Gpu::Work {
         s.light = panel_open ? 1 / 3.0f : 1;
         s.filter = layout.filter;
         s.wing = layout.wing;
+        s.sprites = show_sprites && sprite_art.width > 1;
         s.wing_units = (layer_width - picture.width) / 2;
         if (found) {
             const auto layers = scenery->layers();
@@ -836,7 +894,7 @@ struct Gpu::Work {
         const auto add = [&](const Texture& texture) {
             images[used++] = {sampler, texture.image ? texture.view : nothing.view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL};
         };
-        const Texture* single[binding_count] = {nullptr, &source, &in_front, &smooth, &edges, &large, nullptr, nullptr, &icons, &panel};
+        const Texture* single[binding_count] = {nullptr, &source, &in_front, &smooth, &edges, &large, nullptr, nullptr, &icons, &panel, &sprite_art};
         for (std::uint32_t i = 0; i < binding_count; ++i) {
             auto& write = writes[i];
             write.sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
@@ -896,6 +954,10 @@ struct Gpu::Work {
             need_target(edges, layer_width, picture.height, VK_FORMAT_R16G16B16A16_SFLOAT, edges_pass);
             enlarge = true;
         }
+        if (new_sprites && need(sprite_art, SpriteLayer::width, SpriteLayer::height, VK_FORMAT_R8G8B8A8_UNORM)) {
+            std::fill(stale_tiles.begin(), stale_tiles.end(), std::uint8_t{1});
+            sprite_art_empty = true;
+        }
         const int width = std::max(layout.width + 2 * layout.wing, 1), height = std::max(layout.height, 1);
         if (picture.width && layout.filter == 0 && (large.width != width || large.height != height)) {
             need_target(large, width, height, VK_FORMAT_A2B10G10R10_UNORM_PACK32, colour_pass);
@@ -903,6 +965,8 @@ struct Gpu::Work {
         }
         return art;
     }
+
+    bool sprite_art_empty = true; // its layout is not known yet
 
     // False when the window has changed and this must be done again.
     bool draw() {
@@ -922,7 +986,17 @@ struct Gpu::Work {
         check(got, "vkAcquireNextImageKHR");
 
         begin(frame.buffer);
-        if (picture.width && new_source) {
+        const std::size_t source_bytes = picture.width && new_source
+            ? static_cast<std::size_t>(layer_width) * static_cast<std::size_t>(picture.height) * 4 + 2 * Scenery::game_width * Scenery::game_height : 0;
+        if (const auto size = source_bytes + sprite_bytes()) need_buffer(frame.upload, size, VK_BUFFER_USAGE_TRANSFER_SRC_BIT);
+        if (new_sprites) {
+            const auto regions = write_sprites(frame, source_bytes);
+            move(frame.buffer, sprite_art, sprite_art_empty ? VK_IMAGE_LAYOUT_UNDEFINED : VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
+            CmdCopyBufferToImage(frame.buffer, frame.upload.buffer, sprite_art.image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, static_cast<std::uint32_t>(regions.size()), regions.data());
+            move(frame.buffer, sprite_art, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
+            sprite_art_empty = false;
+        }
+        if (source_bytes) {
             write_source(frame);
             copy(frame.buffer, frame.upload, 0, source);
             if (found) copy(frame.buffer, frame.upload, static_cast<VkDeviceSize>(layer_width) * static_cast<VkDeviceSize>(picture.height) * 4, in_front);
@@ -1039,7 +1113,7 @@ struct Gpu::Work {
         if (!DestroySemaphore) return; // the last one: not all functions were found
         destroy_screens();
         if (swapchain) DestroySwapchainKHR(device, swapchain, nullptr);
-        for (auto* texture : {&source, &in_front, &smooth, &edges, &large, &icons, &panel, &nothing}) destroy(*texture);
+        for (auto* texture : {&source, &in_front, &smooth, &edges, &large, &icons, &panel, &sprite_art, &nothing}) destroy(*texture);
         for (auto& l : loaded) destroy(l.colours), destroy(l.team);
         for (auto& texture : spare) destroy(texture);
         destroy(large_upload);
@@ -1071,9 +1145,10 @@ struct Gpu::Work {
     }
 };
 
-Gpu::Gpu(const System& system, std::shared_ptr<Scenery> scenery, bool slow) {
+Gpu::Gpu(const System& system, std::shared_ptr<Scenery> scenery, std::shared_ptr<SpriteArt> sprites, bool slow) {
     auto work = std::make_unique<Work>();
     work->scenery = scenery;
+    if (sprites) work->sprites = std::make_unique<SpriteLayer>(std::move(sprites));
     work->open(system, slow);
     if (scenery) scenery->leave_unscaled();
     work_ = work.release();
@@ -1096,7 +1171,7 @@ void Gpu::arrange(const Layout& layout) {
 }
 
 void Gpu::show(const std::uint8_t* pixels, int width, int height, const std::uint8_t* numbers, const std::uint8_t* palette,
-               const Scenery::Pointer& pointer) {
+               const Scenery::Pointer& pointer, std::shared_ptr<const std::vector<DrawnSprite>> drawn) {
     if (width < 1 || height < 1) return;
     auto& last = work_->last;
     const auto size = static_cast<std::size_t>((width * 3 + 3) & ~3) * static_cast<std::size_t>(height);
@@ -1108,6 +1183,7 @@ void Gpu::show(const std::uint8_t* pixels, int width, int height, const std::uin
     last.pixels.assign(pixels, pixels + size);
     last.numbers.clear();
     last.palette.clear();
+    last.drawn = std::move(drawn);
     if (numbers) {
         last.numbers.assign(numbers, numbers + width * height);
         last.palette.assign(palette, palette + 768);

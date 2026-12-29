@@ -30,6 +30,7 @@
 // of the wide picture, and with them the mouse: see spot().
 class Scenery {
 public:
+    static constexpr int cell = 8; // the size of the squares in "busy"
     static constexpr int game_width = 640, game_height = 480, wing = 108; // wing: what a picture adds on each side
 
     struct Box {
@@ -63,9 +64,10 @@ public:
     // row first, and 256 colours of three values up to 63. When it is a known
     // one, "layer" becomes what the game drew over it: rows of
     // 640 + 2 * wing_units pixels, blue, green, red, bottom row first. Returns
-    // the rows of the game, from the top, for which "blend" changed.
+    // the rows of the game, from the top, for which "blend" changed. "busy"
+    // has 1 for squares with something else in them that the picture lacks.
     Rows look(const std::uint8_t* pixels, const std::uint8_t* palette, const Pointer& pointer, const Place& place, const Share& share,
-              std::vector<std::uint8_t>& layer);
+              std::vector<std::uint8_t>& layer, const std::vector<std::uint8_t>* busy = nullptr);
     bool found() const { return current_ >= 0; }
 
     // Puts the background around and behind row y, from the top, of the enlarged layer.
@@ -163,7 +165,6 @@ private:
     } icon_art_;
 
     // For spot(), which another thread calls.
-    static constexpr int cell = 8;
     std::mutex mutex_;
     std::vector<std::uint8_t> busy_; // squares of the game's picture with something in them; empty without a background
     bool has_icons_ = false;
