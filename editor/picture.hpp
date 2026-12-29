@@ -23,12 +23,19 @@ Picture decode_picture(const Bytes& file);
 Bytes encode_png(const Picture& picture);
 
 Picture resized(const Picture& picture, int width, int height);
+// The same with half the size, much faster.
+Picture halved(const Picture& picture);
 // The middle part with this shape; "up" is how much of what is cut off goes at the top.
 Picture cropped(const Picture& picture, double shape, double up = 0.5);
 // Without empty edges.
 Picture trimmed(const Picture& picture);
+// Without the white, or the grey squares that stand for "nothing", around what
+// a picture shows. Those with empty places or something else at the edge stay.
+Picture without_background(const Picture& picture);
 // With white behind it.
 Picture flattened(const Picture& picture);
+// Each empty place with the colours nearby.
+Picture filled(const Picture& picture);
 // Made wider or higher, with the colour of its edge, until its shape is between these two.
 Picture padded(const Picture& picture, double narrowest, double widest);
 

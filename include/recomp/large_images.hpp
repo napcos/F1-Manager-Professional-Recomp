@@ -8,6 +8,8 @@ namespace recomp {
 // tools/hd/pack_sprites.py, and in the files of f1-data/immagini, which the
 // editor of the launcher writes for pictures that the player chose.
 //
+// Textures of the 3D view of the track are there too.
+//
 // Such a part has, with the lowest byte of each number first:
 //   u32 number of large images, u32 number of looks
 //   for each large image two times u32 offset, u32 size: the colours, and where
@@ -22,7 +24,8 @@ struct LargeImages {
     enum Kind : std::uint8_t {
         plain, // has its own colours
         team,  // also has places in the colour of the player's team
-        mono   // has one colour, which the game chooses from its palette
+        mono,  // has one colour, which the game chooses from its palette
+        texture // of the 3D view, "solid" and whole as in 3D.RSC; the second image says how opaque it is
     };
     enum Flags : std::uint8_t {
         pointer = 1, // it is the game's mouse pointer

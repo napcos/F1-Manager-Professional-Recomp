@@ -1,4 +1,5 @@
 #include "gpu.hpp"
+#include "scene_art.hpp"
 
 #define VK_NO_PROTOTYPES
 #include <vulkan/vulkan_core.h>
@@ -7,6 +8,8 @@
 #include <array>
 #include <atomic>
 #include <chrono>
+#include <cmath>
+#include <cstddef>
 #include <condition_variable>
 #include <cstdio>
 #include <cstring>
@@ -15,12 +18,14 @@
 #include <mutex>
 #include <stdexcept>
 #include <thread>
+#include <unordered_map>
 
 namespace {
 #include "shaders/spirv.inc"
 
 #define INSTANCE_FUNCTIONS(each)                                                                                                       \
     each(DestroyInstance) each(EnumeratePhysicalDevices) each(GetPhysicalDeviceProperties) each(GetPhysicalDeviceMemoryProperties)     \
+    each(GetPhysicalDeviceFeatures)                                                                                                    \
     each(GetPhysicalDeviceQueueFamilyProperties) each(EnumerateDeviceExtensionProperties) each(CreateDevice) each(GetDeviceProcAddr)   \
     each(DestroySurfaceKHR) each(GetPhysicalDeviceSurfaceSupportKHR) each(GetPhysicalDeviceSurfaceCapabilitiesKHR)                     \
     each(GetPhysicalDeviceSurfaceFormatsKHR) each(GetPhysicalDeviceSurfacePresentModesKHR)
@@ -36,7 +41,7 @@ namespace {
     each(CreatePipelineCache) each(DestroyPipelineCache) each(GetPipelineCacheData) each(CreateGraphicsPipelines) each(DestroyPipeline) each(CreateCommandPool) each(DestroyCommandPool) each(AllocateCommandBuffers)  \
     each(BeginCommandBuffer) each(EndCommandBuffer) each(CmdPipelineBarrier) each(CmdCopyBufferToImage) each(CmdBeginRenderPass)       \
     each(CmdEndRenderPass) each(CmdBindPipeline) each(CmdBindDescriptorSets) each(CmdPushConstants) each(CmdSetViewport)               \
-    each(CmdSetScissor) each(CmdDraw) each(CreateFence) each(DestroyFence) each(WaitForFences) each(ResetFences)                       \
+    each(CmdSetScissor) each(CmdDraw) each(CmdBindVertexBuffers) each(FreeDescriptorSets) each(CreateFence) each(DestroyFence) each(WaitForFences) each(ResetFences)                       \
     each(CreateSemaphore) each(DestroySemaphore)
 
 void check(VkResult result, const char* what) {
@@ -49,6 +54,7 @@ struct Settings {
     float light, brightness;
     std::int32_t filter, shows, lit, wing, wing_units, sprites;
     float team[256][4];
+    std::int32_t view[4];
 };
 enum Shows { scenery_shows = 1, front_shows = 2, film_shows = 4, icons_show = 8, behind_team = 16, front_team = 32, film_team = 64 };
 
@@ -59,6 +65,7 @@ struct Texture {
     VkFramebuffer target = VK_NULL_HANDLE; // of those that shaders draw
     VkFormat format = VK_FORMAT_UNDEFINED;
     int width = 0, height = 0;
+    std::uint32_t sizes = 1;
 };
 struct Buffer {
     VkBuffer buffer = VK_NULL_HANDLE;
@@ -67,7 +74,9 @@ struct Buffer {
     VkDeviceSize size = 0;
 };
 
-enum Binding { settings_at, source_at, in_front_at, smooth_at, edges_at, large_at, art_at, team_at, icons_at, panel_at, sprites_at, binding_count };
+enum Binding { settings_at, source_at, in_front_at, smooth_at, edges_at, large_at, art_at, team_at, icons_at, panel_at, sprites_at, scene_at, scene_shows_at, binding_count };
+constexpr VkFormat depth_format = VK_FORMAT_D32_SFLOAT, view_format = VK_FORMAT_R8G8B8A8_UNORM;
+constexpr VkSampleCountFlagBits view_samples = VK_SAMPLE_COUNT_4_BIT; // which every graphics card has
 constexpr std::uint32_t arts = 3; // behind, in front, film
 constexpr std::uint32_t textures_in_set = binding_count - 1 + 2 * (arts - 1);
 }
@@ -79,6 +88,7 @@ struct Gpu::Work {
         int width = 0, height = 0;
         Scenery::Pointer pointer;
         std::shared_ptr<const std::vector<DrawnSprite>> drawn;
+        ShownScene scene;
     };
     struct Panel {
         std::vector<std::uint32_t> pixels;
@@ -143,7 +153,7 @@ struct Gpu::Work {
         VkFence done = VK_NULL_HANDLE;
         VkSemaphore ready = VK_NULL_HANDLE;
         VkDescriptorSet set = VK_NULL_HANDLE;
-        Buffer settings, upload;
+        Buffer settings, upload, corners;
     };
     std::array<Frame, 2> frames;
     std::size_t next_frame = 0;
@@ -192,8 +202,9 @@ struct Gpu::Work {
         open_card();
         const auto known = open_shaders(system.shaders);
         make_passes_and_pipelines();
-        keep_shaders(system.shaders, known);
         make_frames();
+        open_view();
+        keep_shaders(system.shaders, known);
         for (auto* texture : {&source, &in_front, &icons, &panel, &sprite_art, &nothing}) *texture = make(1, 1, VK_FORMAT_R8G8B8A8_UNORM, false);
         const std::uint8_t black[4] = {};
         for (auto* texture : {&source, &in_front, &icons, &panel, &sprite_art, &nothing}) load(*texture, black, sizeof black);
@@ -242,6 +253,11 @@ struct Gpu::Work {
 
     void open_card() {
         GetPhysicalDeviceMemoryProperties(card, &memories);
+        VkPhysicalDeviceFeatures can;
+        GetPhysicalDeviceFeatures(card, &can);
+        smooth_ground = can.samplerAnisotropy;
+        VkPhysicalDeviceFeatures wanted{};
+        wanted.samplerAnisotropy = can.samplerAnisotropy;
         const float priority = 1;
         VkDeviceQueueCreateInfo queues{};
         queues.sType = VK_STRUCTURE_TYPE_DEVICE_QUEUE_CREATE_INFO;
@@ -254,6 +270,7 @@ struct Gpu::Work {
         info.queueCreateInfoCount = 1;
         info.pQueueCreateInfos = &queues;
         info.enabledExtensionCount = 1;
+        info.pEnabledFeatures = &wanted;
         info.ppEnabledExtensionNames = &extension;
         check(CreateDevice(card, &info, nullptr, &device), "vkCreateDevice");
 #define LOAD(function)                                                                                 \
@@ -329,7 +346,8 @@ struct Gpu::Work {
         return shader;
     }
 
-    VkPipeline make_pipeline(VkShaderModule corners, VkShaderModule colours, VkRenderPass pass) {
+    // With a description of its corners it draws the 3D view: with the distance and several samples.
+    VkPipeline make_pipeline(VkShaderModule corners, VkShaderModule colours, VkRenderPass pass, VkPipelineLayout reads, const VkPipelineVertexInputStateCreateInfo* view_input = nullptr) {
         VkPipelineShaderStageCreateInfo stages[2]{};
         for (auto& stage : stages) stage.sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO, stage.pName = "main";
         stages[0].stage = VK_SHADER_STAGE_VERTEX_BIT, stages[0].module = corners;
@@ -349,7 +367,12 @@ struct Gpu::Work {
         raster.lineWidth = 1;
         VkPipelineMultisampleStateCreateInfo samples{};
         samples.sType = VK_STRUCTURE_TYPE_PIPELINE_MULTISAMPLE_STATE_CREATE_INFO;
-        samples.rasterizationSamples = VK_SAMPLE_COUNT_1_BIT;
+        samples.rasterizationSamples = view_input ? view_samples : VK_SAMPLE_COUNT_1_BIT;
+        samples.alphaToCoverageEnable = view_input != nullptr;
+        VkPipelineDepthStencilStateCreateInfo distance{};
+        distance.sType = VK_STRUCTURE_TYPE_PIPELINE_DEPTH_STENCIL_STATE_CREATE_INFO;
+        distance.depthTestEnable = distance.depthWriteEnable = VK_TRUE;
+        distance.depthCompareOp = VK_COMPARE_OP_GREATER_OR_EQUAL;
         VkPipelineColorBlendAttachmentState all{};
         all.colorWriteMask = VK_COLOR_COMPONENT_R_BIT | VK_COLOR_COMPONENT_G_BIT | VK_COLOR_COMPONENT_B_BIT | VK_COLOR_COMPONENT_A_BIT;
         VkPipelineColorBlendStateCreateInfo blend{};
@@ -365,14 +388,15 @@ struct Gpu::Work {
         info.sType = VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO;
         info.stageCount = 2;
         info.pStages = stages;
-        info.pVertexInputState = &input;
+        info.pVertexInputState = view_input ? view_input : &input;
+        info.pDepthStencilState = view_input ? &distance : nullptr;
         info.pInputAssemblyState = &shape;
         info.pViewportState = &view;
         info.pRasterizationState = &raster;
         info.pMultisampleState = &samples;
         info.pColorBlendState = &blend;
         info.pDynamicState = &dynamic;
-        info.layout = pipeline_layout;
+        info.layout = reads;
         info.renderPass = pass;
         VkPipeline pipeline;
         check(CreateGraphicsPipelines(device, shaders, 1, &info, nullptr, &pipeline), "vkCreateGraphicsPipelines");
@@ -469,7 +493,7 @@ struct Gpu::Work {
         const auto corners = make_shader(screen_shader);
         const auto pipeline = [&](const auto& code, VkRenderPass pass) {
             const auto shader = make_shader(code);
-            const auto result = make_pipeline(corners, shader, pass);
+            const auto result = make_pipeline(corners, shader, pass, pipeline_layout);
             DestroyShaderModule(device, shader, nullptr);
             return result;
         };
@@ -542,8 +566,8 @@ struct Gpu::Work {
     }
 
     // The previous content of the buffer is lost when it is too small.
-    void need_buffer(Buffer& buffer, VkDeviceSize size, VkBufferUsageFlags use) {
-        if (buffer.size >= size) return;
+    void need_buffer(Buffer& buffer, VkDeviceSize size, VkBufferUsageFlags use, VkDeviceSize least = 0) {
+        if (buffer.size >= (least ? least : size)) return; // "least" is enough for one that is there
         destroy(buffer);
         VkBufferCreateInfo info{};
         info.sType = VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO;
@@ -566,13 +590,13 @@ struct Gpu::Work {
         buffer = {};
     }
 
-    VkImageView make_view(VkImage image, VkFormat of) {
+    VkImageView make_view(VkImage image, VkFormat of, std::uint32_t sizes = 1) {
         VkImageViewCreateInfo info{};
         info.sType = VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO;
         info.image = image;
         info.viewType = VK_IMAGE_VIEW_TYPE_2D;
         info.format = of;
-        info.subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1};
+        info.subresourceRange = {static_cast<VkImageAspectFlags>(of == depth_format ? VK_IMAGE_ASPECT_DEPTH_BIT : VK_IMAGE_ASPECT_COLOR_BIT), 0, sizes, 0, 1};
         VkImageView view;
         check(CreateImageView(device, &info, nullptr, &view), "vkCreateImageView");
         return view;
@@ -592,18 +616,20 @@ struct Gpu::Work {
         return target;
     }
 
-    Texture make(int width, int height, VkFormat of, bool drawn) {
+    Texture make(int width, int height, VkFormat of, bool drawn, std::uint32_t sizes = 1, VkSampleCountFlagBits samples = VK_SAMPLE_COUNT_1_BIT) {
         Texture texture;
-        texture.format = of, texture.width = width, texture.height = height;
+        texture.format = of, texture.width = width, texture.height = height, texture.sizes = sizes;
         VkImageCreateInfo info{};
         info.sType = VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO;
         info.imageType = VK_IMAGE_TYPE_2D;
         info.format = of;
         info.extent = {static_cast<std::uint32_t>(width), static_cast<std::uint32_t>(height), 1};
-        info.mipLevels = info.arrayLayers = 1;
-        info.samples = VK_SAMPLE_COUNT_1_BIT;
+        info.mipLevels = sizes;
+        info.arrayLayers = 1;
+        info.samples = samples;
         info.tiling = VK_IMAGE_TILING_OPTIMAL;
-        info.usage = VK_IMAGE_USAGE_SAMPLED_BIT | (drawn ? VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT : VK_IMAGE_USAGE_TRANSFER_DST_BIT);
+        info.usage = of == depth_format ? VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT : samples != VK_SAMPLE_COUNT_1_BIT ? VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT
+            : VK_IMAGE_USAGE_SAMPLED_BIT | (drawn ? VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT : VK_IMAGE_USAGE_TRANSFER_DST_BIT);
         info.initialLayout = VK_IMAGE_LAYOUT_UNDEFINED;
         check(CreateImage(device, &info, nullptr, &texture.image), "vkCreateImage");
         try {
@@ -611,7 +637,7 @@ struct Gpu::Work {
             GetImageMemoryRequirements(device, texture.image, &needs);
             texture.memory = allocate(needs, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT, 0);
             check(BindImageMemory(device, texture.image, texture.memory, 0), "vkBindImageMemory");
-            texture.view = make_view(texture.image, of);
+            texture.view = make_view(texture.image, of, sizes);
         } catch (...) {
             destroy(texture);
             throw;
@@ -655,7 +681,7 @@ struct Gpu::Work {
         barrier.newLayout = to;
         barrier.srcQueueFamilyIndex = barrier.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
         barrier.image = texture.image;
-        barrier.subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1};
+        barrier.subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, texture.sizes, 0, 1};
         // A frame drawn earlier may still read the texture.
         CmdPipelineBarrier(buffer, before ? VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT | VK_PIPELINE_STAGE_TRANSFER_BIT : VK_PIPELINE_STAGE_TRANSFER_BIT,
                            before ? VK_PIPELINE_STAGE_TRANSFER_BIT : VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT, 0, 0, nullptr, 0, nullptr, 1, &barrier);
@@ -754,6 +780,464 @@ struct Gpu::Work {
         while (spare.size() > most) destroy(spare.front()), spare.erase(spare.begin());
     }
 
+    // The 3D view of the track, which comes as triangles: see Scene
+
+    std::unique_ptr<SceneArt> scene_art;
+    bool smooth_ground = false; // whether the card can sharpen textures seen at a flat angle
+    bool can_view = false;
+    VkSampler repeating = VK_NULL_HANDLE, sky_sampler = VK_NULL_HANDLE;
+    VkDescriptorSetLayout one_texture = VK_NULL_HANDLE;
+    VkDescriptorPool view_descriptors = VK_NULL_HANDLE;
+    VkPipelineLayout view_layout = VK_NULL_HANDLE;
+    VkRenderPass view_pass = VK_NULL_HANDLE;
+    VkPipeline view_pipeline = VK_NULL_HANDLE;
+    Texture view_samples_art, view_depth, view_art, view_mask; // the first two have several samples for each pixel
+    ShownScene view;
+    std::vector<std::uint8_t> view_shows;                      // see scene::visible
+    std::int32_t view_box[4] = {};                             // in the picture, wings included
+    bool new_mask = false, new_view = false;
+    SceneArt::Palette view_palette{};
+    struct ViewTexture {
+        Texture art;
+        VkDescriptorSet set = VK_NULL_HANDLE;
+        std::shared_ptr<const SceneTexture> from;
+        std::vector<std::uint8_t> used;        // which numbers of colours it has
+        SceneArt::Palette made_for{};          // when it has the colours of the game
+        std::array<float, 256> amounts{};      // of the pixels of each colour, when the game made it darker
+        std::array<float, 3> light{1, 1, 1};   // from those to the ones of now
+        const SpriteArt::Look* look = nullptr; // of the large one, once that is here
+        std::uint64_t last_use = 0;
+        std::size_t bytes = 0;
+    };
+    std::unordered_map<std::uint64_t, ViewTexture> view_textures; // by checksum
+    std::uint64_t view_number = 0;
+    std::size_t view_bytes = 0; // of all of them
+    static constexpr std::size_t most_view_bytes = 768u << 20, most_view_textures = 1024;
+    struct ViewCorner {
+        float position[4], at[2], light[3];
+    };
+    struct ViewRun {
+        const ViewTexture* texture;
+        std::uint32_t first, count;
+    };
+    std::vector<ViewCorner> view_corners;
+    std::vector<ViewRun> view_runs;
+
+    bool view_shown() const { return can_view && layout.filter == 0 && view.scene && view_art.target; }
+    bool art_is_coming() const { return view_shown() && scene_art->waiting(); }
+
+    // Without this everything else works, so failures do not matter.
+    void open_view() {
+        view_mask = make(1, 1, VK_FORMAT_R8_UNORM, false);
+        const std::uint8_t none[4] = {};
+        load(view_mask, none, sizeof none);
+        try {
+            make_view_pipeline();
+            can_view = true;
+        } catch (const std::exception& e) {
+            std::fprintf(stderr, "The 3D view stays as it is: %s\n", e.what());
+        }
+    }
+
+    void make_view_pipeline() {
+        VkSamplerCreateInfo sampling{};
+        sampling.sType = VK_STRUCTURE_TYPE_SAMPLER_CREATE_INFO;
+        sampling.magFilter = sampling.minFilter = VK_FILTER_LINEAR;
+        sampling.mipmapMode = VK_SAMPLER_MIPMAP_MODE_LINEAR;
+        sampling.maxLod = VK_LOD_CLAMP_NONE;
+        sampling.addressModeU = sampling.addressModeV = sampling.addressModeW = VK_SAMPLER_ADDRESS_MODE_REPEAT;
+        if (smooth_ground) {
+            VkPhysicalDeviceProperties about;
+            GetPhysicalDeviceProperties(card, &about);
+            sampling.anisotropyEnable = VK_TRUE;
+            sampling.maxAnisotropy = std::min(8.0f, about.limits.maxSamplerAnisotropy);
+        }
+        check(CreateSampler(device, &sampling, nullptr, &repeating), "vkCreateSampler");
+        sampling.anisotropyEnable = VK_FALSE;
+        sampling.addressModeV = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE;
+        check(CreateSampler(device, &sampling, nullptr, &sky_sampler), "vkCreateSampler");
+
+        VkDescriptorSetLayoutBinding binding{};
+        binding.descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
+        binding.descriptorCount = 1;
+        binding.stageFlags = VK_SHADER_STAGE_FRAGMENT_BIT;
+        VkDescriptorSetLayoutCreateInfo set{};
+        set.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO;
+        set.bindingCount = 1;
+        set.pBindings = &binding;
+        check(CreateDescriptorSetLayout(device, &set, nullptr, &one_texture), "vkCreateDescriptorSetLayout");
+        VkPipelineLayoutCreateInfo layouts{};
+        layouts.sType = VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO;
+        layouts.setLayoutCount = 1;
+        layouts.pSetLayouts = &one_texture;
+        check(CreatePipelineLayout(device, &layouts, nullptr, &view_layout), "vkCreatePipelineLayout");
+        const VkDescriptorPoolSize size{VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, most_view_textures};
+        VkDescriptorPoolCreateInfo sets{};
+        sets.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO;
+        sets.flags = VK_DESCRIPTOR_POOL_CREATE_FREE_DESCRIPTOR_SET_BIT;
+        sets.maxSets = most_view_textures;
+        sets.poolSizeCount = 1;
+        sets.pPoolSizes = &size;
+        check(CreateDescriptorPool(device, &sets, nullptr, &view_descriptors), "vkCreateDescriptorPool");
+
+        // Several samples for each pixel, the distance, and the finished picture.
+        VkAttachmentDescription pictures[3]{};
+        for (auto& picture : pictures) {
+            picture.format = view_format;
+            picture.samples = view_samples;
+            picture.loadOp = VK_ATTACHMENT_LOAD_OP_CLEAR;
+            picture.storeOp = VK_ATTACHMENT_STORE_OP_DONT_CARE;
+            picture.stencilLoadOp = VK_ATTACHMENT_LOAD_OP_DONT_CARE;
+            picture.stencilStoreOp = VK_ATTACHMENT_STORE_OP_DONT_CARE;
+            picture.initialLayout = VK_IMAGE_LAYOUT_UNDEFINED;
+            picture.finalLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
+        }
+        pictures[1].format = depth_format;
+        pictures[1].finalLayout = VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL;
+        pictures[2].samples = VK_SAMPLE_COUNT_1_BIT;
+        pictures[2].loadOp = VK_ATTACHMENT_LOAD_OP_DONT_CARE;
+        pictures[2].storeOp = VK_ATTACHMENT_STORE_OP_STORE;
+        pictures[2].finalLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
+        const VkAttachmentReference colour{0, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL}, distance{1, VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL},
+            finished{2, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL};
+        VkSubpassDescription drawing{};
+        drawing.pipelineBindPoint = VK_PIPELINE_BIND_POINT_GRAPHICS;
+        drawing.colorAttachmentCount = 1;
+        drawing.pColorAttachments = &colour;
+        drawing.pResolveAttachments = &finished;
+        drawing.pDepthStencilAttachment = &distance;
+        constexpr VkPipelineStageFlags depth_stages = VK_PIPELINE_STAGE_EARLY_FRAGMENT_TESTS_BIT | VK_PIPELINE_STAGE_LATE_FRAGMENT_TESTS_BIT;
+        VkSubpassDependency order[2]{};
+        order[0].srcSubpass = VK_SUBPASS_EXTERNAL;
+        order[0].srcStageMask = VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT | VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT | depth_stages;
+        order[0].srcAccessMask = VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT | VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT;
+        order[0].dstStageMask = VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT | depth_stages;
+        order[0].dstAccessMask = VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT | VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT | VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_READ_BIT;
+        order[1].dstSubpass = VK_SUBPASS_EXTERNAL;
+        order[1].srcStageMask = VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT;
+        order[1].srcAccessMask = VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT;
+        order[1].dstStageMask = VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT;
+        order[1].dstAccessMask = VK_ACCESS_SHADER_READ_BIT;
+        VkRenderPassCreateInfo info{};
+        info.sType = VK_STRUCTURE_TYPE_RENDER_PASS_CREATE_INFO;
+        info.attachmentCount = 3;
+        info.pAttachments = pictures;
+        info.subpassCount = 1;
+        info.pSubpasses = &drawing;
+        info.dependencyCount = 2;
+        info.pDependencies = order;
+        check(CreateRenderPass(device, &info, nullptr, &view_pass), "vkCreateRenderPass");
+
+        const auto corners = make_shader(scene_corners_shader), colours = make_shader(scene_shader);
+        const VkVertexInputBindingDescription each{0, sizeof(ViewCorner), VK_VERTEX_INPUT_RATE_VERTEX};
+        const VkVertexInputAttributeDescription parts[] = {{0, 0, VK_FORMAT_R32G32B32A32_SFLOAT, offsetof(ViewCorner, position)},
+                                                           {1, 0, VK_FORMAT_R32G32_SFLOAT, offsetof(ViewCorner, at)},
+                                                           {2, 0, VK_FORMAT_R32G32B32_SFLOAT, offsetof(ViewCorner, light)}};
+        VkPipelineVertexInputStateCreateInfo input{};
+        input.sType = VK_STRUCTURE_TYPE_PIPELINE_VERTEX_INPUT_STATE_CREATE_INFO;
+        input.vertexBindingDescriptionCount = 1;
+        input.pVertexBindingDescriptions = &each;
+        input.vertexAttributeDescriptionCount = 3;
+        input.pVertexAttributeDescriptions = parts;
+        view_pipeline = make_pipeline(corners, colours, view_pass, view_layout, &input);
+        DestroyShaderModule(device, corners, nullptr);
+        DestroyShaderModule(device, colours, nullptr);
+    }
+
+    // The graphics card must not draw any more.
+    void close_view() {
+        for (auto& [checksum, texture] : view_textures) destroy(texture.art);
+        view_textures.clear();
+        for (auto* texture : {&view_samples_art, &view_depth, &view_art, &view_mask}) destroy(*texture);
+        if (view_pipeline) DestroyPipeline(device, view_pipeline, nullptr);
+        if (view_pass) DestroyRenderPass(device, view_pass, nullptr);
+        if (view_layout) DestroyPipelineLayout(device, view_layout, nullptr);
+        if (view_descriptors) DestroyDescriptorPool(device, view_descriptors, nullptr);
+        if (one_texture) DestroyDescriptorSetLayout(device, one_texture, nullptr);
+        for (const auto one : {repeating, sky_sampler})
+            if (one) DestroySampler(device, one, nullptr);
+    }
+
+    // "numbers" are the picture without letters and buttons.
+    void look_at_view(const std::uint8_t* numbers) {
+        const bool same = view.scene == picture.scene.scene && view.left == picture.scene.left && view.top == picture.scene.top;
+        view = picture.scene;
+        if (!can_view || layout.filter != 0 || !view.scene) return;
+        auto shows = scene::visible(view, numbers);
+        if (shows != view_shows) view_shows = std::move(shows), new_mask = true;
+        SceneArt::Palette palette;
+        for (std::size_t i = 0; i < 256; ++i)
+            for (std::size_t c = 0; c < 3; ++c) palette[i][c] = static_cast<float>(picture.palette[i * 3 + c]) / 63;
+        if (!same || palette != view_palette) new_view = true;
+        view_palette = palette;
+    }
+
+    void load_levels(ViewTexture& to, const SceneArt::Levels& levels, bool sky) {
+        auto art = make(levels.width, levels.height, VK_FORMAT_R8G8B8A8_UNORM, false, static_cast<std::uint32_t>(levels.sizes.size()));
+        std::size_t bytes = 0;
+        for (const auto& size : levels.sizes) bytes += size.size();
+        try {
+            need_buffer(large_upload, bytes, VK_BUFFER_USAGE_TRANSFER_SRC_BIT);
+            if (!to.set) {
+                VkDescriptorSetAllocateInfo set{};
+                set.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO;
+                set.descriptorPool = view_descriptors;
+                set.descriptorSetCount = 1;
+                set.pSetLayouts = &one_texture;
+                check(AllocateDescriptorSets(device, &set, &to.set), "vkAllocateDescriptorSets");
+            }
+        } catch (...) {
+            destroy(art);
+            throw;
+        }
+        std::vector<VkBufferImageCopy> regions;
+        std::size_t offset = 0;
+        std::uint32_t width = static_cast<std::uint32_t>(levels.width), height = static_cast<std::uint32_t>(levels.height);
+        for (const auto& size : levels.sizes) {
+            std::memcpy(large_upload.bytes + offset, size.data(), size.size());
+            VkBufferImageCopy region{};
+            region.bufferOffset = offset;
+            region.imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, static_cast<std::uint32_t>(regions.size()), 0, 1};
+            region.imageExtent = {width, height, 1};
+            regions.push_back(region);
+            offset += size.size();
+            width = std::max(width / 2, 1u), height = std::max(height / 2, 1u);
+        }
+        at_once([&](VkCommandBuffer buffer) {
+            move(buffer, art, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
+            CmdCopyBufferToImage(buffer, large_upload.buffer, art.image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, static_cast<std::uint32_t>(regions.size()), regions.data());
+            move(buffer, art, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
+        });
+        check(DeviceWaitIdle(device), "vkDeviceWaitIdle"); // the other frame may use the old one
+        destroy(to.art);
+        view_bytes += bytes - to.bytes;
+        to.art = art, to.bytes = bytes;
+        const VkDescriptorImageInfo image{sky ? sky_sampler : repeating, art.view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL};
+        VkWriteDescriptorSet write{};
+        write.sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
+        write.dstSet = to.set;
+        write.descriptorCount = 1;
+        write.descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
+        write.pImageInfo = &image;
+        UpdateDescriptorSets(device, 1, &write, 0, nullptr);
+    }
+
+    // The light that leads from some colours to those of now, for each of red, green and blue. False when they are too different.
+    template <class Colours>
+    static bool fit(const Colours& colours, std::array<float, 3>& light) {
+        std::array<float, 3> both{}, own{};
+        colours([&](const float* then, const float* now) {
+            for (std::size_t c = 0; c < 3; ++c) both[c] += then[c] * now[c], own[c] += then[c] * then[c];
+        });
+        for (std::size_t c = 0; c < 3; ++c) light[c] = own[c] > 0 ? both[c] / own[c] : 1;
+        bool good = true;
+        colours([&](const float* then, const float* now) {
+            for (std::size_t c = 0; c < 3; ++c) good &= std::fabs(then[c] * light[c] - now[c]) < 0.03f;
+        });
+        for (const float l : light) good &= l < 1.02f; // made for a darker palette it would have too few shades
+        return good;
+    }
+
+    const ViewTexture* view_texture(const std::shared_ptr<const SceneTexture>& from, bool sky) {
+        auto& texture = view_textures[from->checksum];
+        if (texture.last_use == view_number) return texture.art.image ? &texture : nullptr;
+        texture.last_use = view_number;
+        if (!texture.from) {
+            texture.from = from;
+            std::array<bool, 256> has{};
+            for (const auto number : from->numbers) has[number] = true;
+            for (std::size_t i = 1; i < has.size(); ++i)
+                if (has[i]) texture.used.push_back(static_cast<std::uint8_t>(i));
+            if (from->brighter)
+                for (const auto number : from->brighter->numbers) texture.amounts[number] += number ? 1.0f : 0.0f;
+        }
+        if (texture.look) {
+            const auto& look = *texture.look;
+            fit([&](const auto& each) {
+                for (std::size_t i = 0; i < look.samples; ++i) {
+                    const float then[] = {static_cast<float>(look.colours[i][0]) / 255, static_cast<float>(look.colours[i][1]) / 255, static_cast<float>(look.colours[i][2]) / 255};
+                    each(then, view_palette[look.numbers[i]].data());
+                }
+            }, texture.light);
+            for (auto& l : texture.light) l = std::min(l, 1.25f);
+            if (from->brighter) // as much darker as all its pixels together
+                for (std::size_t c = 0; c < 3; ++c) {
+                    float before = 0, now = 0;
+                    for (std::size_t i = 0; i < texture.amounts.size(); ++i)
+                        before += texture.amounts[i] * view_palette[i][c], now += texture.amounts[i] * view_palette[from->darker[i]][c];
+                    if (before > 0) texture.light[c] = std::min(texture.light[c] * now / before, 1.25f);
+                }
+            return &texture;
+        }
+        const bool same = texture.art.image && fit([&](const auto& each) {
+            for (const auto number : texture.used) each(texture.made_for[number].data(), view_palette[number].data());
+        }, texture.light);
+        if (same) return &texture;
+        const bool first = !texture.art.image;
+        load_levels(texture, SceneArt::plain(*from, view_palette), sky);
+        texture.made_for = view_palette;
+        texture.light = {1, 1, 1};
+        constexpr std::size_t largest = 32u << 20;
+        if (first) scene_art->order(*from, view_bytes > most_view_bytes / 2 ? largest / 8 : largest);
+        return &texture;
+    }
+
+    // Gives back what was not in the view for the longest time.
+    void drop_view_textures() {
+        if (view_bytes < most_view_bytes && view_textures.size() < most_view_textures * 3 / 4) return;
+        std::vector<std::pair<std::uint64_t, std::uint64_t>> oldest;
+        for (const auto& [checksum, texture] : view_textures)
+            if (texture.last_use + 100 < view_number) oldest.emplace_back(texture.last_use, checksum);
+        if (oldest.empty()) return;
+        std::sort(oldest.begin(), oldest.end());
+        check(DeviceWaitIdle(device), "vkDeviceWaitIdle");
+        for (std::size_t i = 0; i < (oldest.size() + 1) / 2; ++i) {
+            auto& texture = view_textures[oldest[i].second];
+            if (texture.set) FreeDescriptorSets(device, view_descriptors, 1, &texture.set);
+            view_bytes -= texture.bytes;
+            destroy(texture.art);
+            view_textures.erase(oldest[i].second);
+        }
+    }
+
+    // Loads the textures and makes the corners. Comes before the frame is started.
+    void prepare_view() {
+        if (!can_view || layout.filter != 0 || !view.scene || !layout.width) return;
+        try {
+            std::uint64_t checksum = 0;
+            SceneArt::Levels levels;
+            if (scene_art->take(checksum, levels) && levels.width) {
+                const auto texture = view_textures.find(checksum);
+                if (texture != view_textures.end()) {
+                    load_levels(texture->second, levels, view.scene->sky && view.scene->sky->checksum == checksum);
+                    texture->second.look = scene_art->find(*texture->second.from);
+                    new_view = true;
+                }
+            }
+            // Its pixels are those of the window.
+            const auto& scene = *view.scene;
+            const float across = static_cast<float>(layout.width) / static_cast<float>(Scenery::game_width), down = static_cast<float>(layout.height) / static_cast<float>(Scenery::game_height);
+            const float left = static_cast<float>(layout.wing) + static_cast<float>(view.left) * across, top = static_cast<float>(view.top) * down;
+            const int box[] = {static_cast<int>(left), static_cast<int>(top), static_cast<int>(std::ceil(left + static_cast<float>(scene.width) * across)),
+                               static_cast<int>(std::ceil(top + static_cast<float>(scene.height) * down))};
+            const std::int32_t now[] = {box[0], box[1], box[2] - box[0], box[3] - box[1]};
+            if (!std::equal(std::begin(now), std::end(now), view_box)) std::copy(std::begin(now), std::end(now), view_box), new_view = true;
+            if (need(view_mask, Scenery::game_width, Scenery::game_height, VK_FORMAT_R8_UNORM)) new_mask = true;
+            if (!view_art.target || view_art.width != now[2] || view_art.height != now[3]) make_view_targets(now[2], now[3]);
+            if (!new_view) return;
+            ++view_number;
+            drop_view_textures();
+            view_corners.clear();
+            view_runs.clear();
+            const float width = static_cast<float>(now[2]), height = static_cast<float>(now[3]);
+            const auto add = [&](float x, float y, float w, float u, float v, const std::array<float, 3>& light) {
+                x = (left - static_cast<float>(now[0]) + x * across) * 2 / width - 1, y = (top - static_cast<float>(now[1]) + y * down) * 2 / height - 1;
+                constexpr float nearest = 0.05f; // nothing of the game comes that close
+                view_corners.push_back({{x * w, y * w, nearest, w}, {u, v}, {light[0], light[1], light[2]}});
+            };
+            static const auto white = [] {
+                auto one = std::make_shared<SceneTexture>();
+                one->width = one->height = 1, one->numbers = {1};
+                return one;
+            }();
+            if (scene.sky) {
+                const auto* texture = view_texture(scene.sky, true);
+                const float sky_width = static_cast<float>(scene.sky->width), sky_height = static_cast<float>(scene.sky->height);
+                const float right = static_cast<float>(scene.width), bottom = static_cast<float>(std::clamp(scene.sky->height - scene.sky_y, 0, scene.height));
+                constexpr float far = 1e6f;
+                for (const auto& [x, y] : {std::pair{0.0f, 0.0f}, {right, 0.0f}, {0.0f, bottom}, {right, 0.0f}, {0.0f, bottom}, {right, bottom}})
+                    add(x, y, far, (x + static_cast<float>(scene.sky_x)) / sky_width, (y + static_cast<float>(scene.sky_y)) / sky_height, texture->light);
+                view_runs.push_back({texture, 0, 6});
+                const float end = static_cast<float>(scene.height);
+                for (const auto& [x, y] : {std::pair{0.0f, bottom}, {right, bottom}, {0.0f, end}, {right, bottom}, {0.0f, end}, {right, end}}) add(x, y, far, 0, 0, view_palette[scene.below_sky]);
+                view_runs.push_back({white_texture(white), 6, 6});
+            }
+            // How dark each row of the shades is.
+            std::vector<std::array<float, 3>> shades(scene.shades.size() / 256);
+            for (std::size_t row = 0; row < shades.size(); ++row) {
+                std::array<float, 3> dark{}, whole{};
+                for (std::size_t i = 1; i < 256; ++i)
+                    for (std::size_t c = 0; c < 3; ++c) dark[c] += view_palette[scene.shades[row * 256 + i]][c], whole[c] += view_palette[i][c];
+                for (std::size_t c = 0; c < 3; ++c) shades[row][c] = whole[c] > 0 ? dark[c] / whole[c] : 1;
+            }
+            for (const auto& run : scene.runs) {
+                const ViewTexture* texture = run.texture ? view_texture(run.texture, false) : white_texture(white);
+                const auto first = static_cast<std::uint32_t>(view_corners.size());
+                for (auto i = run.first; i < run.first + run.count; ++i) {
+                    const auto& corner = scene.corners[i];
+                    auto light = texture->light;
+                    if (!run.texture) light = view_palette[static_cast<std::size_t>(std::clamp(corner.u, 0.0f, 255.0f))];
+                    else if (corner.light >= 0 && !shades.empty()) {
+                        const auto& shade = shades[std::min(static_cast<std::size_t>(corner.light), shades.size() - 1)];
+                        for (std::size_t c = 0; c < 3; ++c) light[c] *= shade[c];
+                    }
+                    add(corner.x, corner.y, corner.w, corner.u, corner.v, light);
+                }
+                view_runs.push_back({texture, first, run.count});
+            }
+        } catch (const std::exception& e) {
+            std::fprintf(stderr, "The 3D view goes back to the game's own: %s\n", e.what());
+            can_view = false;
+        }
+    }
+    const ViewTexture* white_texture(const std::shared_ptr<const SceneTexture>& white) {
+        auto& texture = view_textures[white->checksum];
+        texture.last_use = view_number;
+        if (texture.art.image) return &texture;
+        texture.from = white;
+        load_levels(texture, {1, 1, {{255, 255, 255, 255}}}, false);
+        return &texture;
+    }
+
+    void make_view_targets(int width, int height) {
+        check(DeviceWaitIdle(device), "vkDeviceWaitIdle");
+        for (auto* texture : {&view_samples_art, &view_depth, &view_art}) destroy(*texture);
+        view_art = make(width, height, view_format, true);
+        view_samples_art = make(width, height, view_format, true, 1, view_samples);
+        view_depth = make(width, height, depth_format, true, 1, view_samples);
+        const VkImageView views[] = {view_samples_art.view, view_depth.view, view_art.view};
+        VkFramebufferCreateInfo info{};
+        info.sType = VK_STRUCTURE_TYPE_FRAMEBUFFER_CREATE_INFO;
+        info.renderPass = view_pass;
+        info.attachmentCount = 3;
+        info.pAttachments = views;
+        info.width = static_cast<std::uint32_t>(width);
+        info.height = static_cast<std::uint32_t>(height);
+        info.layers = 1;
+        check(CreateFramebuffer(device, &info, nullptr, &view_art.target), "vkCreateFramebuffer");
+        new_view = true;
+    }
+
+    void draw_view(Frame& frame) {
+        if (!new_view || !view_shown() || view_corners.empty()) return;
+        new_view = false;
+        const auto bytes = view_corners.size() * sizeof(ViewCorner);
+        need_buffer(frame.corners, bytes + bytes / 2, VK_BUFFER_USAGE_VERTEX_BUFFER_BIT, bytes);
+        std::memcpy(frame.corners.bytes, view_corners.data(), bytes);
+        const VkClearValue empty[3]{}; // the distance is the other way round: 0 is the farthest
+        VkRenderPassBeginInfo info{};
+        info.sType = VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO;
+        info.renderPass = view_pass;
+        info.framebuffer = view_art.target;
+        info.renderArea.extent = {static_cast<std::uint32_t>(view_art.width), static_cast<std::uint32_t>(view_art.height)};
+        info.clearValueCount = 3;
+        info.pClearValues = empty;
+        CmdBeginRenderPass(frame.buffer, &info, VK_SUBPASS_CONTENTS_INLINE);
+        CmdBindPipeline(frame.buffer, VK_PIPELINE_BIND_POINT_GRAPHICS, view_pipeline);
+        const VkViewport whole{0, 0, static_cast<float>(view_art.width), static_cast<float>(view_art.height), 0, 1};
+        CmdSetViewport(frame.buffer, 0, 1, &whole);
+        CmdSetScissor(frame.buffer, 0, 1, &info.renderArea);
+        const VkDeviceSize start = 0;
+        CmdBindVertexBuffers(frame.buffer, 0, 1, &frame.corners.buffer, &start);
+        const ViewTexture* bound = nullptr;
+        for (const auto& run : view_runs) {
+            if (run.texture != bound) CmdBindDescriptorSets(frame.buffer, VK_PIPELINE_BIND_POINT_GRAPHICS, view_layout, 0, 1, &run.texture->set, 0, nullptr);
+            bound = run.texture;
+            CmdDraw(frame.buffer, run.count, 1, run.first, 0);
+        }
+        CmdEndRenderPass(frame.buffer);
+    }
+
     // The window
 
     void destroy_screens() {
@@ -837,6 +1321,7 @@ struct Gpu::Work {
             scenery->look(with_sprites ? numbers.data() : picture.numbers.data(), picture.palette.data(), picture.pointer, place, alone, layer, with_sprites ? &sprites->busy() : nullptr);
             found = scenery->found();
         }
+        look_at_view(with_sprites ? numbers.data() : picture.numbers.data());
         // Films have fewer pixels, so their wings are narrower too.
         if (found) layer_width += 2 * place.wing_units();
         else if (layout.wing) layer_width += 2 * ((layout.wing * picture.width + layout.width / 2) / layout.width);
@@ -943,6 +1428,7 @@ struct Gpu::Work {
             for (std::size_t i = 0; i < 256; ++i)
                 for (std::size_t c = 0; c < 3; ++c) s.team[i][c] = static_cast<float>((*layers.team)[i][c]) / 255;
         }
+        if (view_shown()) std::copy(std::begin(view_box), std::end(view_box), s.view);
         std::memcpy(frame.settings.bytes, &s, sizeof s);
     }
 
@@ -954,7 +1440,7 @@ struct Gpu::Work {
         const auto add = [&](const Texture& texture) {
             images[used++] = {sampler, texture.image ? texture.view : nothing.view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL};
         };
-        const Texture* single[binding_count] = {nullptr, &source, &in_front, &smooth, &edges, &large, nullptr, nullptr, &icons, &panel, &sprite_art};
+        const Texture* single[binding_count] = {nullptr, &source, &in_front, &smooth, &edges, &large, nullptr, nullptr, &icons, &panel, &sprite_art, &view_art, &view_mask};
         for (std::uint32_t i = 0; i < binding_count; ++i) {
             auto& write = writes[i];
             write.sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
@@ -1023,6 +1509,7 @@ struct Gpu::Work {
             need_target(large, width, height, VK_FORMAT_A2B10G10R10_UNORM_PACK32, colour_pass);
             enlarge = true;
         }
+        prepare_view();
         return art;
     }
 
@@ -1048,7 +1535,8 @@ struct Gpu::Work {
         begin(frame.buffer);
         const std::size_t source_bytes = picture.width && new_source
             ? static_cast<std::size_t>(layer_width) * static_cast<std::size_t>(picture.height) * 4 + 2 * Scenery::game_width * Scenery::game_height : 0;
-        if (const auto size = source_bytes + sprite_bytes()) need_buffer(frame.upload, size, VK_BUFFER_USAGE_TRANSFER_SRC_BIT);
+        const auto mask_at = source_bytes + sprite_bytes();
+        if (const auto size = mask_at + (new_mask ? view_shows.size() : 0)) need_buffer(frame.upload, size, VK_BUFFER_USAGE_TRANSFER_SRC_BIT);
         if (new_sprites) {
             const auto regions = write_sprites(frame, source_bytes);
             move(frame.buffer, sprite_art, sprite_art_empty ? VK_IMAGE_LAYOUT_UNDEFINED : VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
@@ -1062,6 +1550,12 @@ struct Gpu::Work {
             if (found) copy(frame.buffer, frame.upload, static_cast<VkDeviceSize>(layer_width) * static_cast<VkDeviceSize>(picture.height) * 4, in_front);
             new_source = false;
         }
+        if (new_mask) {
+            std::memcpy(frame.upload.bytes + mask_at, view_shows.data(), view_shows.size());
+            copy(frame.buffer, frame.upload, mask_at, view_mask);
+            new_mask = false;
+        }
+        draw_view(frame);
         write_settings(frame, art.data());
         write_set(frame, art.data());
         CmdBindDescriptorSets(frame.buffer, VK_PIPELINE_BIND_POINT_GRAPHICS, pipeline_layout, 0, 1, &frame.set, 0, nullptr);
@@ -1107,7 +1601,9 @@ struct Gpu::Work {
             Panel next_panel;
             {
                 std::unique_lock lock(mutex);
-                changed.wait(lock, [&] { return stopping || repaint || again; });
+                const auto ready = [&] { return stopping || repaint || again; };
+                if (art_is_coming()) changed.wait_for(lock, std::chrono::milliseconds(10), ready);
+                else changed.wait(lock, ready);
                 if (stopping) return;
                 repaint = false;
                 if (has_picture) std::swap(picture, waiting), has_picture = false, look = true;
@@ -1174,6 +1670,7 @@ struct Gpu::Work {
         if (shaders) DestroyPipelineCache(device, shaders, nullptr);
         destroy_screens();
         if (swapchain) DestroySwapchainKHR(device, swapchain, nullptr);
+        close_view();
         for (auto* texture : {&source, &in_front, &smooth, &edges, &large, &icons, &panel, &sprite_art, &nothing}) destroy(*texture);
         for (auto& l : loaded) destroy(l.colours), destroy(l.team);
         for (auto& texture : spare) destroy(texture);
@@ -1181,6 +1678,7 @@ struct Gpu::Work {
         for (auto& frame : frames) {
             destroy(frame.settings);
             destroy(frame.upload);
+            destroy(frame.corners);
             if (frame.done) DestroyFence(device, frame.done, nullptr);
             if (frame.ready) DestroySemaphore(device, frame.ready, nullptr);
         }
@@ -1209,6 +1707,7 @@ struct Gpu::Work {
 Gpu::Gpu(const System& system, std::shared_ptr<Scenery> scenery, std::shared_ptr<SpriteArt> sprites, bool slow) {
     auto work = std::make_unique<Work>();
     work->scenery = scenery;
+    work->scene_art = std::make_unique<SceneArt>(sprites);
     if (sprites) work->sprites = std::make_unique<SpriteLayer>(std::move(sprites));
     work->open(system, slow);
     if (scenery) scenery->leave_unscaled();
@@ -1249,6 +1748,7 @@ void Gpu::show(const std::uint8_t* pixels, int width, int height, const std::uin
         last.numbers.assign(numbers, numbers + width * height);
         last.palette.assign(palette, palette + 768);
     }
+    last.scene = numbers && width == Scenery::game_width && height == Scenery::game_height ? scene::find(numbers) : ShownScene{};
     work_->hand_over([this] {
         work_->waiting = work_->last;
         work_->has_picture = true;

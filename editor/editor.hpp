@@ -2,6 +2,7 @@
 #include "backgrounds.hpp"
 #include "game_files.hpp"
 #include "graphics.hpp"
+#include "liveries.hpp"
 
 #include <array>
 #include <functional>
@@ -53,8 +54,8 @@ struct Image {
 
 class Editor {
 public:
-    enum Section { drivers, engineers, teams, engines, sponsors, circuits, backgrounds };
-    static constexpr int sections = 7;
+    enum Section { drivers, engineers, teams, engines, sponsors, circuits, cars, backgrounds };
+    static constexpr int sections = 8;
 
     // Throws a message for the user when there is no game that it knows.
     explicit Editor(const std::filesystem::path& program);
@@ -65,6 +66,7 @@ public:
     std::vector<Group> groups(Section section, int number);
     std::vector<Image> images(Section section, int number);
     Backgrounds& scenes() { return *backgrounds_; }
+    Liveries& liveries();
 
     bool changed() const { return changed_; }
     void save();
@@ -81,6 +83,7 @@ private:
     };
     GameFiles files_;
     std::unique_ptr<Graphics> graphics_; // null until needed: they are large
+    std::unique_ptr<Liveries> liveries_; // the same
     std::unique_ptr<Backgrounds> backgrounds_;
     std::array<Table, 6> tables_; // in the order of the sections
     bool changed_ = false;

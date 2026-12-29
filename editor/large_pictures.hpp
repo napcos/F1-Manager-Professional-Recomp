@@ -28,8 +28,12 @@ public:
 
     void set(const std::string& owner, std::vector<Entry> entries) { waiting_[owner] = std::move(entries); }
     void remove(const std::string& owner) { waiting_[owner] = {}; }
+    bool has(const std::string& owner) const;
     // The picture for an image of the game, when the owner has one.
     std::optional<Picture> find(const std::string& owner, const std::uint8_t* numbers, int width, int height) const;
+
+    // The same for any file with large pictures, such as f1-hd.dat. Without one, nothing.
+    static std::optional<Picture> find_in(const std::filesystem::path& file, const std::uint8_t* numbers, int width, int height);
 
     void save();       // what changed
     void remove_all(); // at once

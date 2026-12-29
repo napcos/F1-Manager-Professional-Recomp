@@ -37,9 +37,10 @@ public:
     struct Pixels {
         int width = 0, height = 0;         // of one frame
         std::vector<std::uint8_t> colours; // red, green, blue, cover, frames below each other
-        std::vector<std::uint8_t> team;    // where the team's colour goes and how dark it is there, or empty
+        std::vector<std::uint8_t> team;    // how dark the team's colour is and how much it covers, or empty; of a texture only the latter counts
     };
     const Pixels& pixels(std::uint16_t art); // read when first used
+    Pixels read(std::uint16_t art) const;    // the same, not kept; any thread may do this
 
 private:
     struct Part {

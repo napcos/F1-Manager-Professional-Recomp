@@ -5,8 +5,10 @@ set -e
 cd "$(dirname "$0")"
 {
     echo "// Made by compile.sh. Do not edit."
-    for file in screen.vert smooth.frag edges.frag enlarge.frag finish.frag; do
-        echo "constexpr std::uint32_t ${file%.*}_shader[] = {"
+    for file in screen.vert smooth.frag edges.frag enlarge.frag finish.frag scene.vert scene.frag; do
+        name=${file%.*}
+        [ "$file" != scene.vert ] || name=scene_corners
+        echo "constexpr std::uint32_t ${name}_shader[] = {"
         glslc --target-env=vulkan1.0 -O -mfmt=num -o - "$file"
         echo "};"
     done

@@ -77,9 +77,12 @@ private:
     std::vector<editor::Image> images_;
     std::size_t which_ = 0;                                        // of them
     editor::Picture picture_;                                      // of the entry
+    editor::Picture small_picture_;                                // of a livery
     std::vector<std::uint8_t> drawn_picture_;                      // as large as on the screen
     int drawn_width_ = 0, drawn_height_ = 0;
     bool can_keep_team_ = false; // of a background
+    double turn_ = 2.4, above_ = 0.35; // from where the car is seen
+    bool flat_ = false;                // whether its livery is shown instead
 
     std::vector<Area> areas_;
     int hovered_ = -1;
@@ -112,9 +115,11 @@ private:
     void button(Canvas& canvas, const Box& box, const std::string& label, std::function<void()> choose, bool strong = false, float size = 17);
     void draw_tabs(Canvas& canvas);
     void draw_entries(Canvas& canvas);
+    void paint(const editor::Picture& picture);
     void draw_picture(Canvas& canvas, const Box& box, float scale);
     void draw_entry(Canvas& canvas, float scale);
     void draw_background(Canvas& canvas, float scale);
+    void draw_car(Canvas& canvas, float scale);
     void draw_group(Canvas& canvas, const editor::Group& group, float y);
     void draw_field(Canvas& canvas, const editor::Field& field, std::size_t place, const Box& box);
     void draw_list(Canvas& canvas);

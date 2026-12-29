@@ -3,6 +3,7 @@
 #include "cheats.hpp"
 #include "interrupts.hpp"
 #include "menu.hpp"
+#include "scene.hpp"
 #include "state.hpp"
 #include "window.hpp"
 
@@ -82,6 +83,7 @@ void load_window() {
 
 void select_bank(std::uint32_t wanted) {
     if (wanted == bank) return;
+    scene::finish();
     save_window();
     bank = wanted;
     load_window();

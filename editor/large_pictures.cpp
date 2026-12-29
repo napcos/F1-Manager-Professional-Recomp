@@ -4,6 +4,7 @@
 
 #include <algorithm>
 #include <cstring>
+#include <fstream>
 #include <iterator>
 #include <stdexcept>
 
@@ -47,30 +48,58 @@ LargePictures::Entry LargePictures::entry(const std::uint8_t* numbers, int width
 }
 
 std::optional<Picture> LargePictures::find(const std::string& owner, const std::uint8_t* numbers, int width, int height) const {
+    const auto it = waiting_.find(owner);
+    if (it == waiting_.end()) return find_in(file(owner), numbers, width, height);
     const auto checksum = LargeImages::checksum(width, height, true, numbers, static_cast<std::size_t>(width) * static_cast<std::size_t>(height));
-    if (const auto it = waiting_.find(owner); it != waiting_.end()) {
-        for (const auto& entry : it->second)
-            if (entry.checksums[1] == checksum) return entry.picture;
-        return {};
-    }
+    for (const auto& entry : it->second)
+        if (entry.checksums[1] == checksum) return entry.picture;
+    return {};
+}
+
+std::optional<Picture> LargePictures::find_in(const fs::path& path, const std::uint8_t* numbers, int width, int height) {
+    std::ifstream in(path, std::ios::binary);
+    // Only the wanted parts, because the file can be large.
     std::error_code error;
-    if (!fs::is_regular_file(file(owner), error)) return {};
-    const auto bytes = read_file(file(owner));
-    if (bytes.size() < 20 || std::memcmp(&bytes[bytes.size() - 8], LargeImages::mark, 8) != 0) return {};
-    const auto start = static_cast<std::size_t>(number(bytes, bytes.size() - 12, 4));
-    if (start + 8 > bytes.size()) return {};
-    const auto arts = static_cast<std::size_t>(number(bytes, start, 4)), looks = static_cast<std::size_t>(number(bytes, start + 4, 4));
-    const auto first = start + 8 + arts * art_size;
-    if (arts > 1000 || looks > 1000 || first + looks * look_size > bytes.size()) return {};
-    for (std::size_t i = 0; i < looks; ++i) {
-        const auto at = first + i * look_size;
-        const auto art = static_cast<std::size_t>(number(bytes, at + 8, 2));
-        if (number(bytes, at, 8) != checksum || art >= arts) continue;
-        const auto offset = static_cast<std::size_t>(number(bytes, start + 8 + art * art_size, 4)), size = static_cast<std::size_t>(number(bytes, start + 12 + art * art_size, 4));
-        if (offset > bytes.size() || size > bytes.size() - offset) return {};
-        return decode_picture({bytes.begin() + static_cast<std::ptrdiff_t>(offset), bytes.begin() + static_cast<std::ptrdiff_t>(offset + size)});
+    const auto whole = in ? fs::file_size(path, error) : 0;
+    const auto read = [&](std::uint64_t at, std::uint64_t size) {
+        Bytes bytes;
+        if (error || at > whole || size > whole - at) return bytes;
+        bytes.resize(static_cast<std::size_t>(size));
+        in.seekg(static_cast<std::streamoff>(at));
+        if (!in.read(reinterpret_cast<char*>(bytes.data()), static_cast<std::streamsize>(size))) bytes.clear();
+        return bytes;
+    };
+    if (whole < 20) return {};
+    const auto end = read(whole - 12, 12);
+    if (end.empty() || std::memcmp(&end[4], LargeImages::mark, 8) != 0) return {};
+    const auto start = number(end, 0, 4);
+    const auto head = read(start, 8);
+    if (head.empty()) return {};
+    const auto arts = number(head, 0, 4), looks = number(head, 4, 4);
+    if (arts > 0x10000 || looks > 1000000) return {};
+    const auto table = read(start + 8 + arts * art_size, looks * look_size);
+    const auto checksum = LargeImages::checksum(width, height, true, numbers, static_cast<std::size_t>(width) * static_cast<std::size_t>(height));
+    for (std::size_t at = 0; at < table.size(); at += look_size) {
+        const auto art = number(table, at + 8, 2);
+        if (number(table, at, 8) != checksum || art >= arts) continue;
+        const auto places = read(start + 8 + art * art_size, art_size);
+        if (places.empty()) return {};
+        const auto colours = read(number(places, 0, 4), number(places, 4, 4)), cover = read(number(places, 8, 4), number(places, 12, 4));
+        if (colours.empty()) return {};
+        auto picture = decode_picture(colours);
+        // A second one with the same size says how opaque that of a texture is.
+        if (!cover.empty() && table[at + 12] == LargeImages::texture)
+            if (const auto second = decode_picture(cover); second.width == picture.width && second.height == picture.height)
+                for (std::size_t i = 3; i < picture.pixels.size(); i += 4) picture.pixels[i] = second.pixels[i];
+        return picture;
     }
     return {};
+}
+
+bool LargePictures::has(const std::string& owner) const {
+    if (const auto found = waiting_.find(owner); found != waiting_.end()) return !found->second.empty();
+    std::error_code error;
+    return fs::exists(file(owner), error);
 }
 
 void LargePictures::save() {

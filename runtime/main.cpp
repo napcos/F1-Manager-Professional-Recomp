@@ -6,6 +6,7 @@
 #include "interrupts.hpp"
 #include "memory.hpp"
 #include "menu.hpp"
+#include "scene.hpp"
 #include "snapshot.hpp"
 #include "sound.hpp"
 #include "sprites.hpp"
@@ -102,6 +103,7 @@ int main(int argc, char** argv) {
         }
         Files files(program, data);
         sprites::start(std::make_shared<SpriteArt>(program.parent_path() / "f1-hd.dat", data / "immagini"));
+        scene::start(files);
         snapshot::start(files);
         window::use_scenery(program.parent_path() / "f1-hd.dat", data / "sfondi");
         video::start(screenshot, trace);
