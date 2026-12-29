@@ -78,8 +78,12 @@ const std::vector<SpriteArt::Look>* SpriteArt::find(std::uint64_t checksum) cons
 
 const SpriteArt::Pixels& SpriteArt::pixels(std::uint16_t art) {
     auto& result = pixels_[art];
-    if (result) return *result;
-    result = std::make_unique<Pixels>();
+    if (!result) result = std::make_unique<Pixels>(read(art));
+    return *result;
+}
+
+SpriteArt::Pixels SpriteArt::read(std::uint16_t art) const {
+    Pixels result;
     const auto& parts = arts_[art].parts;
     std::ifstream in(files_[arts_[art].file], std::ios::binary);
     const auto read = [&](const Part& part, int channels, std::vector<std::uint8_t>& to) {
@@ -89,14 +93,14 @@ const SpriteArt::Pixels& SpriteArt::pixels(std::uint16_t art) {
         if (bytes.empty() || !in.read(reinterpret_cast<char*>(bytes.data()), static_cast<std::streamsize>(bytes.size()))) return false;
         const std::unique_ptr<stbi_uc, void (*)(void*)> image(
             stbi_load_from_memory(bytes.data(), static_cast<int>(bytes.size()), &width, &height, &stored, channels), stbi_image_free);
-        if (!image || (result->width && (width != result->width || height != result->height))) return false;
-        result->width = width, result->height = height;
+        if (!image || (result.width && (width != result.width || height != result.height))) return false;
+        result.width = width, result.height = height;
         to.assign(image.get(), image.get() + static_cast<std::size_t>(width) * static_cast<std::size_t>(height) * static_cast<std::size_t>(channels));
         return true;
     };
-    if (!read(parts[0], 4, result->colours)) *result = {};
-    else if (parts[1].size && !read(parts[1], 2, result->team)) result->team.clear();
-    return *result;
+    if (!read(parts[0], 4, result.colours)) result = {};
+    else if (parts[1].size && !read(parts[1], 2, result.team)) result.team.clear();
+    return result;
 }
 
 // Finding them in the picture

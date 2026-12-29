@@ -40,6 +40,7 @@ public:
         std::vector<std::uint8_t> team;    // where the team's colour goes and how dark it is there, or empty
     };
     const Pixels& pixels(std::uint16_t art); // read when first used
+    Pixels read(std::uint16_t art) const;    // the same, not kept; any thread may do this
 
 private:
     struct Part {
