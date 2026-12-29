@@ -8,6 +8,7 @@
 #include "menu.hpp"
 #include "snapshot.hpp"
 #include "sound.hpp"
+#include "sprites.hpp"
 #include "video.hpp"
 #include "window.hpp"
 
@@ -16,6 +17,7 @@
 #include <exception>
 #include <filesystem>
 #include <fstream>
+#include <memory>
 #include <string>
 
 #ifdef _WIN32
@@ -86,6 +88,7 @@ int main(int argc, char** argv) {
         // Saved games and other files the game writes go next to the program.
         const auto data = program.parent_path() / "f1-data";
         Files files(program, data);
+        sprites::start(std::make_shared<SpriteArt>(program.parent_path() / "f1-hd.dat", data / "immagini"));
         snapshot::start(files);
         window::use_scenery(program.parent_path() / "f1-hd.dat", data / "sfondi");
         video::start(screenshot, trace);

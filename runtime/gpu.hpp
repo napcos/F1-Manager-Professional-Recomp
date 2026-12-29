@@ -1,5 +1,6 @@
 #pragma once
 #include "scenery.hpp"
+#include "sprites.hpp"
 
 #include <cstdint>
 #include <functional>
@@ -22,8 +23,8 @@ public:
     // Throws std::runtime_error where Vulkan cannot be used. Otherwise the
     // scenery, which may be null, is left unscaled from now on. Vulkan on the
     // processor is slower than drawing without it, so that is refused unless
-    // "slow" allows it, for tests.
-    Gpu(const System& system, std::shared_ptr<Scenery> scenery, bool slow);
+    // "slow" allows it, for tests. The large images may be null too.
+    Gpu(const System& system, std::shared_ptr<Scenery> scenery, std::shared_ptr<SpriteArt> sprites, bool slow);
     ~Gpu();
     const std::string& name() const; // of the graphics card
     bool failed() const;             // whether it stopped working
@@ -43,7 +44,7 @@ public:
     // can be drawn are left out.
     void arrange(const Layout& layout);
     void show(const std::uint8_t* pixels, int width, int height, const std::uint8_t* numbers, const std::uint8_t* palette,
-              const Scenery::Pointer& pointer);                              // as window::show
+              const Scenery::Pointer& pointer, std::shared_ptr<const std::vector<DrawnSprite>> drawn); // as window::show, with sprites::drawn
     void show_panel(const std::uint32_t* pixels, int width, int height);     // as window::show_panel
     void repaint();
 

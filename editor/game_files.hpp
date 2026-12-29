@@ -30,6 +30,7 @@ public:
     bool english() const { return english_; } // the game, whatever the editor speaks
     const std::filesystem::path& folder() const { return folder_; } // of the installation
     std::filesystem::path backgrounds() const { return data_ / "sfondi"; }
+    std::filesystem::path large_pictures() const { return data_ / "immagini"; }
 
 private:
     std::filesystem::path folder_, data_;

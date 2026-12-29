@@ -11,6 +11,7 @@
 #include "interrupts.hpp"
 #include "memory.hpp"
 #include "sound.hpp"
+#include "sprites.hpp"
 #include "state.hpp"
 #include "video.hpp"
 
@@ -124,6 +125,7 @@ void everything(State& state) {
     sound::state(state);
     dos::state(state);
     processor_state(state);
+    sprites::state(state); // last, because older saves do not have it
 }
 
 bool read_header(std::ifstream& in, Header& header, std::vector<std::uint8_t>& thumbnail) {

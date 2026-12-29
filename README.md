@@ -29,7 +29,7 @@ The converted game starts, plays its films with sound and plays a whole race wee
 `f1-launcher` is one file with everything needed to make the game: no compiler, no terminal, no other download. It asks for three things:
 
 1. **The disc**: an ISO file, or a BIN file with its CUE sheet. A BIN/CUE image also has the music, which goes to the folder `music` as WAV files. The game does not play them yet.
-2. **`f1-hd.dat`**, optional: the [high-definition backgrounds](#high-definition-backgrounds).
+2. **`f1-hd.dat`**, optional: the [high-definition backgrounds, letters and buttons](#high-definition-graphics).
 3. **The folder** to install to. Saved games in it stay when you install again, for example with a newer launcher.
 
 After that it starts the game, also the next time you open it. The launcher itself has nothing of the game inside, so it can be shared.
@@ -68,22 +68,24 @@ Saves and settings are in `f1-data/menu` next to the program. A save holds the m
 | **Drivers** | Photo, name, contract, abilities and career of all 59 drivers |
 | **Engineers** | The same for the 76 engineers |
 | **Teams** | Logo, name, colour, engine, drivers, engineers, buildings and mechanics. Choosing somebody who works for another team makes the two change places |
-| **Engines** | Picture, name, top speed, power, reliability, price and technical data. The top speed changes the whole curve of the engine |
+| **Engines** | Photo and logo, name, top speed, power, reliability, price and technical data. The top speed changes the whole curve of the engine. Some engines share a maker and its logo; the page says which |
 | **Sponsors** | Name and logo, which also goes on the car, the helmet and the clothes |
 | **Circuits** | Country, description and the podium of the year before. The game finds its races by the names of the circuits, so those cannot change |
-| **Backgrounds** | The [high-definition backgrounds](#high-definition-backgrounds), each with a picture of your own |
+| **Backgrounds** | The [high-definition backgrounds](#high-definition-graphics), each with a picture of your own |
 
-Pictures can be PNG, JPEG or BMP files of any size, also dropped on the window; the editor fits them to the game's sizes and colours. *Export* writes the present one to a file, to start from. *Restore original* takes one entry back to what is on the disc, *Restore all* all of them.
+Pictures can be PNG, JPEG or BMP files of any size, also dropped on the window. The game shows photos and logos in high resolution and all their colours; for its own small copies, which it still reads, the editor fits them to the game's sizes and colours. Photos and logos chosen with an older launcher stay small until you choose them again. *Export* writes the present one to a file, to start from. *Restore original* takes one entry back to what is on the disc, *Restore all* all of them.
 
-Data and logos are read when a new game starts, so saved games keep most of what they had. Backgrounds change in all games, but only in one installed with this launcher or a newer one: use *Reinstall or update* once. Keep the buttons of a background where they are, because the game only draws some of them itself. A changed copy of an exported background with the same size keeps its areas in the team's colour.
+Data and logos are read when a new game starts, so saved games keep most of what they had. Backgrounds, and photos and logos in high resolution, need a game installed with this launcher or a newer one: use *Reinstall or update* once. Backgrounds change in all games. Keep the buttons of a background where they are, because the game only draws some of them itself. A changed copy of an exported background with the same size keeps its areas in the team's colour.
 
-The changes are in `f1-data` next to the program: the game's own files `DATA97_I/*.DAT`, `USER_I.RSC` and `F1_I.RSC` (with an `E` for the `I` in the English game), and `sfondi` with the backgrounds, named after the checksum of the picture they replace (`include/recomp/backgrounds.hpp`). `editor` has the code for them, `launcher/editor_page.cpp` the page. Files with the game's graphics must not be published.
+The changes are in `f1-data` next to the program: the game's own files `DATA97_I/*.DAT`, `USER_I.RSC` and `F1_I.RSC` (with an `E` for the `I` in the English game), `sfondi` with the backgrounds, named after the checksum of the picture they replace (`include/recomp/backgrounds.hpp`), and `immagini` with the photos and logos in high resolution (`include/recomp/large_images.hpp`). `editor` has the code for them, `launcher/editor_page.cpp` the page. Files with the game's graphics must not be published.
 
-## High-definition backgrounds
+## High-definition graphics
 
 With a file `f1-hd.dat` next to the program, the backgrounds appear in high definition and fill a wide screen. The game still draws its own picture: where that shows a known background, the large one is used instead, and what the game draws on it stays visible, without the piece of the old background that it brings along around some people and things. Areas in the colour of the player's team keep changing with the team, also in the pits, where the game always shows a yellow car. Films such as the milling machine in the factory have large frames, and the notification icons move to the corner of the wide screen. Screens that are not in the file look as before.
 
-The file holds graphics made from those of the game, so it is not in this repository and must not be published. `tools/hd/pack.py` makes it from a folder of pictures and describes that folder. A file made for one language also works with the other, but leaves faint traces of the other texts in some panels.
+The same file can hold letters, buttons and other small images four times as large as the game's. The program keeps a list of what the game draws and where (`runtime/draw.cpp`), and shows the large image for as long as the small one is still in the game's picture (`runtime/sprites.cpp`). Without `f1-hd.dat`, only the photos and logos of the editor are large.
+
+The file holds graphics made from those of the game, so it is not in this repository and must not be published. `tools/hd/pack.py` makes it from a folder of pictures and describes that folder; `tools/hd/pack_sprites.py` then adds the small images in the same way. A file made for one language also works with the other, but leaves faint traces of the other texts in some panels.
 
 ## Drawing
 
@@ -239,4 +241,6 @@ The license does not cover:
 
 ## Third-party code
 
-See `third_party/sr/README.md` for the origin and licenses of SR and udis86, `third_party/nasm/README.md` for NASM, and `third_party/vulkan/README.md` for the Vulkan headers. The menu uses stb_truetype and the high-definition backgrounds use stb_image, both from [stb](https://github.com/nothings/stb) (public domain or MIT). The menu's font is [Barlow Condensed](https://github.com/jpt/barlow) (SIL Open Font License, in `third_party/barlow/OFL.txt`).
+See `third_party/sr/README.md` for the origin and licenses of SR and udis86, `third_party/nasm/README.md` for NASM, and `third_party/vulkan/README.md` for the Vulkan headers. The menu uses stb_truetype, the high-definition graphics use stb_image and the editor uses stb_image_write, all from [stb](https://github.com/nothings/stb) (public domain or MIT). The menu's font is [Barlow Condensed](https://github.com/jpt/barlow) (SIL Open Font License, in `third_party/barlow/OFL.txt`).
+
+The letters and buttons in our `f1-hd.dat` are drawn with the fonts [Jost](https://github.com/indestructible-type/Jost), [Michroma](https://github.com/googlefonts/Michroma-font) and [Liberation Sans](https://github.com/liberationfonts/liberation-fonts) (all SIL Open Font License), and other images are enlarged with [Real-ESRGAN](https://github.com/xinntao/Real-ESRGAN) (BSD 3-Clause). None of these is part of this repository or of the programs.

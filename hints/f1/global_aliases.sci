@@ -5,3 +5,11 @@ loc_165B8B,guest_code_end
 loc_18CE94,guest_sliders
 loc_1ABA7C,guest_turn
 loc_191BEC,guest_c_runtime
+loc_1F06E,guest_draw_normal
+loc_1F136,guest_draw_coloured
+loc_1F193,guest_draw_clipped
+loc_1F245,guest_draw_solid
+loc_1FE9C,guest_draw_ahead
+loc_1FEEF,guest_draw_ahead_too
+loc_1FE22,guest_draw_ready
+loc_20121,guest_draw_part

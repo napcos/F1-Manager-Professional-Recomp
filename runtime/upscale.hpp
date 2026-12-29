@@ -1,5 +1,6 @@
 #pragma once
 #include "scenery.hpp"
+#include "sprites.hpp"
 
 #include <cstdint>
 #include <functional>
@@ -13,13 +14,14 @@
 // and sharpens. The last two steps follow AMD's FidelityFX Super Resolution 1.
 class Upscaler {
 public:
-    Upscaler();
+    explicit Upscaler(std::shared_ptr<SpriteArt> sprites = nullptr); // large images, if any
     ~Upscaler();
 
     // What the game shows as numbers of colours, for replacing its background.
     struct Indexed {
         const std::uint8_t *pixels, *palette; // as for Scenery::look
         Scenery::Pointer pointer;
+        std::shared_ptr<const std::vector<DrawnSprite>> drawn = nullptr; // see sprites::drawn
     };
     // Hands over a picture, 24-bit rows aligned to 4 bytes, and the size wanted.
     // One that has not been started yet is dropped. With a wing, the result is

@@ -74,7 +74,8 @@ private:
     int number_ = 0, first_ = 0; // the entry, and the top one of the list
     std::size_t group_ = 0;
     std::vector<editor::Group> groups_;
-    std::optional<editor::Image> image_;
+    std::vector<editor::Image> images_;
+    std::size_t which_ = 0;                                        // of them
     editor::Picture picture_;                                      // of the entry
     std::vector<std::uint8_t> drawn_picture_;                      // as large as on the screen
     int drawn_width_ = 0, drawn_height_ = 0;
