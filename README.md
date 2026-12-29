@@ -1,3 +1,7 @@
+<p align="center">
+  <img src="docs/logo.png" alt="F1 Manager Professional Remastered" width="720">
+</p>
+
 # F1 Manager Professional Recomp
 
 <a href="https://recomplauncher.com"><picture><source media="(prefers-color-scheme: dark)" srcset="https://recomplauncher.com/assets/press/launcher/badge-light.svg"><img alt="Get it on RecompLauncher" src="https://recomplauncher.com/assets/press/launcher/badge-dark.svg" height="48"></picture></a>
