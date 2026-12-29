@@ -300,7 +300,7 @@ The game has DLSS only when it is built with `-DF1_DLSS=ON`:
 cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DF1_DLSS=ON
 ```
 
-This downloads the interface of the [NVIDIA DLSS SDK](https://github.com/NVIDIA/DLSS), about 140 KB on Linux and 4 MB on Windows, and by using the option you accept [NVIDIA's license](https://github.com/NVIDIA/DLSS/blob/v310.9.16/LICENSE.txt) for it. It works on Linux and with Visual Studio on Windows. MinGW cannot link NVIDIA's library, so a Windows program built from Linux has no DLSS. FSR 4 needs no option.
+This downloads the interface of the [NVIDIA DLSS SDK](https://github.com/NVIDIA/DLSS), about 200 KB on Linux and 4 MB on Windows, and by using the option you accept [NVIDIA's license](https://github.com/NVIDIA/DLSS/blob/v310.9.16/LICENSE.txt) for it. It works on Linux and with Visual Studio on Windows. MinGW cannot link NVIDIA's library, so a Windows program built from Linux has no DLSS. FSR 4 needs no option.
 
 ### Without the launcher
 

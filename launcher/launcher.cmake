@@ -21,6 +21,10 @@ else()
     target_compile_options(launcher PRIVATE $<$<COMPILE_LANGUAGE:CXX>:-Wall;-Wextra>)
 endif()
 
+if(F1_DLSS)
+    target_compile_definitions(launcher PRIVATE F1_DLSS)
+endif()
+
 # Our license and those of what the programs contain.
 set(licenses "")
 foreach(file IN ITEMS LICENSE third_party/sr/LICENSE third_party/sr/udis86-1.6/LICENSE third_party/nasm/LICENSE
