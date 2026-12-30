@@ -58,7 +58,7 @@ jobs:
           if-no-files-found: error
 
   attach:
-    if: github.event_name == 'release'
+    if: github.event_name == 'release' && github.event.release.tag_name != 'hd-movies' # that one only has the films
     needs: [windows, linux]
     runs-on: ubuntu-latest
     permissions:

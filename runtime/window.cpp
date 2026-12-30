@@ -10,9 +10,11 @@
 #include <algorithm>
 #include <chrono>
 #include <cstdio>
+#include <cstring>
 #include <exception>
 #include <memory>
 #include <string>
+#include <vector>
 
 namespace {
 std::shared_ptr<Scenery> scenery;
@@ -23,16 +25,24 @@ std::unique_ptr<Upscaler> upscaler; // made when first needed; ends before the s
 window::Vulkan vulkan = window::Vulkan::on;
 window::Look look;
 bool hidden = false; // the window
+bool film = false;   // whether a restored film shows, see show_film
 Scenery::Pointer pointer;    // of the mouse
 bool buttons_count = true;   // whether presses go to the game
 
 // Above this height the system enlarges the rest of the way.
 constexpr int highest_enlarged = 1440;
 
+// Films are not enlarged from few pixels, and have no scenery.
+window::Filter filter() { return film && look.filter == window::Filter::hd ? window::Filter::smooth : look.filter; }
+
+// How much of a film shows on each side of the 4:3 picture, which is this wide
+// and has this much room on the left. The whole film has the shape of 16:9.
+int film_side(int width, int room) { return film && look.shape == window::Shape::wide ? std::clamp(width / 6, 0, std::max(room, 0)) : 0; }
+
 // How much of the scenery fits next to the game's picture, which is this wide
 // and has this much room on the left.
 int wing(int width, int room) {
-    if (!scenery || look.shape != window::Shape::wide || look.filter != window::Filter::hd) return 0;
+    if (!scenery || look.shape != window::Shape::wide || filter() != window::Filter::hd) return 0;
     return std::clamp(width * Scenery::wing / Scenery::game_width, 0, std::max(room, 0));
 }
 
@@ -67,7 +77,7 @@ void arrange(int window_width, int window_height, int left, int top, int width, 
     Gpu::Layout layout;
     layout.window_width = window_width, layout.window_height = window_height;
     layout.left = left, layout.top = top, layout.width = width, layout.height = height;
-    layout.wing = wing(width, left), layout.filter = static_cast<int>(look.filter);
+    layout.wing = wing(width, left), layout.filter = static_cast<int>(filter());
     if (gpu->can_trace()) layout.rays = look.rays;
     if (gpu->enlarger().state == enlarging::State::ready) layout.enlarging = look.enlarging;
     scene::with_world((layout.rays.on || layout.enlarging.on) && layout.filter == 0);
@@ -133,6 +143,30 @@ void enlarge(const std::uint8_t* pixels, int width, int height, int to_width, in
     const Upscaler::Indexed indexed{numbers, palette, pointer, sprites::drawn()};
     upscaler->submit(pixels, width, height, to_width, to_height, side, side ? scenery.get() : nullptr, numbers ? &indexed : nullptr);
 }
+
+// The part of a film that shows next to a 4:3 picture this wide with this much
+// room on the left. Everything when the picture fills the window.
+struct Part {
+    const std::uint8_t* pixels;
+    int width;
+};
+Part part_of_film(const std::uint8_t* pixels, int width, int height, std::uint64_t number, int picture_width, int room) {
+    static std::vector<std::uint8_t> part;
+    static std::uint64_t last_number = 0;
+    static int last_width = 0;
+    if (look.shape == window::Shape::stretched) return {pixels, width};
+    const int middle = std::min(height * 4 / 3, width), side = picture_width > 0 ? film_side(picture_width, room) * middle / picture_width : 0;
+    const int wanted = std::min((middle + 2 * side) & ~1, width);
+    if (wanted == width) return {pixels, width};
+    if (number != last_number || wanted != last_width || part.empty()) {
+        const auto from_row = static_cast<std::size_t>((width * 3 + 3) & ~3), to_row = static_cast<std::size_t>((wanted * 3 + 3) & ~3);
+        part.resize(to_row * static_cast<std::size_t>(height));
+        for (std::size_t y = 0; y < static_cast<std::size_t>(height); ++y)
+            std::memcpy(&part[y * to_row], pixels + y * from_row + (width - wanted) / 2 * 3, static_cast<std::size_t>(wanted) * 3);
+        last_number = number, last_width = wanted;
+    }
+    return {part.data(), wanted};
+}
 }
 
 void window::use_scenery(const std::filesystem::path& file, const std::filesystem::path& own) {
@@ -188,6 +222,7 @@ struct Picture {
     std::vector<std::uint32_t> panel; // in front
     int panel_width = 0, panel_height = 0;
     window::Look look;
+    bool film = false;
 };
 
 // What the game's thread hands to the one that paints. Only the game's thread
@@ -204,20 +239,21 @@ std::vector<std::uint32_t> bright_enlarged;
 WINDOWPLACEMENT placement{};
 
 // The picture normally keeps the 4:3 shape of the monitors of the time.
-RECT target(window::Shape shape) {
+RECT target(window::Shape shape, bool of_film = film) {
     RECT client;
     GetClientRect(handle, &client);
     if (shape == window::Shape::stretched) return client;
     const int width = std::min<int>(client.right, client.bottom * 4 / 3), height = width * 3 / 4;
     const int left = (client.right - width) / 2, top = (client.bottom - height) / 2;
-    return {left, top, left + width, top + height};
+    const int side = of_film && shape == window::Shape::wide ? std::min(width / 6, left) : 0;
+    return {left - side, top, left + width + side, top + height};
 }
 
 void paint(HDC dc, const Picture& picture) {
     static Stretcher stretcher;
     RECT client;
     GetClientRect(handle, &client);
-    RECT to = target(picture.look.shape);
+    RECT to = target(picture.look.shape, picture.film);
     if (!picture.enlarged.empty() && picture.wing) {
         const int side = (to.right - to.left) * picture.wing / (picture.enlarged_width - 2 * picture.wing);
         to.left -= side, to.right += side;
@@ -488,7 +524,7 @@ void window::show_panel(const std::uint32_t* pixels, int width, int height) {
     repaint();
 }
 
-void window::show(const std::uint8_t* pixels, int width, int height, const std::uint8_t* numbers, const std::uint8_t* palette) {
+static void show_picture(const std::uint8_t* pixels, int width, int height, const std::uint8_t* numbers, const std::uint8_t* palette) {
     if (!handle) return;
     if (gpu && gpu->failed()) {
         close_gpu();
@@ -507,6 +543,12 @@ void window::show(const std::uint8_t* pixels, int width, int height, const std::
     const std::size_t size = static_cast<std::size_t>((width * 3 + 3) & ~3) * static_cast<std::size_t>(height);
     auto& picture = shared.picture;
     bool changed = false;
+    if (picture.film != film || (film && !picture.enlarged.empty())) {
+        const std::lock_guard lock(shared.mutex);
+        picture.film = film;
+        if (film) picture.enlarged.clear();
+        changed = true;
+    }
     if (picture.width != width || picture.height != height || picture.pixels.size() != size || !std::equal(pixels, pixels + size, picture.pixels.begin())) {
         const std::lock_guard lock(shared.mutex);
         picture.pixels.assign(pixels, pixels + size);
@@ -514,7 +556,7 @@ void window::show(const std::uint8_t* pixels, int width, int height, const std::
         picture.height = height;
         changed = true;
     }
-    if (look.filter == Filter::hd) {
+    if (filter() == window::Filter::hd) {
         // Finished pictures come later, and also change with the mouse.
         const RECT to = target(look.shape);
         enlarge(pixels, width, height, to.right - to.left, to.bottom - to.top, to.left, numbers, palette);
@@ -578,7 +620,8 @@ private:
 SDL_Rect target(int window_width, int window_height) {
     if (look.shape == window::Shape::stretched) return {0, 0, window_width, window_height};
     const int width = std::min(window_width, window_height * 4 / 3), height = width * 3 / 4;
-    return {(window_width - width) / 2, (window_height - height) / 2, width, height};
+    const int left = (window_width - width) / 2, side = film_side(width, left);
+    return {left - side, (window_height - height) / 2, width + 2 * side, height};
 }
 
 // In pixels, of which there can be more than SDL's units for the window.
@@ -820,7 +863,7 @@ void window::show_panel(const std::uint32_t* pixels, int width, int height) {
     paint();
 }
 
-void window::show(const std::uint8_t* pixels, int width, int height, const std::uint8_t* numbers, const std::uint8_t* palette) {
+static void show_picture(const std::uint8_t* pixels, int width, int height, const std::uint8_t* numbers, const std::uint8_t* palette) {
     if (!usable()) return;
     const KeepFloatingPoint keep;
     if (gpu && gpu->failed()) {
@@ -838,7 +881,7 @@ void window::show(const std::uint8_t* pixels, int width, int height, const std::
         if (cursor != track::cursor()) cursor = !cursor, SDL_ShowCursor(cursor ? SDL_ENABLE : SDL_DISABLE);
         return gpu->show(pixels, width, height, numbers, palette, pointer, sprites::drawn());
     }
-    if (look.filter == Filter::hd) {
+    if (filter() == window::Filter::hd) {
         int wide = 0, high = 0;
         SDL_GetRendererOutputSize(renderer, &wide, &high);
         const auto to = target(wide, high);
@@ -893,3 +936,16 @@ void window::handle_events() {
     }
 }
 #endif
+
+void window::show(const std::uint8_t* pixels, int width, int height, const std::uint8_t* numbers, const std::uint8_t* palette) {
+    film = false;
+    show_picture(pixels, width, height, numbers, palette);
+}
+
+void window::show_film(const std::uint8_t* pixels, int width, int height, std::uint64_t number) {
+    film = true;
+    const auto all = size();
+    const int picture = std::min(all.width, all.height * 4 / 3);
+    const auto part = part_of_film(pixels, width, height, number, picture, (all.width - picture) / 2);
+    show_picture(part.pixels, part.width, height, nullptr, nullptr);
+}

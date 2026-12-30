@@ -63,36 +63,45 @@ int refuse(const char* input, const std::exception& e) {
     return 1;
 }
 
-// After the game, which can be played whether this works or not.
-// Its progress starts at this many hundredths.
-void get_backgrounds(const fs::path& folder, int from) {
-    DiscSource disc(folder / install::program_name);
-    const auto edition = recognize(disc).edition;
+// After the game, which can be played whether this works or not. Its part of
+// the progress is between these hundredths.
+void get(bool films, const fs::path& folder, int from, int to) {
     const std::atomic<bool> cancel{false};
     int shown = -1;
+    const auto report = [&](std::uint64_t done, std::uint64_t all) {
+        const int part = from + (all ? static_cast<int>(done * static_cast<std::uint64_t>(to - from) / all) : 0);
+        if (part == shown) return;
+        shown = part;
+        char number[16];
+        std::snprintf(number, sizeof number, "%d.%02d", part / 100, part % 100);
+        say(std::string("progress ") + number + " " + (films ? tr("Scarico i filmati HD", "Downloading the HD films") : tr("Scarico la grafica HD", "Downloading the HD graphics")));
+    };
+    const auto edition = [&] {
+        DiscSource disc(folder / install::program_name);
+        return recognize(disc).edition;
+    };
     try {
-        download::backgrounds(edition, folder, [&](std::uint64_t done, std::uint64_t all) {
-            const int part = from + (all ? static_cast<int>(done * static_cast<std::uint64_t>(100 - from) / all) : 0);
-            if (part == shown) return;
-            shown = part;
-            char number[16];
-            std::snprintf(number, sizeof number, "%d.%02d", part / 100, part % 100);
-            say(std::string("progress ") + number + " " + tr("Scarico la grafica HD", "Downloading the HD graphics"));
-        }, cancel);
+        if (films) download::films(folder, report, cancel);
+        else download::backgrounds(edition(), folder, report, cancel);
     } catch (const std::exception& e) {
         std::error_code error;
-        if (!fs::is_regular_file(folder / install::backgrounds_name, error)) throw;
-        say(std::string(tr("Resta la grafica HD di prima. ", "The earlier HD graphics stay. ")) + e.what());
+        if (!fs::is_regular_file(folder / (films ? install::films_name : install::backgrounds_name), error)) throw;
+        say(std::string(films ? tr("Restano i filmati HD di prima. ", "The earlier HD films stay. ") : tr("Resta la grafica HD di prima. ", "The earlier HD graphics stay. ")) + e.what());
     }
 }
 
-constexpr int half = 50; // hundredths of the progress, for the game when a download follows
-
-int prepare(const fs::path& folder, fs::path disc, const fs::path& backgrounds, bool with_download) {
+int prepare(const fs::path& folder, fs::path disc, const fs::path& backgrounds, const fs::path& films, bool get_backgrounds, bool get_films) {
     // A file that the player chose comes first.
-    with_download = with_download && backgrounds.empty();
-    if (install::is_current(folder, disc, backgrounds)) {
-        if (with_download) get_backgrounds(folder, 0);
+    get_backgrounds = get_backgrounds && backgrounds.empty();
+    get_films = get_films && films.empty();
+    // Each download gets as much of the progress as the game, when that is made.
+    const auto downloads = [&](int from) {
+        const int middle = get_backgrounds && get_films ? (from + 100) / 2 : get_backgrounds ? 100 : from;
+        if (get_backgrounds) get(false, folder, from, middle);
+        if (get_films) get(true, folder, middle, 100);
+    };
+    if (install::is_current(folder, disc, backgrounds, films)) {
+        downloads(0);
         say("progress 1 Already built");
         return 0;
     }
@@ -117,6 +126,11 @@ int prepare(const fs::path& folder, fs::path disc, const fs::path& backgrounds, 
     } catch (const std::exception& e) {
         return refuse("hd", e);
     }
+    try {
+        if (!films.empty()) install::check_films(films);
+    } catch (const std::exception& e) {
+        return refuse("films", e);
+    }
 
     const struct {
         const char* label;
@@ -126,23 +140,25 @@ int prepare(const fs::path& folder, fs::path disc, const fs::path& backgrounds, 
                  {tr("Scrittura del gioco", "Writing the game"), 0.3f},
                  {tr("Copia della musica", "Copying the music"), has_music ? 0.3f : 0},
                  {tr("Copia della grafica HD", "Copying the HD graphics"), backgrounds.empty() ? 0 : 0.1f},
+                 {tr("Copia dei filmati HD", "Copying the HD films"), films.empty() ? 0 : 0.2f},
                  {tr("Preparazione degli shader", "Preparing the shaders"), 0.05f}};
     float all = 0;
     for (const auto& step : steps) all += step.share;
     std::string shown;
     const std::atomic<bool> cancel{false};
-    installation::run(disc, backgrounds, folder, [&](install::Progress progress) {
+    const int part = 100 / (1 + get_backgrounds + get_films);
+    installation::run(disc, backgrounds, films, folder, [&](install::Progress progress) {
         const auto now = static_cast<std::size_t>(progress.step);
         float before = 0;
         for (std::size_t i = 0; i < now; ++i) before += steps[i].share;
         char number[16];
-        const int hundredths = static_cast<int>((before + steps[now].share * std::max(progress.done, 0.f)) / all * static_cast<float>(with_download ? half : 100));
+        const int hundredths = static_cast<int>((before + steps[now].share * std::max(progress.done, 0.f)) / all * static_cast<float>(part));
         std::snprintf(number, sizeof number, "%d.%02d", hundredths / 100, hundredths % 100);
         const auto line = std::string("progress ") + number + " " + steps[now].label;
         if (line != shown) say(line);
         shown = line;
     }, cancel);
-    if (with_download) get_backgrounds(folder, half);
+    downloads(part);
     say(std::string("progress 1 ") + tr("Gioco pronto", "The game is ready"));
     return 0;
 }
@@ -166,10 +182,10 @@ bool command_line::run(int argc, char** argv, int& code) {
         if (folder.empty()) throw std::runtime_error("--folder=<folder> is missing");
         folder = fs::absolute(folder);
         if (preparing) {
-            const bool with_download = has("--download-backgrounds");
-            const auto disc = take(words, "--game"), backgrounds = take(words, "--backgrounds");
+            const bool get_backgrounds = has("--download-backgrounds"), get_films = has("--download-films");
+            const auto disc = take(words, "--game"), backgrounds = take(words, "--backgrounds"), films = take(words, "--films");
             if (!words.empty()) throw std::runtime_error("Unknown option " + words[0]);
-            code = prepare(folder, disc, backgrounds, with_download);
+            code = prepare(folder, disc, backgrounds, films, get_backgrounds, get_films);
         } else if (const auto program = folder / install::program_name; fs::is_regular_file(program)) {
             code = desktop::run_program(program, words, folder / "f1.log");
         } else {

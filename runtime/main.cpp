@@ -1,6 +1,7 @@
 #include "crash.hpp"
 #include "dos.hpp"
 #include "files.hpp"
+#include "films.hpp"
 #include "game.hpp"
 #include "guest.hpp"
 #include "input.hpp"
@@ -110,6 +111,7 @@ int main(int argc, char** argv) {
         scene::start(files);
         snapshot::start(files);
         window::use_scenery(program.parent_path() / "f1-hd.dat", data / "sfondi");
+        films::start(program.parent_path() / "f1-film.dat");
         video::start(screenshot, trace);
         menu::start(data / "menu", wanted);
         dos::start(files, trace);

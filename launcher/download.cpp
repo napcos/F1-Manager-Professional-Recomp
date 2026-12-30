@@ -28,8 +28,6 @@ namespace fs = std::filesystem;
 using recomp::tr;
 namespace {
 constexpr char agent[] = "f1-launcher";
-constexpr char format[] = "F1MHD002"; // of the graphics that our runtime reads
-constexpr std::size_t format_size = sizeof format - 1;
 
 std::runtime_error no_connection(const std::string& why) {
     return std::runtime_error(tr("Non riesco a scaricare il file. Controlla la connessione e riprova.\n", "Cannot download the file. Check your connection and try again.\n") + why);
@@ -200,43 +198,63 @@ void download::file(const std::string& url, const Sink& sink, const std::atomic<
 
 const char* download::link(Edition edition) { return edition == Edition::italian ? F1_HD_ITALIAN_URL : F1_HD_ENGLISH_URL; }
 
-void download::backgrounds(Edition edition, const fs::path& folder, const std::function<void(std::uint64_t, std::uint64_t)>& report,
-                           const std::atomic<bool>& cancel) {
-    if (!*link(edition)) throw std::runtime_error(tr("Questo launcher è stato compilato senza il link alla grafica HD.", "This launcher was compiled without a link to the HD graphics."));
+const char* download::films_link() { return F1_FILMS_URL; }
+
+namespace {
+struct Wanted {
+    const char *link, *format, *name;
+    std::string no_link, wrong;
+};
+void fetch(const Wanted& wanted, const fs::path& folder, const std::function<void(std::uint64_t, std::uint64_t)>& report, const std::atomic<bool>& cancel) {
+    if (!*wanted.link) throw std::runtime_error(wanted.no_link);
     report(0, 0);
     std::error_code error;
     fs::create_directories(folder, error);
     if (!fs::is_directory(folder, error)) throw std::runtime_error(tr("Non riesco a creare la cartella di installazione", "Cannot create the installation folder"));
-    const auto to = folder / install::backgrounds_name;
-    const auto wrong = [] { return std::runtime_error(tr("Il file scaricato non è completo o non è la grafica HD di questo launcher.", "The downloaded file is incomplete or not the HD graphics of this launcher.")); };
+    const auto to = folder / wanted.name;
+    const std::string format = wanted.format;
 
     std::unique_ptr<NewFile> file;
     std::string start;
     std::uint64_t done = 0, all = 0;
+    const auto begin = [&](std::uint64_t size) {
+        all = size;
+        if (size <= format.size()) throw std::runtime_error(wanted.wrong);
+        if (const auto present = fs::file_size(to, error); !error && present == size) return false;
+        const auto space = fs::space(folder, error);
+        if (!error && space.available < size)
+            throw std::runtime_error(tr("Nella cartella di installazione servono ", "The installation folder needs ") + std::to_string(size / 1000000 + 1) + tr(" MB liberi, ce ne sono ", " MB free, there are ") +
+                                     std::to_string(space.available / 1000000));
+        file = std::make_unique<NewFile>(to);
+        return true;
+    };
+    const auto write = [&](const char* data, std::size_t size) {
+        if (start.size() < format.size()) {
+            start.append(data, std::min(size, format.size() - start.size()));
+            if (start != format.substr(0, start.size())) throw std::runtime_error(wanted.wrong);
+        }
+        file->write(data, size);
+        report(done += size, all);
+    };
     bool complete = false;
     try {
-        complete = get(link(edition), [&](std::uint64_t size) {
-            all = size;
-            if (size <= format_size) throw wrong();
-            if (const auto present = fs::file_size(to, error); !error && present == size) return false;
-            const auto space = fs::space(folder, error);
-            if (!error && space.available < size)
-                throw std::runtime_error(tr("Nella cartella di installazione servono ", "The installation folder needs ") + std::to_string(size / 1000000 + 1) + tr(" MB liberi, ce ne sono ", " MB free, there are ") +
-                                         std::to_string(space.available / 1000000));
-            file = std::make_unique<NewFile>(to);
-            return true;
-        }, [&](const char* data, std::size_t size) {
-            if (start.size() < format_size) {
-                start.append(data, std::min(size, format_size - start.size()));
-                if (start != std::string(format, start.size())) throw wrong();
-            }
-            file->write(data, size);
-            report(done += size, all);
-        }, cancel);
+        complete = get(wanted.link, begin, write, cancel);
     } catch (const Missing&) {
-        throw std::runtime_error(tr("La grafica HD non è più a questo indirizzo. Scaricala dalla pagina delle release e usa \"Scegli file\".", "The HD graphics are no longer at this address. Get them from the page of the releases and use \"Choose file\"."));
+        throw std::runtime_error(tr("Il file non è più a questo indirizzo. Scaricalo dalla pagina delle release e usa \"Scegli file\".", "The file is no longer at this address. Get it from the page of the releases and use \"Choose file\"."));
     }
     if (!complete) return; // it was there
-    if (done != all) throw wrong();
+    if (done != all) throw std::runtime_error(wanted.wrong);
     file->finish();
+}
+}
+
+void download::backgrounds(Edition edition, const fs::path& folder, const std::function<void(std::uint64_t, std::uint64_t)>& report,
+                           const std::atomic<bool>& cancel) {
+    fetch({link(edition), "F1MHD002", install::backgrounds_name, tr("Questo launcher è stato compilato senza il link alla grafica HD.", "This launcher was compiled without a link to the HD graphics."),
+           tr("Il file scaricato non è completo o non è la grafica HD di questo launcher.", "The downloaded file is incomplete or not the HD graphics of this launcher.")}, folder, report, cancel);
+}
+
+void download::films(const fs::path& folder, const std::function<void(std::uint64_t, std::uint64_t)>& report, const std::atomic<bool>& cancel) {
+    fetch({films_link(), "F1FILM01", install::films_name, tr("Questo launcher è stato compilato senza il link ai filmati HD.", "This launcher was compiled without a link to the HD films."),
+           tr("Il file scaricato non è completo o non contiene i filmati HD di questo launcher.", "The downloaded file is incomplete or not the HD films of this launcher.")}, folder, report, cancel);
 }
