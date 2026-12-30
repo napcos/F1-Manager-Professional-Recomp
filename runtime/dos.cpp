@@ -1,5 +1,7 @@
 #include "dos.hpp"
 
+#include "films.hpp"
+
 #include "divide.hpp"
 #include "drivers.hpp"
 #include "files.hpp"
@@ -131,6 +133,7 @@ void dos_call(Registers& r) {
         int opened = 0;
         const int error = files->open(name(), (low(r.eax) & 3) != 0, opened);
         if (tracing) std::fprintf(stderr, "open %s: %d\n", name().c_str(), error);
+        if (!error) films::opened(name());
         return finish(r, error, static_cast<std::uint32_t>(opened));
     }
     case 0x3e:

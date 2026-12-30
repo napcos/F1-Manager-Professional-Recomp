@@ -54,6 +54,10 @@ std::chrono::milliseconds refresh_time();
 // Bottom-up rows, 24-bit, 4-byte aligned. In modes with 256 colours also the
 // numbers of the colours, top row first, and the palette, or null.
 void show(const std::uint8_t* pixels, int width, int height, const std::uint8_t* numbers, const std::uint8_t* palette);
+// Instead of that, a frame of a restored film: the 4:3 picture is in the
+// middle, and on a wide window more of it shows left and right. The same number
+// means the same picture. Bottom-up rows, 24-bit.
+void show_film(const std::uint8_t* pixels, int width, int height, std::uint64_t number);
 // Shows a picture in the middle, over the darkened game, and the system's
 // mouse pointer. Top-down rows of 0xffRRGGBB. Null takes it away.
 void show_panel(const std::uint32_t* pixels, int width, int height);

@@ -19,11 +19,19 @@
       "role": "other",
       "optional": true,
       "formats": [{ "type": "file", "extensions": ["dat"] }]
+    },
+    {
+      "id": "films",
+      "label": "High-definition films (f1-film.dat)",
+      "help": "Optional, if you already have the file. Otherwise tick the download below. Without either, the game shows its original films.",
+      "role": "other",
+      "optional": true,
+      "formats": [{ "type": "file", "extensions": ["dat"] }]
     }
   ],
   "prepare": {
     "program": ["f1-launcher.exe", "F1-Manager-Professional-Recomp-Linux-x64.AppImage"],
-    "args": ["--prepare", "--folder={data}/game", "--game={input:game}", "--backgrounds={input:hd}"],
+    "args": ["--prepare", "--folder={data}/game", "--game={input:game}", "--backgrounds={input:hd}", "--films={input:films}"],
     "label": "Converting the game for your computer",
     "options": [
       {
@@ -32,6 +40,13 @@
         "note": "Downloads the file for your disc's language, about 240 MB, unless you chose one above.",
         "default": false,
         "args": ["--download-backgrounds"]
+      },
+      {
+        "id": "films_download",
+        "label": "High-definition films",
+        "note": "Downloads the restored films, about 540 MB, unless you chose the file above.",
+        "default": false,
+        "args": ["--download-films"]
       }
     ],
     "done": ["{data}/game/f1-build.txt"],
@@ -94,7 +109,7 @@
   },
   "system": {
     "linux": { "glibc": "2.35" },
-    "minimum": { "storage": "About 500 MB" },
+    "minimum": { "storage": "About 500 MB, or 1.3 GB with the high-definition graphics and films" },
     "notes": "The window is drawn through Vulkan. Without it the processor makes the same picture, which is much slower with the HD filter in a large window."
   }
 }

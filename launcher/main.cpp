@@ -34,7 +34,8 @@ namespace {
 using Clock = std::chrono::steady_clock;
 constexpr float width = 960, height = 660;
 constexpr char game_name[] = "F1 Manager Professional";
-const desktop::FileType disc_type{{"Immagine del CD", "CD image"}, {"iso", "cue", "bin"}}, backgrounds_type{{"Grafica HD", "HD graphics"}, {"dat"}};
+const desktop::FileType disc_type{{"Immagine del CD", "CD image"}, {"iso", "cue", "bin"}}, backgrounds_type{{"Grafica HD", "HD graphics"}, {"dat"}}, films_type{{"Filmati HD", "HD films"}, {"dat"}};
+constexpr float cards[] = {122, 220, 318, 416}; // on the setup page
 
 // Started by another launcher, everything stays in the folder that it gives.
 fs::path settings_folder() {
@@ -89,7 +90,7 @@ private:
     float scale_ = 1;
     int left_ = 0, top_ = 0;
 
-    Choice disc_, backgrounds_, folder_;
+    Choice disc_, backgrounds_, films_, folder_;
     Edition edition_ = Edition::italian; // of the disc
     fs::path downloaded_;                // the graphics, when they were for that edition
     fs::path installed_; // the program, when there is one
@@ -118,6 +119,7 @@ private:
     std::string error_;
     bool has_music_ = false;
     std::atomic<std::uint64_t> received_{0}, expected_{0};
+    bool getting_films_ = false; // or the graphics
     float shown_progress_ = -1;
 
     void show(Page page);
@@ -134,10 +136,11 @@ private:
     void browse(const fs::path& place);
     void set_disc(const fs::path& file);
     void set_backgrounds(const fs::path& file);
+    void set_films(const fs::path& file);
     void set_folder(const fs::path& folder);
     void start_installation();
     void finish_installation();
-    void start_download();
+    void start_download(bool films);
     void finish_download();
     void draw_download(Canvas& canvas);
     void play();
@@ -161,11 +164,13 @@ void Launcher::read_settings() {
         if (name == "lingua") recomp::language = recomp::language_of(line.substr(at + 1));
         if (name == "disco" && is_file(path)) set_disc(path);
         if (name == "grafica" && is_file(path)) set_backgrounds(path);
+        if (name == "filmati" && is_file(path)) set_films(path);
     }
     if (const auto folder = installation::game_folder(); !folder.empty()) folder_.path = folder;
     if (folder_.path.empty()) set_folder(desktop::usual_install_folder() / game_name);
     else set_folder(folder_.path);
     if (!is_file(backgrounds_.path)) set_backgrounds(desktop::own_folder() / "f1-hd.dat");
+    if (!is_file(films_.path)) set_films(desktop::own_folder() / install::films_name);
     if (is_file(folder_.path / install::program_name)) installed_ = folder_.path / install::program_name;
 }
 
@@ -173,7 +178,7 @@ void Launcher::write_settings() {
     std::error_code ignored;
     fs::create_directories(settings_folder(), ignored);
     std::ofstream out(settings_folder() / "launcher.txt", std::ios::binary);
-    out << "lingua=" << recomp::language_code() << "\ngioco=" << folder_.path.u8string() << "\ndisco=" << disc_.path.u8string() << "\ngrafica=" << backgrounds_.path.u8string() << "\n";
+    out << "lingua=" << recomp::language_code() << "\ngioco=" << folder_.path.u8string() << "\ndisco=" << disc_.path.u8string() << "\ngrafica=" << backgrounds_.path.u8string() << "\nfilmati=" << films_.path.u8string() << "\n";
 }
 
 // Choices
@@ -196,6 +201,7 @@ void Launcher::set_disc(const fs::path& file) {
     // Often in the same folder.
     for (const char* name : {edition_ == Edition::english ? "f1-hd-english.dat" : install::backgrounds_name, install::backgrounds_name})
         if (disc_.good && !backgrounds_.good) set_backgrounds(file.parent_path() / name);
+    if (disc_.good && !films_.good) set_films(file.parent_path() / install::films_name);
 }
 
 void Launcher::set_backgrounds(const fs::path& file) {
@@ -209,6 +215,20 @@ void Launcher::set_backgrounds(const fs::path& file) {
     } catch (const std::exception& e) {
         backgrounds_.note = e.what();
         backgrounds_.good = false;
+    }
+}
+
+void Launcher::set_films(const fs::path& file) {
+    if (!is_file(file)) {
+        films_ = {};
+        return;
+    }
+    films_ = {file, tr("Filmati HD riconosciuti", "HD films recognised"), true};
+    try {
+        install::check_films(file);
+    } catch (const std::exception& e) {
+        films_.note = e.what();
+        films_.good = false;
     }
 }
 
@@ -261,7 +281,7 @@ void Launcher::browse(const fs::path& place) {
 
 // Installation
 void Launcher::start_installation() {
-    if (!disc_.good || !folder_.good || (!backgrounds_.path.empty() && !backgrounds_.good)) return;
+    if (!disc_.good || !folder_.good || (!backgrounds_.path.empty() && !backgrounds_.good) || (!films_.path.empty() && !films_.good)) return;
     write_settings();
     cancel_ = finished_ = false;
     error_.clear();
@@ -269,9 +289,9 @@ void Launcher::start_installation() {
     step_start_ = Clock::now();
     shown_progress_ = -1;
     show(Page::working);
-    worker_ = std::thread([this, disc = disc_.path, backgrounds = backgrounds_.path, folder = folder_.path] {
+    worker_ = std::thread([this, disc = disc_.path, backgrounds = backgrounds_.path, films = films_.path, folder = folder_.path] {
         try {
-            installation::run(disc, backgrounds, folder, [this](install::Progress progress) {
+            installation::run(disc, backgrounds, films, folder, [this](install::Progress progress) {
                 const std::lock_guard lock(mutex_);
                 if (progress.step != progress_.step) step_start_ = Clock::now();
                 progress_ = progress;
@@ -298,16 +318,19 @@ void Launcher::finish_installation() {
 }
 
 // Right into the game's folder, which saves a copy, and gives a game that is
-// already there the new graphics at once.
-void Launcher::start_download() {
-    if (!disc_.good || !folder_.good) return;
+// already there the new graphics or films at once.
+void Launcher::start_download(bool films) {
+    if ((!films && !disc_.good) || !folder_.good) return;
+    getting_films_ = films;
     cancel_ = finished_ = false;
     error_.clear();
     received_ = expected_ = 0;
     show(Page::downloading);
-    worker_ = std::thread([this, edition = edition_, folder = folder_.path] {
+    worker_ = std::thread([this, films, edition = edition_, folder = folder_.path] {
+        const auto report = [this](std::uint64_t done, std::uint64_t all) { expected_ = all, received_ = done; };
         try {
-            download::backgrounds(edition, folder, [this](std::uint64_t done, std::uint64_t all) { expected_ = all, received_ = done; }, cancel_);
+            if (films) download::films(folder, report, cancel_);
+            else download::backgrounds(edition, folder, report, cancel_);
         } catch (const std::exception& e) {
             error_ = e.what();
         }
@@ -320,6 +343,12 @@ void Launcher::finish_download() {
     finished_ = false;
     if (cancel_) return show(Page::setup);
     if (!error_.empty()) return show(Page::failed);
+    if (getting_films_) {
+        set_films(folder_.path / install::films_name);
+        if (films_.good) films_.note = tr("Filmati HD scaricati", "HD films downloaded");
+        write_settings();
+        return show(Page::setup);
+    }
     downloaded_ = folder_.path / install::backgrounds_name;
     set_backgrounds(downloaded_);
     if (backgrounds_.good) backgrounds_.note = edition_ == Edition::italian ? tr("Grafica HD italiana scaricata", "Italian HD graphics downloaded") : tr("Grafica HD inglese scaricata", "English HD graphics downloaded");
@@ -330,7 +359,7 @@ void Launcher::finish_download() {
 float Launcher::progress() {
     const std::lock_guard lock(mutex_);
     // The steps in proportion to how long they usually take.
-    const float shares[] = {0.02f, 0.5f, 0.3f, has_music_ ? 0.3f : 0, backgrounds_.good ? 0.1f : 0, 0.05f};
+    const float shares[] = {0.02f, 0.5f, 0.3f, has_music_ ? 0.3f : 0, backgrounds_.good ? 0.1f : 0, films_.good ? 0.2f : 0, 0.05f};
     const float seconds = std::chrono::duration<float>(Clock::now() - step_start_).count();
     const auto step = static_cast<std::size_t>(progress_.step);
     float before = 0, all = 0;
@@ -385,9 +414,10 @@ void Launcher::leave_editor(bool quit) {
 void Launcher::change_language() {
     recomp::language = recomp::language == recomp::Language::italian ? recomp::Language::english : recomp::Language::italian;
     // The notes below the user's choices.
-    const auto disc = disc_.path, backgrounds = backgrounds_.path;
+    const auto disc = disc_.path, backgrounds = backgrounds_.path, films = films_.path;
     if (!disc.empty()) set_disc(disc);
     if (!backgrounds.empty()) set_backgrounds(backgrounds);
+    if (!films.empty()) set_films(films);
     set_folder(folder_.path);
     write_settings();
     if (!installed_.empty()) recomp::write_language(installed_.parent_path() / "f1-data");
@@ -417,20 +447,29 @@ void Launcher::build_items() {
         row(524, tr("Esci", "Quit"), [this] { end_ = true; });
         break;
     case Page::setup: {
-        items_.push_back({{740, 172, 160, 46}, tr("Scegli…", "Choose…"), [this] { ask(tr("Scegli il disco del gioco", "Choose the game's disc"), &disc_type, disc_, [this](const auto& path) { set_disc(path); }); }});
+        items_.push_back({{740, cards[0] + 23, 160, 46}, tr("Scegli…", "Choose…"), [this] { ask(tr("Scegli il disco del gioco", "Choose the game's disc"), &disc_type, disc_, [this](const auto& path) { set_disc(path); }); }});
         // Before the disc is chosen, either edition's link is enough to show the button.
         const bool can_download = disc_.good ? *download::link(edition_) : *download::link(Edition::italian) || *download::link(Edition::english);
-        const bool three = can_download && !backgrounds_.path.empty();
-        if (can_download) items_.push_back({{740, three ? 270.f : 281.f, 160, 36}, tr("Scarica", "Download"), disc_.good ? std::function<void()>([this] { start_download(); }) : nullptr, 18, !backgrounds_.good});
-        items_.push_back({can_download ? Box{740, three ? 311.f : 326.f, 160, 30} : Box{740, 298, 160, 46}, tr("Scegli file…", "Choose file…"),
-                          [this] { ask(tr("Scegli il file f1-hd.dat", "Choose the file f1-hd.dat"), &backgrounds_type, backgrounds_, [this](const auto& path) { set_backgrounds(path); }); }, can_download ? 16.f : 20.f});
-        if (!backgrounds_.path.empty())
-            items_.push_back({{740, can_download ? 346.f : 349.f, 160, 26}, tr("Non usarla", "Do not use it"), [this] {
-                backgrounds_ = {};
-                show(Page::setup);
-            }, 15});
-        items_.push_back({{740, 424, 160, 46}, tr("Scegli…", "Choose…"), [this] { ask(tr("Scegli dove installare il gioco", "Choose where to install the game"), nullptr, folder_, [this](const auto& path) { set_folder(path); }); }});
-        const bool ready = disc_.good && (backgrounds_.path.empty() || backgrounds_.good);
+        // Each can be left out, chosen, or downloaded when there is a link.
+        const auto optional = [&](float y, bool with_download, const Choice& now, std::function<void()> get, std::function<void()> choose, const char* without, std::function<void()> leave_out) {
+            if (with_download) items_.push_back({{740, y + 10, 160, 38}, tr("Scarica", "Download"), std::move(get), 18, !now.good});
+            items_.push_back({with_download ? Box{740, y + 53, 160, 30} : Box{740, y + 23, 160, 46}, tr("Scegli file…", "Choose file…"), std::move(choose), with_download ? 16.f : 20.f});
+            if (!now.path.empty()) items_.push_back({{608, y + 9, 120, 26}, without, std::move(leave_out), 14});
+        };
+        optional(cards[1], can_download, backgrounds_, disc_.good ? std::function<void()>([this] { start_download(false); }) : nullptr,
+                 [this] { ask(tr("Scegli il file f1-hd.dat", "Choose the file f1-hd.dat"), &backgrounds_type, backgrounds_, [this](const auto& path) { set_backgrounds(path); }); },
+                 tr("Non usarla", "Do not use it"), [this] {
+                     backgrounds_ = {};
+                     show(Page::setup);
+                 });
+        optional(cards[2], *download::films_link(), films_, [this] { start_download(true); },
+                 [this] { ask(tr("Scegli il file f1-film.dat", "Choose the file f1-film.dat"), &films_type, films_, [this](const auto& path) { set_films(path); }); },
+                 tr("Non usarli", "Do not use them"), [this] {
+                     films_ = {};
+                     show(Page::setup);
+                 });
+        items_.push_back({{740, cards[3] + 23, 160, 46}, tr("Scegli…", "Choose…"), [this] { ask(tr("Scegli dove installare il gioco", "Choose where to install the game"), nullptr, folder_, [this](const auto& path) { set_folder(path); }); }});
+        const bool ready = disc_.good && (backgrounds_.path.empty() || backgrounds_.good) && (films_.path.empty() || films_.good);
         items_.push_back({{540, 552, 360, 66}, tr("Installa", "Install"), ready ? std::function<void()>([this] { start_installation(); }) : nullptr, 27, true});
         items_.push_back({{60, 566, 160, 42}, tr("Licenze", "Licences"), [this] { show(Page::licenses); }, 17});
         if (!installed_.empty()) items_.push_back({{236, 566, 160, 42}, tr("Indietro", "Back"), [this] { show(Page::home); }, 17});
@@ -494,20 +533,22 @@ void Launcher::draw_item(Canvas& canvas, const Item& item, bool active) {
 
 void Launcher::draw_setup(Canvas& canvas) {
     const auto card = [&](float y, const char* number, const std::string& label, const std::string& hint, const Choice& choice) {
-        canvas.fill({40, y, 880, 114}, 0x211748, 0x181036, 14);
-        canvas.fill({60, y + 30, 54, 54}, choice.good ? 0x3fae62 : 0x43289a, choice.good ? 0x2a7d45 : 0x2f1a72, 27);
-        canvas.text(number, 87 - Canvas::text_width(number, 24) / 2, y + 57, 24, white);
-        canvas.text(label, 136, y + 29, 21, white);
+        canvas.fill({40, y, 880, 92}, 0x211748, 0x181036, 14);
+        canvas.fill({60, y + 19, 54, 54}, choice.good ? 0x3fae62 : 0x43289a, choice.good ? 0x2a7d45 : 0x2f1a72, 27);
+        canvas.text(number, 87 - Canvas::text_width(number, 24) / 2, y + 46, 24, white);
+        canvas.text(label, 136, y + 22, 21, white);
         const bool empty = choice.path.empty();
-        canvas.text(empty ? hint : shorten(choice.path.u8string(), 16, 580), 136, y + 60, 16, empty ? grey : lilac);
-        if (!empty) canvas.text(shorten(choice.note, 15, 580), 136, y + 88, 15, choice.good ? green : red);
+        canvas.text(empty ? hint : shorten(choice.path.u8string(), 16, 580), 136, y + 48, 16, empty ? grey : lilac);
+        if (!empty) canvas.text(shorten(choice.note, 15, 580), 136, y + 73, 15, choice.good ? green : red);
     };
-    card(138, "1", tr("Il disco del gioco", "The game's disc"), tr("Un file ISO, oppure BIN con il suo CUE, che ha anche la musica", "An ISO file, or a BIN with its CUE, which also has the music"), disc_);
+    card(cards[0], "1", tr("Il disco del gioco", "The game's disc"), tr("Un file ISO, oppure BIN con il suo CUE, che ha anche la musica", "An ISO file, or a BIN with its CUE, which also has the music"), disc_);
     const char* graphics_hint = tr("Il file f1-hd.dat. Senza, il gioco usa la grafica originale", "The file f1-hd.dat. Without it, the game uses its original graphics");
     if (disc_.good && *download::link(edition_)) graphics_hint = tr("Scaricala (circa 240 MB) o scegli il file f1-hd.dat", "Download them (about 240 MB) or choose the file f1-hd.dat");
     else if (!disc_.good && (*download::link(Edition::italian) || *download::link(Edition::english))) graphics_hint = tr("Scegli prima il disco: poi puoi scaricarla nella sua lingua", "Choose the disc first: then you can download them in its language");
-    card(264, "2", tr("Grafica in alta definizione (facoltativa)", "High-definition graphics (optional)"), graphics_hint, backgrounds_);
-    card(390, "3", tr("Dove installare", "Where to install"), "", folder_);
+    card(cards[1], "2", tr("Grafica in alta definizione (facoltativa)", "High-definition graphics (optional)"), graphics_hint, backgrounds_);
+    card(cards[2], "3", tr("Filmati in alta definizione (facoltativi)", "High-definition films (optional)"),
+         *download::films_link() ? tr("Scaricali (circa 540 MB) o scegli il file f1-film.dat", "Download them (about 540 MB) or choose the file f1-film.dat") : tr("Il file f1-film.dat. Senza, il gioco usa i filmati originali", "The file f1-film.dat. Without it, the game uses its original films"), films_);
+    card(cards[3], "4", tr("Dove installare", "Where to install"), "", folder_);
     canvas.text(tr("Puoi anche trascinare qui i file.", "You can also drop the files here."), 60, 530, 15, grey);
 }
 
@@ -533,14 +574,15 @@ void Launcher::draw_working(Canvas& canvas) {
                  {tr("Scrittura del gioco", "Writing the game"), true},
                  {tr("Copia della musica", "Copying the music"), has_music_},
                  {tr("Copia della grafica HD", "Copying the HD graphics"), backgrounds_.good},
+                 {tr("Copia dei filmati HD", "Copying the HD films"), films_.good},
                  {tr("Preparazione degli shader per la scheda grafica", "Preparing the shaders for the graphics card"), true}};
-    float y = 170;
+    float y = 150;
     for (std::size_t i = 0; i < std::size(steps); ++i) {
         if (!steps[i].used) continue;
         const auto dot = i < now ? green : i == now ? orange : 0x43289aU;
         canvas.fill({240, y - 9, 18, 18}, dot, dot, 9);
         canvas.text(steps[i].label, 280, y, 21, i == now ? white : i < now ? lilac : grey);
-        y += 50;
+        y += 42;
     }
     const float done = progress();
     canvas.fill({120, 446, 720, 26}, 0x241c42, 0x1d1638, 13);
@@ -552,8 +594,8 @@ void Launcher::draw_working(Canvas& canvas) {
 void Launcher::draw_download(Canvas& canvas) {
     const auto centred = [&](const std::string& text, float y, float size, std::uint32_t colour) { canvas.text(text, 480 - Canvas::text_width(text, size) / 2, y, size, colour); };
     const std::uint64_t all = expected_, done = received_;
-    centred(edition_ == Edition::italian ? tr("Grafica in alta definizione per il gioco italiano", "High-definition graphics for the Italian game") : tr("Grafica in alta definizione per il gioco inglese", "High-definition graphics for the English game"), 230, 24, white);
-    centred(shorten(download::link(edition_), 16, 860), 270, 16, grey);
+    centred(getting_films_ ? tr("Filmati in alta definizione", "High-definition films") : edition_ == Edition::italian ? tr("Grafica in alta definizione per il gioco italiano", "High-definition graphics for the Italian game") : tr("Grafica in alta definizione per il gioco inglese", "High-definition graphics for the English game"), 230, 24, white);
+    centred(shorten(getting_films_ ? download::films_link() : download::link(edition_), 16, 860), 270, 16, grey);
     const float part = all ? static_cast<float>(static_cast<double>(done) / static_cast<double>(all)) : 0;
     canvas.fill({120, 346, 720, 26}, 0x241c42, 0x1d1638, 13);
     if (all) canvas.fill({120, 346, std::max(26.f, 720 * part), 26}, 0xffb53c, 0xf08a00, 13);
@@ -580,7 +622,7 @@ void Launcher::draw() {
     canvas.fill({0, 106, width, 3}, orange, orange);
     canvas.text(game_name, 40, 40, 32, orange);
     canvas.text(F1_VERSION, 52 + Canvas::text_width(game_name, 32), 45, 16, grey);
-    const char* titles[] = {tr("Pronto a correre", "Ready to race"), tr("Installazione", "Installation"), message_.c_str(), tr("Installazione in corso", "Installing"), tr("Installazione completata", "Installation complete"), tr("Qualcosa è andato storto", "Something went wrong"), tr("Licenze", "Licences"), "", tr("Download della grafica HD", "Downloading the HD graphics")};
+    const char* titles[] = {tr("Pronto a correre", "Ready to race"), tr("Installazione", "Installation"), message_.c_str(), tr("Installazione in corso", "Installing"), tr("Installazione completata", "Installation complete"), tr("Qualcosa è andato storto", "Something went wrong"), tr("Licenze", "Licences"), "", getting_films_ ? tr("Download dei filmati HD", "Downloading the HD films") : tr("Download della grafica HD", "Downloading the HD graphics")};
     canvas.text(titles[static_cast<int>(page_)], 40, 84, 18, lilac);
 
     switch (page_) {
@@ -727,7 +769,7 @@ void Launcher::dropped(const fs::path& file) {
     }
     if (page_ != Page::setup) return;
     if (is_folder(file)) set_folder(file);
-    else if (auto extension = file.extension().u8string(); extension == ".dat" || extension == ".DAT") set_backgrounds(file);
+    else if (auto extension = file.extension().u8string(); extension == ".dat" || extension == ".DAT") install::are_films(file) ? set_films(file) : set_backgrounds(file);
     else set_disc(file);
     show(Page::setup);
 }

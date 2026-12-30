@@ -33,11 +33,12 @@ The converted game starts, plays its films with sound and plays a whole race wee
 
 ## Launcher
 
-`f1-launcher` is one file with everything needed to make the game: no compiler and no terminal. It asks for three things:
+`f1-launcher` is one file with everything needed to make the game: no compiler and no terminal. It asks for four things:
 
 1. **The disc**: an ISO file, or a BIN file with its CUE sheet. A BIN/CUE image also has the music, which goes to the folder `music` as WAV files. The game does not play them yet.
 2. **The HD graphics**, optional: the [high-definition backgrounds, letters and buttons](#high-definition-graphics). *Download* gets the file for the language of your disc, about 240 MB, and puts it into the game's folder. *Choose file* takes an `f1-hd.dat` that you already have.
-3. **The folder** to install to. Saved games in it stay when you install again, for example with a newer launcher.
+3. **The HD films**, optional: the [restored films](#high-definition-films), about 540 MB, with the same two buttons. The file is called `f1-film.dat` and works with either language.
+4. **The folder** to install to. Saved games in it stay when you install again, for example with a newer launcher.
 
 At the end it lets the graphics driver compile the game's shaders, which are kept in `f1-data/shaders.bin`. The game renews them by itself after a change of driver or graphics card.
 
@@ -54,11 +55,12 @@ The launcher, its editor and the game's F10 menu speak Italian and English: Ital
 It uses these options of `f1-launcher`, which any script can use too:
 
 ```sh
-f1-launcher --prepare --folder=FOLDER --game=DISC [--backgrounds=f1-hd.dat | --download-backgrounds]
+f1-launcher --prepare --folder=FOLDER --game=DISC [--backgrounds=f1-hd.dat | --download-backgrounds] \
+    [--films=f1-film.dat | --download-films]
 f1-launcher --play --folder=FOLDER [options of the game]
 ```
 
-`--prepare` installs without a window and prints its progress. Without `--game` it makes the game again from the installed one, which has the disc inside, for example after an update. When nothing changed it does nothing. `--download-backgrounds` gets the HD graphics like the button *Download*; in RecompLauncher it is a tick that starts off. `--play` ends with code 20 when there is no game in the folder.
+`--prepare` installs without a window and prints its progress. Without `--game` it makes the game again from the installed one, which has the disc inside, for example after an update. When nothing changed it does nothing. `--download-backgrounds` gets the HD graphics like the button *Download*, `--download-films` the HD films; in RecompLauncher they are ticks that start off. `--play` ends with code 20 when there is no game in the folder.
 
 When a release is published on GitHub, the workflow *Release files* builds a zip for Windows and an AppImage for Linux with `packaging/package.sh` and attaches them. Both have `recomplauncher.json` inside, which RecompLauncher needs, so do not replace them with files packed by hand.
 
@@ -127,6 +129,12 @@ The same file can hold letters, buttons and other small images four times as lar
 Textures of the cars, the circuits and the sky are there too. The runtime notes what the game's 3D drivers draw (`runtime/scene.asm`, `runtime/scene.cpp`), and the graphics card draws the same view again in the size of the window, with smooth edges. That also works without the file, with the game's own textures. The processor cannot do it: without Vulkan the 3D view looks as before. The game leaves out everything beyond a short distance; the runtime makes it draw the whole circuit. For the wide view it also widens the game's camera (`scene::widen`, called from `corrections.sci` when the game chooses a camera). `runtime/track.cpp` has the full screen view: its bar presses the game's own buttons.
 
 The file holds graphics made from those of the game, so it is not in this repository; the releases have it as a separate download. `tools/hd/pack.py` makes it from a folder of pictures and describes that folder; `tools/hd/pack_sprites.py` then adds the small images and the textures in the same way. A file made for one language also works with the other, but leaves faint traces of the other texts in some panels.
+
+## High-definition films
+
+With a file `f1-film.dat` next to the program, the 27 films of the game appear restored, in 1280x720. The game still plays its own film, with its sound: each frame that it shows is recognized by a checksum, and the restored one is shown instead (`runtime/films.cpp`). So skipping a film and saving during one work as before, and a film that is not in the file looks as it always did. In the widescreen shape the films also use the room left and right of the 4:3 picture; in the original shape only their middle shows.
+
+The films are compressed as H.264, which the processor decodes on a thread of its own. `tools/films/pack.py` makes the file from the disc and a folder of MP4 files, and says what these must be like. The films belong to the game, so the file is a separate download and not in this repository.
 
 ## Drawing
 
@@ -258,16 +266,17 @@ MinGW-w64 builds the same Windows program without leaving Linux. These steps wer
 
 The result is `build-windows/f1-launcher.exe`. Copy that one file to the Windows PC; it needs no DLL and no other file.
 
-### Link to the HD graphics
+### Links to the HD graphics and films
 
-The launcher only has the button *Download* when it is compiled with links to the files. Without them everything else works, and *Choose file* stays. Give your own links, which must start with `https://`:
+The launcher only has the button *Download* when it is compiled with links to the files, separately for each file. Without them everything else works, and *Choose file* stays. Give your own links, which must start with `https://`:
 
 ```sh
 cmake -S . -B build -DCMAKE_BUILD_TYPE=Release \
-    -DF1_HD_ITALIAN_URL=https://example.com/f1-hd.dat -DF1_HD_ENGLISH_URL=https://example.com/f1-hd-english.dat
+    -DF1_HD_ITALIAN_URL=https://example.com/f1-hd.dat -DF1_HD_ENGLISH_URL=https://example.com/f1-hd-english.dat \
+    -DF1_FILMS_URL=https://example.com/f1-film.dat
 ```
 
-or put `-C packaging/hd-links.cmake` right after `cmake` for the links of our own releases. For a new release with new graphics, upload the files first, then change the links in that file and the version in `CMakeLists.txt`. On Linux the download uses the system's libcurl, on Windows WinHTTP.
+or put `-C packaging/hd-links.cmake` right after `cmake` for the links of our own releases. For a new release with new graphics, upload the files first, then change the links in that file and the version in `CMakeLists.txt`. The films are in a release of their own with the tag `hd-movies`, which does not change. On Linux the download uses the system's libcurl, on Windows WinHTTP.
 
 ### Without the launcher
 
@@ -295,11 +304,11 @@ The code of this project is free software under the [GNU General Public License,
 
 The license does not cover:
 
-- **The game.** *F1 Manager Professional*, its program, graphics, sound and trademarks belong to their owners. Nothing here gives you rights to them, so do not share the installed game, or your ISO. The graphics in `f1-hd.dat` are made from those of the game and are not covered either.
+- **The game.** *F1 Manager Professional*, its program, graphics, sound and trademarks belong to their owners. Nothing here gives you rights to them, so do not share the installed game, or your ISO. The graphics in `f1-hd.dat` and the films in `f1-film.dat` are made from those of the game and are not covered either.
 - **Third-party code**, which keeps its own licenses, listed below.
 
 ## Third-party code
 
-See `third_party/sr/README.md` for the origin and licenses of SR and udis86, `third_party/nasm/README.md` for NASM, and `third_party/vulkan/README.md` for the Vulkan headers. The menu uses stb_truetype, the high-definition graphics use stb_image and the editor uses stb_image_write, all from [stb](https://github.com/nothings/stb) (public domain or MIT). SDL 2 (zlib license) is part of the Linux files of a release, and the AppImage starts with the [AppImage runtime](https://github.com/AppImage/type2-runtime) (MIT). The menu's font is [Barlow Condensed](https://github.com/jpt/barlow) (SIL Open Font License, in `third_party/barlow/OFL.txt`).
+See `third_party/sr/README.md` for the origin and licenses of SR and udis86, `third_party/nasm/README.md` for NASM, and `third_party/vulkan/README.md` for the Vulkan headers and `third_party/openh264/README.md` for OpenH264, which decodes the films (BSD 2-Clause). The menu uses stb_truetype, the high-definition graphics use stb_image and the editor uses stb_image_write, all from [stb](https://github.com/nothings/stb) (public domain or MIT). SDL 2 (zlib license) is part of the Linux files of a release, and the AppImage starts with the [AppImage runtime](https://github.com/AppImage/type2-runtime) (MIT). The menu's font is [Barlow Condensed](https://github.com/jpt/barlow) (SIL Open Font License, in `third_party/barlow/OFL.txt`).
 
 The letters and buttons in our `f1-hd.dat` are drawn with the fonts [Jost](https://github.com/indestructible-type/Jost), [Michroma](https://github.com/googlefonts/Michroma-font) and [Liberation Sans](https://github.com/liberationfonts/liberation-fonts) (all SIL Open Font License), and other images are enlarged with [Real-ESRGAN](https://github.com/xinntao/Real-ESRGAN) (BSD 3-Clause). None of these is part of this repository or of the programs.

@@ -4,3 +4,5 @@
 set(release https://github.com/napcos/F1-Manager-Professional-Recomp/releases/download/0.10.5)
 set(F1_HD_ITALIAN_URL ${release}/f1-hd.dat CACHE STRING "Link to f1-hd.dat for the Italian game" FORCE)
 set(F1_HD_ENGLISH_URL ${release}/f1-hd-english.dat CACHE STRING "Link to f1-hd-english.dat for the English game" FORCE)
+# The restored films have a release of their own, which stays as it is.
+set(F1_FILMS_URL https://github.com/napcos/F1-Manager-Professional-Recomp/releases/download/hd-movies/f1-film.dat CACHE STRING "Link to f1-film.dat, the restored films for both" FORCE)

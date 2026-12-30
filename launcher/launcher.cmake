@@ -2,7 +2,7 @@
 add_executable(launcher WIN32 launcher/main.cpp launcher/command_line.cpp launcher/download.cpp launcher/installation.cpp launcher/drawing.cpp launcher/editor_page.cpp runtime/canvas.cpp runtime/font.asm)
 set_target_properties(launcher PROPERTIES OUTPUT_NAME f1-launcher)
 target_compile_definitions(launcher PRIVATE F1_VERSION="${PROJECT_VERSION}"
-    F1_HD_ITALIAN_URL="${F1_HD_ITALIAN_URL}" F1_HD_ENGLISH_URL="${F1_HD_ENGLISH_URL}")
+    F1_HD_ITALIAN_URL="${F1_HD_ITALIAN_URL}" F1_HD_ENGLISH_URL="${F1_HD_ENGLISH_URL}" F1_FILMS_URL="${F1_FILMS_URL}")
 target_include_directories(launcher PRIVATE launcher runtime third_party/stb third_party/barlow)
 target_link_libraries(launcher PRIVATE installer editor)
 if(WIN32)
@@ -24,7 +24,7 @@ endif()
 # Our license and those of what the programs contain.
 set(licenses "")
 foreach(file IN ITEMS LICENSE third_party/sr/LICENSE third_party/sr/udis86-1.6/LICENSE third_party/nasm/LICENSE
-        third_party/vulkan/LICENSE third_party/barlow/OFL.txt)
+        third_party/vulkan/LICENSE third_party/openh264/LICENSE third_party/barlow/OFL.txt)
     file(READ "${PROJECT_SOURCE_DIR}/${file}" text)
     string(APPEND licenses "======== ${file} ========\n\n${text}\n\n")
     set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${PROJECT_SOURCE_DIR}/${file}")
