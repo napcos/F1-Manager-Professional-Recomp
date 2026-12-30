@@ -1,4 +1,5 @@
 #pragma once
+#include "enlarging.hpp"
 #include "scenery.hpp"
 #include "sprites.hpp"
 
@@ -8,6 +9,13 @@
 #include <memory>
 #include <string>
 #include <vector>
+
+// What the player wants of ray tracing, where the graphics card has it.
+struct RayTracing {
+    bool on = false, lights = true, mirrors = true; // light and shadows, reflections
+    int quality = 1;                                // 0 to 2
+    bool operator==(const RayTracing& o) const { return on == o.on && lights == o.lights && mirrors == o.mirrors && quality == o.quality; }
+};
 
 // Draws the window with the graphics card, through Vulkan, on a thread of its
 // own. The shaders do the work of Upscaler and Scenery::blend, at the full size
@@ -21,6 +29,7 @@ public:
         std::vector<std::string> extensions;                      // that its surfaces need
         std::function<std::uint64_t(void* instance)> new_surface; // a VkSurfaceKHR, or 0
         std::filesystem::path shaders;                            // keeps them as the driver compiled them; may be empty
+        std::filesystem::path enlargers;                          // has DLSS or FSR, see enlarger.hpp; may be empty
     };
     // Throws std::runtime_error where Vulkan cannot be used. Otherwise the
     // scenery, which may be null, is left unscaled from now on. Vulkan on the
@@ -30,6 +39,9 @@ public:
     ~Gpu();
     const std::string& name() const; // of the graphics card
     bool failed() const;             // whether it stopped working
+
+    bool can_trace() const;          // whether it has ray tracing, see rays.hpp
+    enlarging::Found enlarger() const; // whether it has DLSS or FSR
 
     // Where things go. All in pixels of the window.
     struct Layout {
@@ -41,8 +53,10 @@ public:
         // as the wings reach, "full" shows it alone.
         bool wide = false, full = false;
         int pointer_right = 0, pointer_down = 0; // how far from the game's mouse pointer to show it, on a wide view
+        RayTracing rays;
+        enlarging::Wanted enlarging;
         bool operator==(const Layout& o) const {
-            return wide == o.wide && full == o.full && pointer_right == o.pointer_right && pointer_down == o.pointer_down && window_width == o.window_width && window_height == o.window_height && left == o.left && top == o.top && width == o.width &&
+            return rays == o.rays && enlarging == o.enlarging && wide == o.wide && full == o.full && pointer_right == o.pointer_right && pointer_down == o.pointer_down && window_width == o.window_width && window_height == o.window_height && left == o.left && top == o.top && width == o.width &&
                    height == o.height && wing == o.wing && filter == o.filter;
         }
     };

@@ -37,7 +37,7 @@ struct Item {
     int place = -1;               // of a saved game, drawn with its picture
 };
 
-enum class Page { main, screen, cheats, money, save, load, quit, question };
+enum class Page { main, screen, view, cheats, money, save, load, quit, question };
 
 bool open = false, dirty = false, menu_key_down = false, quit_after_save = false;
 Page page = Page::main;
@@ -97,6 +97,12 @@ void read_settings() {
         else if (name == "forma") look.shape = static_cast<window::Shape>(std::clamp(value, 0, 2));
         else if (name == "filtro") look.filter = static_cast<window::Filter>(std::clamp(value, 0, 2));
         else if (name == "vista_3d") look.view = static_cast<window::View>(std::clamp(value, 0, 2));
+        else if (name == "ray_tracing") look.rays.on = value;
+        else if (name == "ray_tracing_luce") look.rays.lights = value;
+        else if (name == "ray_tracing_riflessi") look.rays.mirrors = value;
+        else if (name == "ray_tracing_qualita") look.rays.quality = std::clamp(value, 0, 2);
+        else if (name == "upscaling") look.enlarging.on = value;
+        else if (name == "upscaling_modo") look.enlarging.mode = std::clamp(value, 0, enlarging::modes - 1);
     }
 }
 
@@ -106,7 +112,9 @@ bool write_settings() {
     std::ofstream out(folder / "schermo.txt");
     out << "schermo_intero " << look.fullscreen << "\nlarghezza " << look.size.width << "\naltezza " << look.size.height
         << "\nforma " << static_cast<int>(look.shape) << "\nfiltro " << static_cast<int>(look.filter)
-        << "\nvista_3d " << static_cast<int>(look.view) << "\n";
+        << "\nvista_3d " << static_cast<int>(look.view) << "\nray_tracing " << look.rays.on << "\nray_tracing_luce " << look.rays.lights
+        << "\nray_tracing_riflessi " << look.rays.mirrors << "\nray_tracing_qualita " << look.rays.quality
+        << "\nupscaling " << look.enlarging.on << "\nupscaling_modo " << look.enlarging.mode << "\n";
     out.close();
     return !out.fail();
 }
@@ -170,6 +178,20 @@ void load(int place) {
     say(problem, true);
 }
 
+// The pages with settings change a copy, until "Apply".
+void start_choosing() {
+    chosen = look;
+    chosen.view = window::view(); // it also changes without this menu
+}
+
+void apply(int row) {
+    look = chosen;
+    window::change(look);
+    show_page(page, row);
+    if (write_settings()) say(tr("Impostazioni salvate", "Settings saved"));
+    else say(tr("Impossibile salvare le impostazioni", "Cannot save the settings"), true);
+}
+
 void use_amount() {
     cheats::set_money(amount);
     show_page(Page::cheats);
@@ -181,11 +203,12 @@ void go_back() {
     case Page::main: return close_menu();
     case Page::question: return items.back().choose();
     case Page::screen: return show_page(Page::main, 3);
-    case Page::cheats: return show_page(Page::main, 4);
+    case Page::view: return show_page(Page::main, 4);
+    case Page::cheats: return show_page(Page::main, 5);
     case Page::money: return show_page(Page::cheats);
     case Page::save: return quit_after_save ? show_page(Page::quit) : show_page(Page::main, 1);
     case Page::load: return show_page(Page::main, 2);
-    case Page::quit: return show_page(Page::main, 6);
+    case Page::quit: return show_page(Page::main, 7);
     }
 }
 
@@ -210,12 +233,12 @@ void show_page(Page next, int select) {
     page = next;
     items.clear();
     say("");
-    const bool tight = next == Page::screen || next == Page::main || next == Page::cheats; // six rows or more
-    const float height = tight ? 64 : 76;
+    const bool tight = next == Page::screen || next == Page::view || next == Page::main || next == Page::cheats; // six rows or more
+    const float height = next == Page::main ? 58 : next == Page::view ? 50 : tight ? 64 : 76; // eight rows there
     float y = tight ? 106 : 130;
     const auto row = [&](const std::string& label, const std::string& value, std::function<void()> choose, std::function<void(int)> turn = nullptr) {
         items.push_back({{100, y, 760, height}, label, value, std::move(choose), std::move(turn)});
-        y += height + (tight ? 12.f : 16.f);
+        y += height + (next == Page::main ? 10.f : next == Page::view ? 8.f : tight ? 12.f : 16.f);
     };
     // A row with a value: the arrow keys go both ways, a click goes on to the next.
     const auto option = [&](const std::string& label, const std::string& value, std::function<void(int)> change) {
@@ -234,9 +257,12 @@ void show_page(Page next, int select) {
         row(tr("Salva partita", "Save game"), "", [] { show_page(Page::save); });
         row(tr("Carica partita", "Load game"), "", [] { show_page(Page::load); });
         row(tr("Schermo", "Screen"), "", [] {
-            chosen = look;
-            chosen.view = window::view(); // it also changes without this menu
+            start_choosing();
             show_page(Page::screen);
+        });
+        row(tr("Vista 3D", "3D view"), "", [] {
+            start_choosing();
+            show_page(Page::view);
         });
         row(tr("Trucchi", "Cheats"), "", [] { show_page(Page::cheats); });
         // In both languages, for those who do not know the present one.
@@ -264,27 +290,74 @@ void show_page(Page next, int select) {
             option(tr("Filtro", "Filter"), names[static_cast<int>(chosen.filter)],
                    [](int step) { chosen.filter = static_cast<window::Filter>((static_cast<int>(chosen.filter) + step + 3) % 3); });
         }
-        if (window::graphics_card().empty() || chosen.filter != window::Filter::hd) {
-            row(tr("Vista 3D", "3D view"), window::graphics_card().empty() ? tr("Originale, senza Vulkan", "Original, without Vulkan") : tr("Originale, senza filtro HD", "Original, without the HD filter"), nullptr);
-        } else {
-            // Beside the screen there is only room with the scenery.
-            const bool room = window::has_scenery() && chosen.shape == window::Shape::wide;
-            const char* names[] = {tr("Originale", "Original"), room ? "Widescreen" : tr("Originale", "Original"), tr("Schermo intero", "Full screen")};
-            option(tr("Vista 3D", "3D view"), names[static_cast<int>(chosen.view)], [=](int step) {
-                do chosen.view = static_cast<window::View>((static_cast<int>(chosen.view) + step + 3) % 3);
-                while (!room && chosen.view == window::View::original); // the same as wide then
-            });
-        }
-        row(tr("Applica", "Apply"), "", [] {
-            look = chosen;
-            window::change(look);
-            show_page(Page::screen, 5);
-            if (write_settings()) say(tr("Impostazioni salvate", "Settings saved"));
-            else say(tr("Impossibile salvare le impostazioni", "Cannot save the settings"), true);
-        });
+        row(tr("Applica", "Apply"), "", [] { apply(4); });
         row(tr("Indietro", "Back"), "", go_back);
         say(window::graphics_card().empty() ? tr("Disegna il processore, senza Vulkan", "Drawn by the processor, without Vulkan") : tr("Disegna Vulkan: ", "Drawn by Vulkan: ") + window::graphics_card());
         break;
+    case Page::view: {
+        title = tr("Vista 3D della gara", "3D view of the race");
+        const bool drawn = !window::graphics_card().empty(), usable = drawn && look.filter == window::Filter::hd;
+        if (usable) {
+            // Beside the screen there is only room with the scenery.
+            const bool room = window::has_scenery() && look.shape == window::Shape::wide;
+            const char* names[] = {tr("Originale", "Original"), room ? "Widescreen" : tr("Originale", "Original"), tr("Schermo intero", "Full screen")};
+            option(tr("Dimensione", "Size"), names[static_cast<int>(chosen.view)], [=](int step) {
+                do chosen.view = static_cast<window::View>((static_cast<int>(chosen.view) + step + 3) % 3);
+                while (!room && chosen.view == window::View::original); // the same as wide then
+            });
+        } else {
+            row(tr("Dimensione", "Size"), drawn ? tr("Originale, senza filtro HD", "Original, without the HD filter") : tr("Originale, senza Vulkan", "Original, without Vulkan"), nullptr);
+        }
+        const auto on_off = [](bool on) { return on ? tr("Sì", "Yes") : "No"; };
+        const char* qualities[] = {tr("Bassa", "Low"), tr("Media", "Medium"), tr("Alta", "High")};
+        if (usable && window::can_trace_rays()) {
+            option("Ray tracing", on_off(chosen.rays.on), [](int) { chosen.rays.on = !chosen.rays.on; });
+            const auto part = [&](const std::string& label, const std::string& value, std::function<void(int)> change) {
+                if (chosen.rays.on) option(label, value, std::move(change));
+                else row(label, value, nullptr);
+            };
+            part(tr("Luci e ombre", "Light and shadows"), on_off(chosen.rays.lights), [](int) { chosen.rays.lights = !chosen.rays.lights; });
+            part(tr("Riflessi", "Reflections"), on_off(chosen.rays.mirrors), [](int) { chosen.rays.mirrors = !chosen.rays.mirrors; });
+            part(tr("Qualità ray tracing", "Ray tracing quality"), qualities[chosen.rays.quality], [](int step) { chosen.rays.quality = (chosen.rays.quality + step + 3) % 3; });
+        } else {
+            row("Ray tracing", !drawn ? tr("Non disponibile, senza Vulkan", "Not available, without Vulkan")
+                               : window::can_trace_rays() ? tr("Non disponibile, senza filtro HD", "Not available, without the HD filter")
+                                                          : tr("Non disponibile su questa scheda", "Not available on this graphics card"), nullptr);
+        }
+        {
+            const auto found = window::enlarger();
+            const auto kind = found.kind;
+            const auto state = found.state;
+            using enlarging::State;
+            const bool fsr = kind == enlarging::Kind::fsr;
+            const char* const label = tr("Upscaling AI", "AI upscaling");
+            if (usable && state == State::ready) {
+                option(label, !chosen.enlarging.on ? "No" : found.name, [](int) { chosen.enlarging.on = !chosen.enlarging.on; });
+                const char* modes[enlarging::modes] = {tr("Qualità", "Quality"), tr("Bilanciato", "Balanced"), tr("Prestazioni", "Performance"),
+                                                       tr("Ultra prestazioni", "Ultra performance"), tr("Nativa", "Native")};
+                const std::string mode = fsr ? tr("Modalità FSR", "FSR mode") : tr("Modalità DLSS", "DLSS mode");
+                if (chosen.enlarging.on) option(mode, modes[chosen.enlarging.mode], [](int step) { chosen.enlarging.mode = (chosen.enlarging.mode + step + enlarging::modes) % enlarging::modes; });
+                else row(mode, modes[chosen.enlarging.mode], nullptr);
+            } else {
+                const char* why = tr("Non disponibile su questa scheda", "Not available on this graphics card");
+                if (!drawn) why = tr("Non disponibile, senza Vulkan", "Not available, without Vulkan");
+                else if (state == State::other_system) why = tr("FSR 4 c'è solo per Windows", "FSR 4 is only for Windows");
+                else if (state == State::not_built) why = tr("DLSS manca in questa versione", "This version has no DLSS");
+                else if (state == State::not_installed) why = fsr ? tr("FSR 4 da scaricare nel launcher", "Download FSR 4 in the launcher") : tr("DLSS da scaricare nel launcher", "Download DLSS in the launcher");
+                else if (state == State::failed) why = fsr ? tr("FSR non parte con questo driver", "FSR does not start with this driver") : tr("DLSS non parte con questo driver", "DLSS does not start with this driver");
+                else if (state == State::ready) why = tr("Non disponibile, senza filtro HD", "Not available, without the HD filter");
+                row(label, why, nullptr);
+            }
+        }
+        const int apply_at = static_cast<int>(items.size());
+        row(tr("Applica", "Apply"), "", [=] { apply(apply_at); });
+        row(tr("Indietro", "Back"), "", go_back);
+        say(drawn ? tr("Disegna Vulkan: ", "Drawn by Vulkan: ") + window::graphics_card() : tr("Disegna il processore, senza Vulkan", "Drawn by the processor, without Vulkan"));
+        if (const auto found = window::enlarger(); drawn && found.state == enlarging::State::failed) say(found.why, true);
+        else if (drawn && found.dlss == enlarging::State::not_built) say(tr("FSR al posto di DLSS, che manca in questa versione del gioco.", "FSR instead of DLSS, which this version of the game lacks."));
+        else if (drawn && found.dlss == enlarging::State::not_installed) say(tr("FSR al posto di DLSS, che è da scaricare nel launcher.", "FSR instead of DLSS, which you can download in the launcher."));
+        break;
+    }
     case Page::cheats: {
         title = tr("Trucchi", "Cheats");
         const auto edit = [] {
@@ -335,7 +408,7 @@ void show_page(Page next, int select) {
             show_page(Page::save);
         });
         row(tr("Esci senza salvare", "Quit without saving"), "", [] { std::exit(0); });
-        row(tr("Annulla", "Cancel"), "", [] { show_page(Page::main, 6); });
+        row(tr("Annulla", "Cancel"), "", [] { show_page(Page::main, 7); });
         break;
     case Page::question:
         break;

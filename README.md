@@ -28,6 +28,8 @@ The converted game starts, plays its films with sound and plays a whole race wee
 | Menu with screen settings and saved games (F10) | Working, also during a race weekend and in the 3D view |
 | Launcher | Working on Linux, and on Windows under Wine |
 | 3D view in the size of the window, with high-definition textures | Working, needs Vulkan |
+| Ray tracing in the 3D view | Working, tried on a GeForce RTX 4050 under Proton; not yet on a Radeon |
+| DLSS and FSR 4 in the 3D view | FSR 3.1 works on a GeForce RTX 4050 under Proton. DLSS and FSR 4 are not confirmed yet on the cards they are for |
 | Editor for people, teams, engines, sponsors, circuits, past seasons, liveries and backgrounds | Working |
 | Music | To do. It is on audio tracks of the CD, which an ISO file cannot hold; the launcher copies them from a BIN/CUE image |
 
@@ -42,7 +44,7 @@ The converted game starts, plays its films with sound and plays a whole race wee
 
 At the end it lets the graphics driver compile the game's shaders, which are kept in `f1-data/shaders.bin`. The game renews them by itself after a change of driver or graphics card.
 
-After that it starts the game, also the next time you open it. The launcher itself has nothing of the game inside, so it can be shared.
+After that you are on its first page, as the next time you open it. The launcher stays open while you play; until the game ends it cannot install or update it. The launcher itself has nothing of the game inside, so it can be shared.
 
 ### Updates
 
@@ -54,6 +56,17 @@ Each run of the *Native x64* workflow on GitHub keeps a launcher for Linux and o
 
 The launcher, its editor and the game's F10 menu speak Italian and English: Italian on an Italian system, otherwise English. The button at the top right of the launcher changes that, also for the installed game. The game itself keeps the language of its disc.
 
+### DLSS and FSR 4
+
+The page *DLSS and FSR 4* gets the makers' libraries for enlarging pictures with AI, if you want them. The game uses them for the 3D view: switch them on under **F10 > 3D view > AI upscaling**, after a restart of the game if it was running.
+
+- **DLSS 4.5**, for NVIDIA GeForce RTX cards: on Windows and Linux, about 59 MB, from [NVIDIA/DLSS](https://github.com/NVIDIA/DLSS).
+- **FSR 4**, for AMD cards (FP8 on the RX 9000, INT8 on the RX 7000 and 6000), with FSR 3.1 for all other cards that have ray tracing: only on Windows, about 36 MB, from AMD's [FidelityFX SDK](https://github.com/GPUOpen-LibrariesAndSDKs/FidelityFX-SDK). AMD has no version for Linux.
+
+The game only has DLSS when it was [built with it](#dlss), as the launchers of a release and of GitHub's checks are. Without it, or without its file, NVIDIA's cards use FSR on Windows.
+
+The files come directly from the makers, in a fixed version whose checksum the launcher knows, and go to `upscaling` in the game's folder with their license, which you accept by downloading them. *Remove* deletes them again. They are not part of this repository, of the launcher or of the releases.
+
 ### RecompLauncher and other launchers
 
 `recomplauncher.json` tells [RecompLauncher](https://github.com/elripalda/RecompLauncher) how to set up the game: the player chooses the CD image, and *Play* starts the game without our launcher's window. Everything stays in the folder that RecompLauncher gives. Our editor is still in our launcher, which RecompLauncher opens with *Skip Easy Setup*.
@@ -62,11 +75,11 @@ It uses these options of `f1-launcher`, which any script can use too:
 
 ```sh
 f1-launcher --prepare --folder=FOLDER --game=DISC [--backgrounds=f1-hd.dat | --download-backgrounds] \
-    [--films=f1-film.dat | --download-films]
+    [--films=f1-film.dat | --download-films] [--download-dlss] [--download-fsr]
 f1-launcher --play --folder=FOLDER [options of the game]
 ```
 
-`--prepare` installs without a window and prints its progress. Without `--game` it makes the game again from the installed one, which has the disc inside, for example after an update. When nothing changed it does nothing. `--download-backgrounds` gets the HD graphics like the button *Download*, `--download-films` the HD films; in RecompLauncher they are ticks that start off. `--play` ends with code 20 when there is no game in the folder.
+`--prepare` installs without a window and prints its progress. Without `--game` it makes the game again from the installed one, which has the disc inside, for example after an update. When nothing changed it does nothing. `--download-backgrounds` gets the HD graphics like the button *Download*, `--download-films` the HD films, `--download-dlss` and `--download-fsr` the [libraries](#dlss-and-fsr-4) (the second only on Windows); in RecompLauncher they are ticks that start off. `--play` ends with code 20 when there is no game in the folder.
 
 When a release is published on GitHub, the workflow *Release files* builds a zip for Windows and an AppImage for Linux with `packaging/package.sh` and attaches them. Both have `recomplauncher.json` inside, which RecompLauncher needs, so do not replace them with files packed by hand.
 
@@ -77,7 +90,13 @@ Press **F10** at any time. The game stands still while the menu is open.
 - **Save game / Load game**: six places, in any screen of the game. These are separate from the game's own saves, which still work.
 - **Screen**: window or full screen, size of the window, and the shape of the picture: widescreen (see below), the original 4:3, or stretched to fill the window. The game itself still draws 640x480.
 - **Filter**, in the same place: how that picture is enlarged. *HD* removes the dots of the 256-colour palette and keeps edges sharp. *Soft* only blends pixels, *None* shows them as squares.
-- **3D view**, in the same place: *Widescreen*, *Original* (as wide as in the original game) or *Full screen* (see below).
+- **3D view**: its size, *Widescreen*, *Original* (as wide as in the original game) or *Full screen* (see below), and ray tracing, which is off at first:
+  - *Ray tracing*: only for graphics cards with hardware for it, such as GeForce RTX, Radeon RX 6000 and Intel Arc or newer ones. On others it cannot be chosen.
+  - *Light and shadows*: the sun, shadows of everything around the track, and darkness in corners and under cars. Clouds make it weaker, rain takes the sun away.
+  - *Reflections*: on cars, windows, water, and on the track when it rains.
+  - *Ray tracing quality*: how many rays there are. *Low* is the fastest.
+  - *AI upscaling*: DLSS on GeForce RTX cards, FSR 4 on Radeon RX 6000 and newer ones, FSR 3.1 on others, once the [launcher](#dlss-and-fsr-4) has downloaded it. The graphics card draws the view with fewer pixels, and the library makes the large picture, with a neural network in DLSS and FSR 4. If the driver refuses it, the page says why. It works with and without ray tracing.
+  - *DLSS mode* or *FSR mode*: how much smaller the view is drawn, across and down: *Quality* 1.5 times, *Balanced* 1.7, *Performance* 2, *Ultra performance* 3. *Native* draws all pixels and only smooths them, which is the best picture and the slowest.
 - **Cheats**: cheats, for the team of the player whose turn it is.
   - *Money*: type the exact amount of money you want, up to 999,999,999. The difference is booked under *Banca* in the balance sheet, which only lists what came in and went out during the season.
   - *Instant development*, *Instant production*: new designs and ordered parts are ready at once. An open list of orders shows it only when it is opened again.
@@ -104,7 +123,7 @@ Keys: **left** and **right** change the car, **F11**, **Esc** or the right mouse
 
 ## Editor
 
-*Editor* on the launcher's first page changes the installed game, further than the game's own editor does:
+*Editor* on the launcher's first page changes the installed game, further than the game's own editor does. It has taken the place of that one: *Editor* in the game's start menu closes the game and opens it (`runtime/new_editor.cpp`). Only a game that finds no launcher, for example after you deleted it, still has the old one.
 
 | Page | What |
 |---|---|
@@ -133,6 +152,10 @@ With a file `f1-hd.dat` next to the program, the backgrounds appear in high defi
 The same file can hold letters, buttons and other small images four times as large as the game's. The program keeps a list of what the game draws and where (`runtime/draw.cpp`), and shows the large image for as long as the small one is still in the game's picture (`runtime/sprites.cpp`). Without `f1-hd.dat`, only the photos, logos and liveries of the editor are large.
 
 Textures of the cars, the circuits and the sky are there too. The runtime notes what the game's 3D drivers draw (`runtime/scene.asm`, `runtime/scene.cpp`), and the graphics card draws the same view again in the size of the window, with smooth edges. That also works without the file, with the game's own textures. The processor cannot do it: without Vulkan the 3D view looks as before. The game leaves out everything beyond a short distance; the runtime makes it draw the whole circuit. For the wide view it also widens the game's camera (`scene::widen`, called from `corrections.sci` when the game chooses a camera). `runtime/track.cpp` has the full screen view: its bar presses the game's own buttons.
+
+Rays need more than the picture: what the camera does not see also throws shadows and is mirrored. The game keeps the whole circuit with its cars in memory, as a tree of things with their models. `runtime/world.cpp` reads that for each picture, and `runtime/rays.cpp` gives it to the graphics card (Vulkan's acceleration structures and ray queries). The card draws the view as before; the shaders `trace.comp`, `light.comp`, `smooth_light.comp` and `compose.comp` then find the light and the reflections for each of its pixels.
+
+DLSS and FSR (`runtime/enlarger.cpp`, `runtime/enlarger_dlss.cpp`) make the large picture out of several small ones, each drawn a part of a pixel off its place. They need to know how far away each pixel is and where it was in the picture before. Rays find that out too, in `trace.comp`, also while ray tracing is off in the menu; so only cards with ray tracing can do it, which all those with DLSS or FSR 4 have. When the view stands still it is drawn again some more times, until it is sharp. When a library fails, the view goes back to its full size.
 
 The file holds graphics made from those of the game, so it is not in this repository; the releases have it as a separate download. `tools/hd/pack.py` makes it from a folder of pictures and describes that folder; `tools/hd/pack_sprites.py` then adds the small images and the textures in the same way. A file made for one language also works with the other, but leaves faint traces of the other texts in some panels.
 
@@ -286,6 +309,16 @@ or put `-C packaging/hd-links.cmake` right after `cmake` for the links of our ow
 
 *Check for updates* works in launchers compiled with `F1_RELEASES_URL`, the address of the list of releases in GitHub's API, which that file has as well. It takes the highest version among releases that have a tag made of numbers, such as `0.10.6`, are no prerelease, and have a file whose name ends with `-Linux-x64.AppImage` or `-Windows-x64.zip`. The HD graphics come from the newest release up to the launcher's own version that has `f1-hd.dat` or `f1-hd-english.dat`; the links are for when GitHub's list cannot be read. So upload changed files to the release before you publish it. What it shows of a release's text is the section under a heading such as *Novità* or *What's new*; an English part comes after a heading *English*. On Linux the download uses the system's libcurl, on Windows WinHTTP.
 
+### DLSS
+
+The game has DLSS only when it is built with `-DF1_DLSS=ON`:
+
+```sh
+cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DF1_DLSS=ON
+```
+
+This downloads the interface of the [NVIDIA DLSS SDK](https://github.com/NVIDIA/DLSS), about 200 KB on Linux and 4 MB on Windows, and by using the option you accept [NVIDIA's license](https://github.com/NVIDIA/DLSS/blob/v310.9.16/LICENSE.txt) for it. It works on Linux and with Visual Studio on Windows. MinGW cannot link NVIDIA's library, so a Windows program built from Linux has no DLSS. FSR needs no option.
+
 ### Without the launcher
 
 For development, `-DF1_ISO=/path/to/F1_PRO.iso` (or a CUE file) also makes the finished game, `f1`, in the build directory each time.
@@ -308,15 +341,16 @@ The tests convert and run a tiny DOS program and read a tiny CD, both made for t
 
 Copyright (C) 2026 Napcos
 
-The code of this project is free software under the [GNU General Public License, version 3](LICENSE). It comes without any warranty. If you distribute a changed version, you must publish its source under the same license.
+The code of this project is free software under the [GNU General Public License, version 3](LICENSE). It comes without any warranty. If you distribute a changed version, you must publish its source under the same license. An [additional permission](LICENSE-EXCEPTION.md) allows to combine it with the NVIDIA DLSS SDK.
 
 The license does not cover:
 
 - **The game.** *F1 Manager Professional*, its program, graphics, sound and trademarks belong to their owners. Nothing here gives you rights to them, so do not share the installed game, or your ISO. The graphics in `f1-hd.dat` and the films in `f1-film.dat` are made from those of the game and are not covered either.
+- **DLSS and FSR 4**, which the launcher can download. They belong to NVIDIA and AMD and have their own licenses. NVIDIA, GeForce RTX and DLSS are trademarks of NVIDIA Corporation in the U.S. and other countries; AMD, Radeon and FidelityFX are trademarks of Advanced Micro Devices, Inc.
 - **Third-party code**, which keeps its own licenses, listed below.
 
 ## Third-party code
 
-See `third_party/sr/README.md` for the origin and licenses of SR and udis86, `third_party/nasm/README.md` for NASM, and `third_party/vulkan/README.md` for the Vulkan headers and `third_party/openh264/README.md` for OpenH264, which decodes the films (BSD 2-Clause). The menu uses stb_truetype, the high-definition graphics use stb_image and the editor uses stb_image_write, all from [stb](https://github.com/nothings/stb) (public domain or MIT). SDL 2 (zlib license) is part of the Linux files of a release, and the AppImage starts with the [AppImage runtime](https://github.com/AppImage/type2-runtime) (MIT). The menu's font is [Barlow Condensed](https://github.com/jpt/barlow) (SIL Open Font License, in `third_party/barlow/OFL.txt`).
+See `third_party/sr/README.md` for the origin and licenses of SR and udis86, `third_party/nasm/README.md` for NASM, `third_party/vulkan/README.md` for the Vulkan headers, `third_party/fidelityfx/README.md` for those of AMD's FidelityFX SDK (MIT), `third_party/openh264/README.md` for OpenH264, which decodes the films (BSD 2-Clause), and `third_party/dlss/README.md` for NVIDIA DLSS and the software in it. The menu uses stb_truetype, the high-definition graphics use stb_image and the editor uses stb_image_write, all from [stb](https://github.com/nothings/stb) (public domain or MIT). SDL 2 (zlib license) is part of the Linux files of a release, and the AppImage starts with the [AppImage runtime](https://github.com/AppImage/type2-runtime) (MIT). The menu's font is [Barlow Condensed](https://github.com/jpt/barlow) (SIL Open Font License, in `third_party/barlow/OFL.txt`).
 
 The letters and buttons in our `f1-hd.dat` are drawn with the fonts [Jost](https://github.com/indestructible-type/Jost), [Michroma](https://github.com/googlefonts/Michroma-font) and [Liberation Sans](https://github.com/liberationfonts/liberation-fonts) (all SIL Open Font License), and other images are enlarged with [Real-ESRGAN](https://github.com/xinntao/Real-ESRGAN) (BSD 3-Clause). None of these is part of this repository or of the programs.

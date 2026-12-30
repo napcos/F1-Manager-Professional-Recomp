@@ -1,4 +1,5 @@
 #include "desktop.hpp"
+#include "recomp/launcher_link.hpp"
 
 #include <algorithm>
 #include <stdexcept>
@@ -14,6 +15,7 @@
 namespace fs = std::filesystem;
 namespace {
 HWND window = nullptr;
+HANDLE game = nullptr;
 desktop::Listener* listener = nullptr;
 std::vector<std::uint32_t> picture;
 int picture_width = 0, picture_height = 0;
@@ -226,6 +228,26 @@ std::wstring quoted(const std::vector<std::string>& arguments) {
     for (const auto& argument : arguments) line += quoted(fs::u8path(argument).wstring());
     return line;
 }
+}
+
+void desktop::come_forward() {
+    if (IsIconic(window)) ShowWindow(window, SW_RESTORE);
+    SetForegroundWindow(window);
+}
+
+bool desktop::start_game(const fs::path& program, const fs::path& log) {
+    SetEnvironmentVariableW(fs::path(recomp::launcher_link::variable).c_str(), std::to_wstring(GetCurrentProcessId()).c_str());
+    game = start(program, {}, log);
+    return game != nullptr;
+}
+bool desktop::game_runs() { return game != nullptr; }
+std::optional<int> desktop::game_ended() {
+    if (!game || WaitForSingleObject(game, 0) != WAIT_OBJECT_0) return {};
+    DWORD code = 1;
+    GetExitCodeProcess(game, &code);
+    CloseHandle(game);
+    game = nullptr;
+    return static_cast<int>(code);
 }
 
 bool desktop::start_program(const fs::path& program, const fs::path& log, const std::vector<std::string>& arguments) {

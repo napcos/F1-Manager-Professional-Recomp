@@ -8,10 +8,14 @@
 #include <string>
 #include <vector>
 
-// Gets the high-definition graphics and films from the links that this launcher
+// Gets files from the internet: above all the high-definition graphics and films, from the links that this launcher
 // was compiled with (F1_HD_ITALIAN_URL, F1_HD_ENGLISH_URL and F1_FILMS_URL in
 // CMake). Only when the player asks for it.
 namespace download {
+// Hands over what is at an https address, piece by piece. Throws a message for
+// the user, or tools::Cancelled.
+void file(const std::string& url, const std::function<void(const char*, std::size_t)>& sink, const std::atomic<bool>& cancel);
+
 const char* link(Edition edition); // empty when it was compiled without
 const char* films_link();            // the same for both editions
 

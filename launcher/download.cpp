@@ -35,9 +35,12 @@ constexpr char agent[] = "f1-launcher";
 std::runtime_error no_connection(const std::string& why) {
     return std::runtime_error(tr("Non riesco a scaricare il file. Controlla la connessione e riprova.\n", "Cannot download the file. Check your connection and try again.\n") + why);
 }
-std::runtime_error refused(long status) {
-    if (status == 404) return std::runtime_error(tr("Il file non è più a questo indirizzo. Scaricalo dalla pagina delle release e usa \"Scegli file\".", "The file is no longer at this address. Get it from the page of the releases and use \"Choose file\"."));
-    return no_connection("HTTP " + std::to_string(status));
+struct Missing : std::runtime_error {
+    using std::runtime_error::runtime_error;
+};
+[[noreturn]] void refused(long status) {
+    if (status == 404) throw Missing(tr("Il file non è più a questo indirizzo.", "The file is no longer at this address."));
+    throw no_connection("HTTP " + std::to_string(status));
 }
 
 // Gets the size first and says whether the rest is wanted.
@@ -78,7 +81,7 @@ bool get(const std::string& url, const Begin& begin, const Sink& sink, const std
     need(WinHttpReceiveResponse(request, nullptr));
     DWORD status = 0, size = sizeof status;
     need(WinHttpQueryHeaders(request, WINHTTP_QUERY_STATUS_CODE | WINHTTP_QUERY_FLAG_NUMBER, WINHTTP_HEADER_NAME_BY_INDEX, &status, &size, WINHTTP_NO_HEADER_INDEX));
-    if (status != 200) throw refused(static_cast<long>(status));
+    if (status != 200) refused(static_cast<long>(status));
     wchar_t length[32] = {};
     size = sizeof length - sizeof *length;
     // Missing for an answer that is made on the spot.
@@ -185,12 +188,16 @@ bool get(const std::string& url, const Begin& begin, const Sink& sink, const std
     if (cancel) throw tools::Cancelled();
     long status = 0;
     curl.easy_getinfo(handle.get(), response_code, &status);
-    if (status >= 400) throw refused(status);
+    if (status >= 400) refused(status);
     if (result) throw no_connection(curl.easy_strerror(result));
     return true;
 }
 #endif
 
+}
+
+void download::file(const std::string& url, const Sink& sink, const std::atomic<bool>& cancel) {
+    get(url, [](std::uint64_t) { return true; }, sink, cancel);
 }
 
 std::vector<std::uint8_t> download::whole(const std::string& url, std::size_t limit, const std::function<void(std::uint64_t, std::uint64_t)>& report, const std::atomic<bool>& cancel) {
@@ -243,7 +250,7 @@ void fetch(const Wanted& wanted, const fs::path& folder, const std::function<voi
     std::string start;
     std::uint64_t done = 0, all = 0;
     recomp::Sha256 sum;
-    const bool complete = get(wanted.link, [&](std::uint64_t size) {
+    const auto begin = [&](std::uint64_t size) {
         all = size;
         if (size <= format.size()) throw std::runtime_error(wanted.wrong);
         if (const auto present = fs::file_size(to, error); !error && present == size && (wanted.sha256.empty() ? !wanted.renew : sha256(to, cancel) == wanted.sha256)) return false;
@@ -253,7 +260,8 @@ void fetch(const Wanted& wanted, const fs::path& folder, const std::function<voi
                                      std::to_string(space.available / 1000000));
         file = std::make_unique<NewFile>(to);
         return true;
-    }, [&](const char* data, std::size_t size) {
+    };
+    const auto write = [&](const char* data, std::size_t size) {
         if (start.size() < format.size()) {
             start.append(data, std::min(size, format.size() - start.size()));
             if (start != format.substr(0, start.size())) throw std::runtime_error(wanted.wrong);
@@ -261,7 +269,13 @@ void fetch(const Wanted& wanted, const fs::path& folder, const std::function<voi
         file->write(data, size);
         sum.add(data, size);
         report(done += size, all);
-    }, cancel);
+    };
+    bool complete = false;
+    try {
+        complete = get(wanted.link, begin, write, cancel);
+    } catch (const Missing&) {
+        throw std::runtime_error(tr("Il file non è più a questo indirizzo. Scaricalo dalla pagina delle release e usa \"Scegli file\".", "The file is no longer at this address. Get it from the page of the releases and use \"Choose file\"."));
+    }
     if (!complete) return; // it was there
     if (done != all || (!wanted.sha256.empty() && sum.finish() != wanted.sha256)) throw std::runtime_error(wanted.wrong);
     file->finish();
@@ -274,7 +288,7 @@ void download::backgrounds(Edition edition, const fs::path& folder, const std::f
     if (*F1_RELEASES_URL) {
         try {
             const auto list = whole(F1_RELEASES_URL "?per_page=30", 16u << 20, [](std::uint64_t, std::uint64_t) {}, cancel);
-            if (const auto found = release::with_file({list.begin(), list.end()}, F1_VERSION, edition == Edition::italian ? "f1-hd.dat" : "f1-hd-english.dat")) from = found->url, sum = found->sha256;
+            if (const auto found = release::with_file({list.begin(), list.end()}, F1_NUMBER, edition == Edition::italian ? "f1-hd.dat" : "f1-hd-english.dat")) from = found->url, sum = found->sha256;
         } catch (const tools::Cancelled&) {
             throw;
         } catch (const std::exception&) {

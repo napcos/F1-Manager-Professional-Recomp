@@ -8,6 +8,7 @@
 #include "interrupts.hpp"
 #include "memory.hpp"
 #include "menu.hpp"
+#include "new_editor.hpp"
 #include "scene.hpp"
 #include "seasons.hpp"
 #include "snapshot.hpp"
@@ -97,6 +98,7 @@ int main(int argc, char** argv) {
     // Saved games and other files the game writes go next to the program.
     const auto data = program.parent_path() / "f1-data";
     window::keep_shaders(data / "shaders.bin");
+    window::use_enlargers(std::filesystem::absolute(program).parent_path() / "upscaling");
     // For the launcher, after it installed the game.
     if (only_shaders) return window::prepare_shaders() ? 0 : 3;
     try {
@@ -114,6 +116,7 @@ int main(int argc, char** argv) {
         video::start(screenshot, trace);
         menu::start(data / "menu", wanted);
         dos::start(files, trace);
+        new_editor::start(program, data);
         seasons::start(files);
         sound::start(files, recording);
         input::start();

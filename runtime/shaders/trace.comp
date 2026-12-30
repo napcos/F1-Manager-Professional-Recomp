@@ -1,0 +1,90 @@
+#version 460
+// What each pixel of the 3D view shows, and what that mirrors.
+#extension GL_GOOGLE_include_directive : require
+#include "rays.glsl"
+layout(local_size_x = 8, local_size_y = 8) in;
+
+float smooth_noise(vec2 p) {
+    const vec2 cell = floor(p), f = p - cell, s = f * f * (3 - 2 * f);
+    const vec4 at = vec4(cell, cell + 1);
+    const vec4 h = fract(sin(vec4(dot(at.xy, vec2(127.1, 311.7)), dot(at.zy, vec2(127.1, 311.7)), dot(at.xw, vec2(127.1, 311.7)), dot(at.zw, vec2(127.1, 311.7)))) * 43758.5453);
+    return mix(mix(h.x, h.y, s.x), mix(h.z, h.w, s.x), s.y);
+}
+
+// For an enlarger: how far away it is, and where it was in the last picture.
+void write_moves(ivec2 pixel, vec2 size, float far, vec3 before) {
+    if (moves == 0) return;
+    const vec2 place = (vec2(pixel) + 0.5) / size - jitter;
+    vec2 moved = sky_moved;
+    if (far > 0) {
+        const vec3 way = before - vec3(camera_before[0].w, camera_before[1].w, camera_before[2].w);
+        const vec3 seen_by = way.x * camera_before[0].xyz + way.y * camera_before[1].xyz + way.z * camera_before[2].xyz;
+        moved = vec2(0);
+        if (seen_by.z < -0.01) moved = vec2(0.5) + vec2(0.5, -0.5) * seen_by.xy / (-seen_by.z * lens_before) - place;
+    }
+    imageStore(depth, pixel, vec4(far > 0 ? min(0.05 / far, 1) : 0));
+    imageStore(motion, pixel, vec4(moved * size, 0, 0));
+}
+
+void main() {
+    const ivec2 pixel = ivec2(gl_GlobalInvocationID.xy), size = imageSize(seen);
+    if (any(greaterThanEqual(pixel, size))) return;
+    const vec3 way = through((vec2(pixel) + 0.5) / vec2(size));
+    const float stretch = length(way);
+    const vec3 direction = way / stretch;
+    const Hit hit = trace(eye(), 0.05, direction, 0);
+    if (hit.kind == nothing) {
+        imageStore(seen, pixel, vec4(0));
+        imageStore(mirrored, pixel, vec4(0));
+        write_moves(pixel, vec2(size), 0, vec3(0));
+        return;
+    }
+    imageStore(seen, pixel, vec4(pack(hit.normal), hit.far / stretch, float(hit.kind)));
+    write_moves(pixel, vec2(size), hit.far / stretch, hit.before);
+
+    float least = 0; // how much it mirrors when seen from straight above
+    if (hit.kind == car) {
+        // Black is mostly tyres.
+        const float bright = max(hit.colour.r, max(hit.colour.g, hit.colour.b));
+        least = 0.10 * smoothstep(0.08, 0.3, bright) + 0.01;
+    }
+    else if (hit.kind == water) least = 0.06;
+    else if (hit.kind == glass) least = 0.16;
+    else if (hit.kind == road) least = 0.05 * wet;
+    vec4 result = vec4(0);
+    if (mirrors != 0 && least > 0) {
+        const vec3 place = eye() + direction * hit.far;
+        const float lift = 0.002 + hit.far * 0.0002;
+        const int rays = hit.kind == road ? mirror_rays : 1;
+        float share = 1;
+        for (int i = 0; i < rays; ++i) {
+            vec3 normal = hit.normal;
+            if (hit.kind == water) {
+                const float calm = 1 / (1 + hit.far * 0.02);
+                const vec2 p = place.xz;
+                normal = normalize(normal + 0.05 * calm * vec3(sin(p.x * 1.7 + p.y * 0.6 + time * 1.3) + sin(p.x * 3.9 - p.y * 2.3 - time * 2.1), 0,
+                                                               sin(p.y * 1.9 - p.x * 0.8 + time * 1.1) + sin(p.y * 4.3 + p.x * 1.9 + time * 1.9)));
+            } else if (hit.kind == road) {
+                const vec2 random = spread_numbers(pixel, i, 2) - 0.5;
+                normal = normalize(normal + vec3(random.x, 0, random.y) * 0.045);
+                share = mix(0.35, 1, smoothstep(0.35, 0.7, smooth_noise(place.xz * 0.35))); // puddles
+            }
+            vec3 back = reflect(direction, normal);
+            if (dot(back, hit.normal) < 0.01) back = normalize(back + hit.normal * (0.01 - dot(back, hit.normal)));
+            const Hit other = trace(place + hit.normal * lift, 0, back, hit.far * spread_of(1));
+            vec3 colour;
+            if (other.kind == nothing) {
+                colour = sky_colour(back);
+                if (hit.kind != road) colour += vec3(1, 0.95, 0.85) * sun_light * (3 * pow(max(dot(back, sun), 0), 350) + 0.35 * pow(max(dot(back, sun), 0), 24));
+            } else {
+                const vec3 there = place + back * other.far + other.normal * (0.01 + other.far * 0.0005);
+                const float in_sun = sun_light > 0 && lights != 0 ? (blocked(there, other.kind == plant ? 1.5 : 0, sun, farthest, 0.05) ? 0.0 : 1.0) : 1.0;
+                colour = other.colour * (lights != 0 ? lit(other.kind, other.normal, in_sun, 0.9) : vec3(1));
+            }
+            result += vec4(colour, least + (1 - least) * pow(1 - max(dot(-direction, normal), 0), 5) * (hit.kind == road ? wet * 0.8 : hit.kind == car ? 0.7 : 0.9));
+        }
+        result /= float(rays);
+        result.a *= share;
+    }
+    imageStore(mirrored, pixel, result);
+}

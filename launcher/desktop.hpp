@@ -3,6 +3,7 @@
 
 #include <cstdint>
 #include <filesystem>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -33,6 +34,7 @@ Size size();
 // Top-down rows of 0xffRRGGBB, as large as the window.
 void show(const std::uint32_t* pixels, int width, int height);
 void handle_events(int wait_ms);
+void come_forward(); // the window, before those of other programs
 
 // The system's own dialogs.
 enum class Answer { chosen, cancelled, unavailable };
@@ -52,6 +54,10 @@ void show_folder(const std::filesystem::path& folder);
 // Starts a program in its folder, with its messages in a file, if any. Returns after
 // a moment: true when it still runs or ended well.
 bool start_program(const std::filesystem::path& program, const std::filesystem::path& log, const std::vector<std::string>& arguments = {});
+// The same for the game, which this process then follows. Only one at a time.
+bool start_game(const std::filesystem::path& program, const std::filesystem::path& log);
+bool game_runs();
+std::optional<int> game_ended(); // once, with its exit code
 // The same with arguments in UTF-8, for as long as the program runs. Returns
 // its exit code. On Linux it takes the place of this process.
 int run_program(const std::filesystem::path& program, const std::vector<std::string>& arguments, const std::filesystem::path& log);

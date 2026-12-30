@@ -1,4 +1,6 @@
 #pragma once
+#include "gpu.hpp"
+
 #include <chrono>
 #include <cstdint>
 #include <filesystem>
@@ -27,6 +29,8 @@ struct Look {
     Shape shape = Shape::wide;
     Filter filter = Filter::hd;
     View view = View::wide; // the 3D view of the track, which needs Vulkan
+    RayTracing rays;        // for that view
+    enlarging::Wanted enlarging; // the same
 };
 
 // High-definition backgrounds, see scenery.hpp. Without the file, or when it
@@ -39,6 +43,9 @@ bool has_scenery();
 enum class Vulkan { on, off, slow };
 void use_vulkan(Vulkan wanted); // before open
 std::string graphics_card();    // that draws, or empty
+bool can_trace_rays();          // whether it has ray tracing
+enlarging::Found enlarger();    // whether it has DLSS or FSR
+void use_enlargers(const std::filesystem::path& folder); // where they are; before open
 // Where Vulkan keeps the shaders compiled for this graphics card.
 void keep_shaders(const std::filesystem::path& file); // before open
 // Only compiles them, with a window that stays hidden. False without Vulkan.

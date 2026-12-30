@@ -1,4 +1,5 @@
 #include "desktop.hpp"
+#include "recomp/launcher_link.hpp"
 
 #include <SDL.h>
 
@@ -17,6 +18,7 @@ namespace {
 SDL_Window* window = nullptr;
 SDL_Renderer* renderer = nullptr;
 SDL_Texture* texture = nullptr;
+pid_t game = 0;
 desktop::Size texture_size{};
 desktop::Listener* listener = nullptr;
 
@@ -250,6 +252,26 @@ int desktop::run_program(const fs::path& program, const std::vector<std::string>
     if (out >= 0) dup2(out, 1), dup2(out, 2);
     if (chdir(program.parent_path().c_str()) == 0) execv(program.c_str(), pointers(words).data());
     throw std::runtime_error("Cannot start " + program.string());
+}
+
+void desktop::come_forward() {
+    if (SDL_GetWindowFlags(window) & SDL_WINDOW_MINIMIZED) SDL_RestoreWindow(window);
+    SDL_RaiseWindow(window);
+}
+
+bool desktop::start_game(const fs::path& program, const fs::path& log) {
+    setenv(recomp::launcher_link::variable, std::to_string(getpid()).c_str(), 1);
+    const pid_t child = start({program}, program.parent_path(), log);
+    if (child < 0) return false;
+    game = child;
+    return true;
+}
+bool desktop::game_runs() { return game > 0; }
+std::optional<int> desktop::game_ended() {
+    int status = 0;
+    if (game <= 0 || waitpid(game, &status, WNOHANG) != game) return {};
+    game = 0;
+    return WIFEXITED(status) ? WEXITSTATUS(status) : 128;
 }
 
 bool desktop::start_program(const fs::path& program, const fs::path& log, const std::vector<std::string>& arguments) {

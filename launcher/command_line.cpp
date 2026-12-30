@@ -4,11 +4,14 @@
 #include "download.hpp"
 #include "edition.hpp"
 #include "installation.hpp"
+#include "upscalers.hpp"
 #include "recomp/language.hpp"
 
 #include <algorithm>
 #include <cstdio>
 #include <exception>
+#include <cstring>
+#include <functional>
 #include <string>
 #include <vector>
 
@@ -23,9 +26,8 @@
 
 namespace fs = std::filesystem;
 using recomp::tr;
-namespace {
-// In UTF-8, which main does not get on Windows.
-std::vector<std::string> arguments(int argc, char** argv) {
+
+std::vector<std::string> command_line::arguments(int argc, char** argv) {
 #ifdef _WIN32
     std::vector<std::string> found;
     int count = 0;
@@ -38,6 +40,7 @@ std::vector<std::string> arguments(int argc, char** argv) {
     return {argv + 1, argv + argc};
 }
 
+namespace {
 void say(const std::string& line) {
     std::printf("%s\n", line.c_str());
     std::fflush(stdout);
@@ -90,15 +93,40 @@ void get(bool films, const fs::path& folder, int from, int to) {
     }
 }
 
-int prepare(const fs::path& folder, fs::path disc, const fs::path& backgrounds, const fs::path& films, bool get_backgrounds, bool get_films) {
+// DLSS or FSR 4, the same way. The game is ready without them, so that a
+// failure is only told.
+void get(const upscalers::Upscaler& upscaler, const fs::path& folder, int from, int to) {
+    if (upscalers::installed(upscaler, folder)) return;
+    const std::atomic<bool> cancel{false};
+    int shown = -1;
+    try {
+        upscalers::install(upscaler, folder, [&](std::uint64_t done, std::uint64_t all) {
+            const int part = from + (all ? static_cast<int>(done * static_cast<std::uint64_t>(to - from) / all) : 0);
+            if (part == shown) return;
+            shown = part;
+            char number[16];
+            std::snprintf(number, sizeof number, "%d.%02d", part / 100, part % 100);
+            say(std::string("progress ") + number + " " + tr("Scarico ", "Downloading ") + upscaler.name);
+        }, cancel);
+    } catch (const std::exception& e) {
+        say(std::string(upscaler.name) + ": " + e.what());
+    }
+}
+
+struct Downloads {
+    bool backgrounds, films;
+    std::vector<const upscalers::Upscaler*> upscalers;
+};
+int prepare(const fs::path& folder, fs::path disc, const fs::path& backgrounds, const fs::path& films, const Downloads& wanted) {
     // A file that the player chose comes first.
-    get_backgrounds = get_backgrounds && backgrounds.empty();
-    get_films = get_films && films.empty();
+    std::vector<std::function<void(int, int)>> all_downloads;
+    if (wanted.backgrounds && backgrounds.empty()) all_downloads.push_back([&](int from, int to) { get(false, folder, from, to); });
+    if (wanted.films && films.empty()) all_downloads.push_back([&](int from, int to) { get(true, folder, from, to); });
+    for (const auto* upscaler : wanted.upscalers) all_downloads.push_back([&folder, upscaler](int from, int to) { get(*upscaler, folder, from, to); });
     // Each download gets as much of the progress as the game, when that is made.
     const auto downloads = [&](int from) {
-        const int middle = get_backgrounds && get_films ? (from + 100) / 2 : get_backgrounds ? 100 : from;
-        if (get_backgrounds) get(false, folder, from, middle);
-        if (get_films) get(true, folder, middle, 100);
+        const int count = static_cast<int>(all_downloads.size());
+        for (int i = 0; i < count; ++i) all_downloads[static_cast<std::size_t>(i)](from + (100 - from) * i / count, from + (100 - from) * (i + 1) / count);
     };
     if (install::is_current(folder, disc, backgrounds, films)) {
         downloads(0);
@@ -146,7 +174,7 @@ int prepare(const fs::path& folder, fs::path disc, const fs::path& backgrounds, 
     for (const auto& step : steps) all += step.share;
     std::string shown;
     const std::atomic<bool> cancel{false};
-    const int part = 100 / (1 + get_backgrounds + get_films);
+    const int part = 100 / (1 + static_cast<int>(all_downloads.size()));
     installation::run(disc, backgrounds, films, folder, [&](install::Progress progress) {
         const auto now = static_cast<std::size_t>(progress.step);
         float before = 0;
@@ -182,10 +210,13 @@ bool command_line::run(int argc, char** argv, int& code) {
         if (folder.empty()) throw std::runtime_error("--folder=<folder> is missing");
         folder = fs::absolute(folder);
         if (preparing) {
-            const bool get_backgrounds = has("--download-backgrounds"), get_films = has("--download-films");
+            Downloads downloads{has("--download-backgrounds"), has("--download-films"), {}};
+            const bool dlss = has("--download-dlss"), fsr = has("--download-fsr"); // AMD has none for Linux
+            for (const auto& upscaler : upscalers::all())
+                if (std::strcmp(upscaler.id, "dlss") == 0 ? dlss : fsr) downloads.upscalers.push_back(&upscaler);
             const auto disc = take(words, "--game"), backgrounds = take(words, "--backgrounds"), films = take(words, "--films");
             if (!words.empty()) throw std::runtime_error("Unknown option " + words[0]);
-            code = prepare(folder, disc, backgrounds, films, get_backgrounds, get_films);
+            code = prepare(folder, disc, backgrounds, films, downloads);
         } else if (const auto program = folder / install::program_name; fs::is_regular_file(program)) {
             code = desktop::run_program(program, words, folder / "f1.log");
         } else {

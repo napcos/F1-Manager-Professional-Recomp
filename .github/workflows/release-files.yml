@@ -12,19 +12,43 @@ permissions:
   contents: read
 
 env:
-  VERSION: ${{ github.event.release.tag_name || 'test' }}
+  VERSION: ${{ github.event.release.tag_name }}
 
 jobs:
+  # Visual Studio, because NVIDIA's DLSS cannot be linked by MinGW.
+  windows-launcher:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install NASM
+        run: |
+          choco install nasm -y --no-progress
+          "C:\Program Files\NASM" | Out-File -FilePath $env:GITHUB_PATH -Append
+      - name: Build
+        run: |
+          cmake -C packaging/hd-links.cmake -S . -B build -A x64 -DF1_DLSS=ON -DBUILD_TESTING=OFF
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          cmake --build build --config Release --parallel
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows-launcher
+          path: |
+            build/Release/f1-launcher.exe
+            build/LICENZE.txt
+          if-no-files-found: error
+          retention-days: 1
+
   windows:
+    needs: windows-launcher
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
-      - name: Install the tools
-        run: sudo apt-get update && sudo apt-get install -y nasm zip g++-mingw-w64-x86-64
-      - name: Build
-        run: cmake -C packaging/hd-links.cmake -S . -B build -DCMAKE_TOOLCHAIN_FILE=cmake/mingw-w64.cmake -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=OFF && cmake --build build --parallel
+      - uses: actions/download-artifact@v4
+        with:
+          name: windows-launcher
+          path: build
       - name: Package
-        run: packaging/package.sh "${VERSION#v}" build release
+        run: mv build/Release/f1-launcher.exe build/ && packaging/package.sh "${VERSION#v}" build release
       - uses: actions/upload-artifact@v4
         with:
           name: release-windows
@@ -46,7 +70,7 @@ jobs:
             libxext-dev libxfixes-dev libxi-dev libxrandr-dev libxss-dev
       - uses: actions/checkout@v4
       - name: Build
-        run: cmake -C packaging/hd-links.cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DF1_STATIC_SDL=ON && cmake --build build --parallel
+        run: cmake -C packaging/hd-links.cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DF1_STATIC_SDL=ON -DF1_DLSS=ON && cmake --build build --parallel
       - name: Test
         run: ctest --test-dir build --output-on-failure --no-tests=error
       - name: Package
@@ -67,6 +91,7 @@ jobs:
       - uses: actions/download-artifact@v4
         with:
           path: release
+          pattern: release-*
           merge-multiple: true
       - name: Attach the files to the release
         run: gh release upload "$VERSION" release/* --clobber --repo "$GITHUB_REPOSITORY"

@@ -33,23 +33,24 @@ fs::path find_program() {
 #endif
     return own;
 }
-// Found before that file gets another name, which the system would tell then.
-const fs::path& program() {
-    static const auto path = find_program();
-    return path;
-}
 
 fs::path earlier() {
-    auto path = program();
+    auto path = update::program();
     return path += ".old";
 }
+}
+
+// Found before that file gets another name, which the system would tell then.
+fs::path update::program() {
+    static const auto path = find_program();
+    return path;
 }
 
 bool update::is_possible() { return *F1_RELEASES_URL && installation::data_folder().empty(); }
 
 std::optional<release::Release> update::find(const std::atomic<bool>& cancel) {
     const auto list = download::whole(F1_RELEASES_URL "?per_page=30", 16u << 20, [](std::uint64_t, std::uint64_t) {}, cancel);
-    return release::newest({list.begin(), list.end()}, F1_VERSION, windows);
+    return release::newest({list.begin(), list.end()}, F1_NUMBER, windows);
 }
 
 fs::path update::install(const release::Release& release, const std::function<void(std::uint64_t, std::uint64_t)>& report, const std::atomic<bool>& cancel) {

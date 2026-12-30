@@ -14,11 +14,11 @@ jobs:
       matrix:
         include:
           - os: ubuntu-latest
-            args: "-DCMAKE_BUILD_TYPE=Release"
+            args: "-DCMAKE_BUILD_TYPE=Release -DF1_DLSS=ON"
             launcher: linux
             program: build/f1-launcher
           - os: windows-latest
-            args: "-A x64"
+            args: "-A x64 -DF1_DLSS=ON"
             launcher: windows
             program: build/Release/f1-launcher.exe
           - os: ubuntu-latest

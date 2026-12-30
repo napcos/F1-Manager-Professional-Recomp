@@ -1,5 +1,6 @@
 cmake_minimum_required(VERSION 3.20)
-project(F1ManagerRecomp VERSION 0.10.5 LANGUAGES C CXX)
+project(F1ManagerRecomp VERSION 1.0.0 LANGUAGES C CXX)
+set(F1_VERSION "1.0 RT") # what the programs show, for the number above; RT is for ray tracing
 
 if(NOT CMAKE_SIZEOF_VOID_P EQUAL 8)
     message(FATAL_ERROR "A 64-bit x86 compiler is required.")
@@ -102,9 +103,9 @@ endif()
 
 # Stands in for DOS and the PC hardware: the game's program without the game.
 # The installer adds the converted code and the disc.
-add_executable(runtime runtime/main.cpp runtime/canvas.cpp runtime/cheats.cpp runtime/crash.cpp runtime/divide.cpp runtime/dos.cpp runtime/draw.asm runtime/draw.cpp runtime/drivers.cpp
-    runtime/files.cpp runtime/films.cpp runtime/game.cpp runtime/gpu.cpp runtime/input.cpp runtime/memory.cpp runtime/menu.cpp runtime/scene.asm runtime/scene.cpp runtime/scene_art.cpp runtime/scenery.cpp runtime/seasons.cpp runtime/snapshot.cpp runtime/sound.cpp runtime/sprites.cpp runtime/track.cpp
-    runtime/upscale.cpp runtime/video.cpp runtime/window.cpp runtime/font.asm)
+add_executable(runtime runtime/main.cpp runtime/canvas.cpp runtime/cheats.cpp runtime/crash.cpp runtime/divide.cpp runtime/dos.cpp runtime/draw.asm runtime/draw.cpp runtime/drivers.cpp runtime/enlarger.cpp
+    runtime/files.cpp runtime/films.cpp runtime/game.cpp runtime/gpu.cpp runtime/input.cpp runtime/memory.cpp runtime/menu.cpp runtime/new_editor.cpp runtime/rays.cpp runtime/scene.asm runtime/scene.cpp runtime/scene_art.cpp runtime/scenery.cpp runtime/seasons.cpp runtime/snapshot.cpp runtime/sound.cpp runtime/sprites.cpp runtime/track.cpp
+    runtime/upscale.cpp runtime/video.cpp runtime/window.cpp runtime/world.cpp runtime/font.asm)
 target_include_directories(runtime PRIVATE include runtime ${sr_asm} third_party/stb third_party/barlow third_party/vulkan)
 set_source_files_properties(runtime/font.asm PROPERTIES
     OBJECT_DEPENDS "${PROJECT_SOURCE_DIR}/third_party/barlow/BarlowCondensed-SemiBold.ttf")
@@ -112,10 +113,13 @@ if(NOT WIN32)
     target_link_libraries(runtime PRIVATE ${sdl})
 else()
     target_sources(runtime PRIVATE runtime/stretch.cpp)
+    target_include_directories(runtime SYSTEM PRIVATE third_party/fidelityfx/upscalers/include third_party/fidelityfx/api/include)
 endif()
+include(cmake/Dlss.cmake)
 target_link_libraries(runtime PRIVATE guest_code openh264)
 target_compile_features(runtime PRIVATE cxx_std_17)
-target_compile_definitions(runtime PRIVATE F1_VERSION="${PROJECT_VERSION}")
+# Not for the whole target: Visual Studio hands a space in it to NASM unquoted.
+set_source_files_properties(runtime/crash.cpp launcher/main.cpp PROPERTIES COMPILE_DEFINITIONS "F1_VERSION=\"${F1_VERSION}\"")
 if(MSVC)
     target_compile_definitions(runtime PRIVATE _CRT_SECURE_NO_WARNINGS)
     target_compile_options(runtime PRIVATE $<$<COMPILE_LANGUAGE:CXX>:/utf-8>)

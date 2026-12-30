@@ -47,6 +47,20 @@
         "note": "Downloads the restored films, about 540 MB, unless you chose the file above.",
         "default": false,
         "args": ["--download-films"]
+      },
+      {
+        "id": "dlss_download",
+        "label": "NVIDIA DLSS",
+        "note": "For GeForce RTX cards. Downloads about 59 MB from NVIDIA, whose license you accept with it. Then switch it on in the game: F10, 3D view, AI upscaling.",
+        "default": false,
+        "args": ["--download-dlss"]
+      },
+      {
+        "id": "fsr_download",
+        "label": "AMD FSR (Windows version only)",
+        "note": "FSR 4 on Radeon RX 6000 and newer, FSR 3.1 on other cards with ray tracing. Downloads about 36 MB from AMD, whose license you accept with it.",
+        "default": false,
+        "args": ["--download-fsr"]
       }
     ],
     "done": ["{data}/game/f1-build.txt"],

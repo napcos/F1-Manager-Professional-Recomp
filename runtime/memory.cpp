@@ -106,7 +106,7 @@ Heap& conventional() {
 // Windows may already have put something of its own at these addresses. A new
 // process has almost nothing in it before it first runs, so start this program
 // again and take the addresses for it.
-constexpr wchar_t mark[] = L"F1_LOW_MEMORY";
+using memory::mark;
 
 bool given_by_parent(void* wanted) {
     MEMORY_BASIC_INFORMATION info;
@@ -125,10 +125,10 @@ void run_again(void* wanted) {
         TerminateProcess(process.hProcess, 1);
         return;
     }
-    // Ending this process ends the other one too.
+    // Ending this process ends the other one too, but not the launcher that it may start.
     const HANDLE job = CreateJobObjectW(nullptr, nullptr);
     JOBOBJECT_EXTENDED_LIMIT_INFORMATION limits{};
-    limits.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
+    limits.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE | JOB_OBJECT_LIMIT_SILENT_BREAKAWAY_OK;
     SetInformationJobObject(job, JobObjectExtendedLimitInformation, &limits, sizeof limits);
     AssignProcessToJobObject(job, process.hProcess);
     ResumeThread(process.hThread);
