@@ -20,16 +20,19 @@
 
 namespace fs = std::filesystem;
 namespace {
-constexpr std::uint32_t nvidia = 0x10de, amd = 0x1002;
+constexpr std::uint32_t nvidia = 0x10de;
+#ifndef _WIN32
+constexpr std::uint32_t amd = 0x1002;
+#endif
 
-fs::path folder_of(const fs::path& folder, Enlarger::Kind kind) { return folder / (kind == Enlarger::Kind::dlss ? "dlss" : "fsr4"); }
+[[maybe_unused]] fs::path folder_of(const fs::path& folder, Enlarger::Kind kind) { return folder / (kind == Enlarger::Kind::dlss ? "dlss" : "fsr4"); }
 
 #ifdef _WIN32
 constexpr const char* loader_name = "amd_fidelityfx_loader_vk.dll";
 constexpr const char* network_name = "amd_fidelityfx_upscaler_vk.dll";
 #endif
 
-bool installed(const fs::path& folder, Enlarger::Kind kind) {
+[[maybe_unused]] bool installed(const fs::path& folder, Enlarger::Kind kind) {
     std::error_code error;
 #ifdef _WIN32
     if (kind == Enlarger::Kind::fsr) return fs::exists(folder / loader_name, error) && fs::exists(folder / network_name, error);
@@ -46,7 +49,7 @@ bool installed(const fs::path& folder, Enlarger::Kind kind) {
 // FSR of AMD's FidelityFX SDK. The library chooses the network for the card by itself.
 class Fsr final : public Enlarger {
 public:
-    Fsr(const Rays::Card& card, VkDevice device, PFN_vkGetDeviceProcAddr get, const fs::path& folder, bool slow) : device_{device, card.card, get} {
+    Fsr(const Rays::Card& card, VkDevice device, PFN_vkGetDeviceProcAddr get, const fs::path& folder) : device_{device, card.card, get} {
         library_ = LoadLibraryExW((folder / loader_name).c_str(), nullptr, LOAD_WITH_ALTERED_SEARCH_PATH); // it looks for the other one beside itself
         if (!library_) throw std::runtime_error("FSR does not start (" + std::to_string(GetLastError()) + ")");
         try {
@@ -58,7 +61,7 @@ public:
             find(destroy_, "ffxDestroyContext");
             find(query_, "ffxQuery");
             find(dispatch_, "ffxDispatch");
-            choose_version(slow);
+            choose_version();
         } catch (...) {
             FreeLibrary(library_);
             throw;
@@ -68,6 +71,7 @@ public:
         close();
         FreeLibrary(library_);
     }
+    std::string name() const override { return name_; }
 
     void prepare(const Size& size) override {
         if (context_ && size == size_) return;
@@ -124,7 +128,8 @@ private:
         if (result != FFX_API_RETURN_OK) throw std::runtime_error(std::string(what) + " failed (" + std::to_string(result) + ")");
     }
 
-    void choose_version(bool slow) {
+    // The newest. The network of FSR 4 is only there for AMD's cards; the others get FSR 3.1.
+    void choose_version() {
         std::uint64_t count = 0;
         ffxQueryDescGetVersions ask{};
         ask.header.type = FFX_API_QUERY_DESC_TYPE_GET_VERSIONS;
@@ -136,16 +141,15 @@ private:
         std::vector<const char*> names(count);
         ask.versionIds = numbers.data(), ask.versionNames = names.data();
         check(query_(nullptr, &ask.header), "ffxQuery");
-        std::string known;
         const char* chosen = nullptr;
         for (std::size_t i = 0; i < std::min<std::size_t>(count, names.size()); ++i) {
             if (!names[i]) continue;
-            known += std::string(known.empty() ? "" : ", ") + names[i];
-            if (!slow && std::strncmp(names[i], "4.", 2) != 0) continue;
             if (chosen && std::strcmp(names[i], chosen) <= 0) continue;
             chosen = names[i], version_ = numbers[i];
         }
-        if (!chosen) throw std::runtime_error("the driver of this graphics card has no FSR 4 (only " + (known.empty() ? "none" : known) + ")");
+        if (!chosen) throw std::runtime_error("no FSR for this graphics card");
+        const std::string whole = chosen;
+        name_ = "FSR " + (whole[0] == '4' ? "4" : whole.substr(0, whole.find('.', whole.find('.') + 1)));
         std::fprintf(stderr, "Enlarging the 3D view with FSR %s\n", chosen);
     }
 
@@ -172,6 +176,7 @@ private:
     PfnFfxQuery query_ = nullptr;
     PfnFfxDispatch dispatch_ = nullptr;
     std::uint64_t version_ = 0;
+    std::string name_;
     ffxContext context_ = nullptr;
     Size size_;
     bool cut_ = true;
@@ -182,16 +187,21 @@ private:
 Enlarger::Found Enlarger::look(const VkPhysicalDeviceProperties& card, bool can_trace, const fs::path& folder, bool slow) {
     Found found;
     if (!can_trace || folder.empty()) return found;
-    if (card.vendorID == nvidia) found.kind = Kind::dlss;
-    else if (card.vendorID == amd || (slow && card.deviceType == VK_PHYSICAL_DEVICE_TYPE_CPU)) found.kind = Kind::fsr;
-    else return found;
-#ifndef F1_DLSS
-    if (found.kind == Kind::dlss) return {found.kind, State::not_built};
+    if (card.deviceType == VK_PHYSICAL_DEVICE_TYPE_CPU && !slow) return found;
+    if (card.vendorID == nvidia) {
+#ifdef F1_DLSS
+        found = {Kind::dlss, installed(folder_of(folder, Kind::dlss), Kind::dlss) ? State::ready : State::not_installed};
+        if (found.state == State::ready) return found;
+#else
+        found = {Kind::dlss, State::not_built};
 #endif
-#ifndef _WIN32
-    if (found.kind == Kind::fsr) return {found.kind, State::other_system};
+    }
+#ifdef _WIN32
+    if (installed(folder_of(folder, Kind::fsr), Kind::fsr)) return {Kind::fsr, State::ready};
+    if (card.vendorID != nvidia) return {Kind::fsr, State::not_installed};
+#else
+    if (card.vendorID == amd) return {Kind::fsr, State::other_system};
 #endif
-    found.state = installed(folder_of(folder, found.kind), found.kind) ? State::ready : State::not_installed;
     return found;
 }
 
@@ -265,12 +275,12 @@ void Enlarger::ask(Extras& wanted, Rays::Features& rays, const Rays::Card& card,
 }
 
 std::unique_ptr<Enlarger> Enlarger::open(Kind kind, [[maybe_unused]] const Rays::Card& card, [[maybe_unused]] VkDevice device, [[maybe_unused]] PFN_vkGetDeviceProcAddr get,
-                                         [[maybe_unused]] const fs::path& folder, [[maybe_unused]] bool slow) {
+                                         [[maybe_unused]] const fs::path& folder) {
 #ifdef F1_DLSS
     if (kind == Kind::dlss) return dlss::open(card, device, get, folder_of(folder, kind));
 #endif
 #ifdef _WIN32
-    if (kind == Kind::fsr) return std::make_unique<Fsr>(card, device, get, folder_of(folder, kind), slow);
+    if (kind == Kind::fsr) return std::make_unique<Fsr>(card, device, get, folder_of(folder, kind));
 #endif
-    throw std::runtime_error(kind == Kind::dlss ? "this program was built without DLSS" : "there is no FSR 4 for this system");
+    throw std::runtime_error(kind == Kind::dlss ? "this program was built without DLSS" : "there is no FSR for this system");
 }

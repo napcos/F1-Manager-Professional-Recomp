@@ -26,7 +26,7 @@ const std::vector<upscalers::Upscaler>& upscalers::all() {
              {"LICENSE.txt", NVIDIA_FILES "LICENSE.txt", 26620, "d4216e39ebef5f9b50a6712ebb37beeb5379862a67733a9999c651f21592aaf0"},
          }},
 #ifdef _WIN32 // AMD has no files for Linux
-        {"fsr4", "FSR 4", "AMD", "Per schede AMD: FP8 su RX 9000, INT8 su RX 7000 e 6000", "For AMD cards: FP8 on RX 9000, INT8 on RX 7000 and 6000",
+        {"fsr4", "FSR 4", "AMD", "Per schede AMD: FP8 su RX 9000, INT8 su RX 7000 e 6000. Sulle altre usa FSR 3.1", "For AMD cards: FP8 on RX 9000, INT8 on RX 7000 and 6000. Others get FSR 3.1",
          {
              {"amd_fidelityfx_loader_vk.dll", AMD_FILES "Kits/FidelityFX/signedbin/amd_fidelityfx_loader_vk.dll", 39184, "38a56a01fb3565c0757d9f5c1e4e69de4b65e5f2e5769b323b200dc1f142bab9"},
              {"amd_fidelityfx_upscaler_vk.dll", AMD_FILES "Kits/FidelityFX/signedbin/amd_fidelityfx_upscaler_vk.dll", 36135696, "4a7e895af6e0b615d40a84d59eb8c2b1054ad91cdd0c739567940270d51bdab7"},

@@ -325,12 +325,12 @@ void show_page(Page next, int select) {
                                                           : tr("Non disponibile su questa scheda", "Not available on this graphics card"), nullptr);
         }
         {
-            const auto [kind, state] = window::enlarger();
+            const auto [kind, state, name, why_failed] = window::enlarger();
             using enlarging::State;
             const bool fsr = kind == enlarging::Kind::fsr;
             const char* const label = tr("Upscaling AI", "AI upscaling");
             if (usable && state == State::ready) {
-                option(label, !chosen.enlarging.on ? "No" : fsr ? "FSR 4" : "DLSS 4.5", [](int) { chosen.enlarging.on = !chosen.enlarging.on; });
+                option(label, !chosen.enlarging.on ? "No" : name, [](int) { chosen.enlarging.on = !chosen.enlarging.on; });
                 const char* modes[enlarging::modes] = {tr("Qualità", "Quality"), tr("Bilanciato", "Balanced"), tr("Prestazioni", "Performance"),
                                                        tr("Ultra prestazioni", "Ultra performance"), tr("Nativa", "Native")};
                 const std::string mode = fsr ? tr("Modalità FSR", "FSR mode") : tr("Modalità DLSS", "DLSS mode");
@@ -342,7 +342,7 @@ void show_page(Page next, int select) {
                 else if (state == State::other_system) why = tr("FSR 4 c'è solo per Windows", "FSR 4 is only for Windows");
                 else if (state == State::not_built) why = tr("DLSS manca in questa versione", "This version has no DLSS");
                 else if (state == State::not_installed) why = fsr ? tr("FSR 4 da scaricare nel launcher", "Download FSR 4 in the launcher") : tr("DLSS da scaricare nel launcher", "Download DLSS in the launcher");
-                else if (state == State::failed) why = fsr ? tr("FSR 4 non parte con questo driver", "FSR 4 does not start with this driver") : tr("DLSS non parte con questo driver", "DLSS does not start with this driver");
+                else if (state == State::failed) why = fsr ? tr("FSR non parte con questo driver", "FSR does not start with this driver") : tr("DLSS non parte con questo driver", "DLSS does not start with this driver");
                 else if (state == State::ready) why = tr("Non disponibile, senza filtro HD", "Not available, without the HD filter");
                 row(label, why, nullptr);
             }
@@ -351,6 +351,7 @@ void show_page(Page next, int select) {
         row(tr("Applica", "Apply"), "", [=] { apply(apply_at); });
         row(tr("Indietro", "Back"), "", go_back);
         say(drawn ? tr("Disegna Vulkan: ", "Drawn by Vulkan: ") + window::graphics_card() : tr("Disegna il processore, senza Vulkan", "Drawn by the processor, without Vulkan"));
+        if (const auto found = window::enlarger(); drawn && found.state == enlarging::State::failed) say(found.why, true);
         break;
     }
     case Page::cheats: {

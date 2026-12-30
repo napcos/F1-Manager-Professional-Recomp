@@ -7,7 +7,7 @@
 #include <string>
 #include <vector>
 
-// NVIDIA DLSS or AMD FSR 4 for the 3D view: the graphics card draws the view
+// NVIDIA DLSS or AMD FSR for the 3D view: the graphics card draws the view
 // with fewer pixels, each time a part of a pixel off its place, and a neural
 // network makes the large picture out of the last ones. For that it has to know
 // how far away everything is and how it has moved, which rays find out (see
@@ -19,9 +19,9 @@ public:
     using Kind = enlarging::Kind;
     using State = enlarging::State;
     using Found = enlarging::Found;
-    // Which one is for the graphics card, if any. "folder" has one of its own
-    // for each. "slow" also takes older kinds of FSR and a card that is a
-    // program, for tests.
+    // Which one is for the graphics card, if any: DLSS for NVIDIA's, when it is
+    // there, and else FSR, whose older kind runs on any card. "folder" has one
+    // of its own for each. "slow" also takes a card that is a program, for tests.
     static Found look(const VkPhysicalDeviceProperties& card, bool can_trace, const std::filesystem::path& folder, bool slow);
 
     static float ratio(int mode); // how many times larger the picture gets, across and down
@@ -46,8 +46,9 @@ public:
     static void ask(Extras& wanted, Rays::Features& rays, const Rays::Card& card, Kind kind, const std::filesystem::path& folder);
 
     // Throws std::runtime_error when it cannot be used.
-    static std::unique_ptr<Enlarger> open(Kind kind, const Rays::Card& card, VkDevice device, PFN_vkGetDeviceProcAddr get, const std::filesystem::path& folder, bool slow);
+    static std::unique_ptr<Enlarger> open(Kind kind, const Rays::Card& card, VkDevice device, PFN_vkGetDeviceProcAddr get, const std::filesystem::path& folder);
     virtual ~Enlarger() = default; // the graphics card must not draw any more
+    virtual std::string name() const = 0; // for the player
 
     struct Size {
         int width = 0, height = 0, to_width = 0, to_height = 0, mode = 0;

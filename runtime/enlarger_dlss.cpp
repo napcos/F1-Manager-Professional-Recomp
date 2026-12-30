@@ -71,6 +71,7 @@ public:
         std::fprintf(stderr, "Enlarging the 3D view with NVIDIA DLSS\n");
     }
     ~Dlss() override { close(); }
+    std::string name() const override { return "DLSS 4.5"; }
 
     void prepare(const Size& size) override {
         if (size == size_) return;

@@ -1,4 +1,5 @@
 #pragma once
+#include <string>
 
 // What the settings and the graphics card's part say to each other about
 // enlarging the 3D view, see enlarger.hpp.
@@ -15,6 +16,8 @@ enum class State {
 struct Found {
     Kind kind = Kind::none;
     State state = State::no_card;
+    std::string name{}; // with its version, once it runs
+    std::string why{};  // it failed
 };
 constexpr int modes = 5; // quality, balanced, performance, ultra performance, native
 struct Wanted {

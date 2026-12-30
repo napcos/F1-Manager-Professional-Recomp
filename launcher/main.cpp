@@ -844,7 +844,8 @@ void Launcher::draw_upscalers(Canvas& canvas) {
     y += 16;
     const char* lines[] = {tr("Si attivano nel gioco: F10, Vista 3D, Upscaling AI.", "Switch them on in the game: F10, 3D view, AI upscaling."),
 #ifndef F1_DLSS
-                           tr("Il gioco di questo launcher è compilato senza DLSS, quindi per ora non lo usa.", "This launcher's game was built without DLSS, so it does not use it."),
+                           upscalers::all().size() > 1 ? tr("Questo launcher è compilato senza DLSS: anche sulle schede NVIDIA il gioco usa FSR.", "This launcher was built without DLSS: the game uses FSR on NVIDIA cards too.")
+                                                        : tr("Questo launcher è compilato senza DLSS, quindi il gioco non lo usa.", "This launcher was built without DLSS, so the game does not use it."),
 #endif
                            upscalers::all().size() > 1 ? tr("I file arrivano direttamente da NVIDIA e AMD, su GitHub.", "The files come directly from NVIDIA and AMD, on GitHub.") : tr("I file arrivano direttamente da NVIDIA, su GitHub.", "The files come directly from NVIDIA, on GitHub."),
                            tr("Scaricandoli accetti la licenza del produttore, che trovi accanto ai file, nella cartella upscaling.", "By downloading them you accept their maker's license, which is next to the files, in the folder upscaling.")};

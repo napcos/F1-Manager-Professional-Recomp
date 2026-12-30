@@ -218,7 +218,7 @@ struct Gpu::Work {
         make_frames();
         open_view();
         open_rays();
-        open_enlarger(system.enlargers, slow);
+        open_enlarger(system.enlargers);
         keep_shaders(system.shaders, known);
         for (auto* texture : {&source, &in_front, &icons, &panel, &sprite_art, &bar, &nothing}) *texture = make(1, 1, VK_FORMAT_R8G8B8A8_UNORM, false);
         const std::uint8_t black[4] = {};
@@ -317,7 +317,7 @@ struct Gpu::Work {
         info.ppEnabledExtensionNames = extensions.data();
         auto opened = CreateDevice(card, &info, nullptr, &device);
         if (opened < 0 && enlarges) {
-            enlarger_state = enlarging::State::failed;
+            give_up_enlarger(std::runtime_error("vkCreateDevice failed (" + std::to_string(opened) + ")"));
             info.pNext = Rays::features(for_rays);
             info.pEnabledFeatures = &wanted;
             info.enabledExtensionCount = static_cast<std::uint32_t>(least.size());
@@ -860,7 +860,7 @@ struct Gpu::Work {
         can_trace = false;
         ray_view = {};
         show_traced = false;
-        if (enlarger) enlarger_state = enlarging::State::failed; // it cannot do without them
+        if (enlarger) give_up_enlarger(e); // it cannot do without them
         if (DeviceWaitIdle(device) == VK_SUCCESS) rays.reset();
     }
 
@@ -869,6 +869,8 @@ struct Gpu::Work {
     std::atomic<enlarging::Kind> enlarger_kind{enlarging::Kind::none}; // the game's thread also looks at these
     std::atomic<enlarging::State> enlarger_state{enlarging::State::no_card};
     std::unique_ptr<Enlarger> enlarger;
+    std::mutex enlarger_texts;
+    std::string enlarger_name, enlarger_why;
     Texture enlarged;
     using Clock = std::chrono::steady_clock;
     Clock::time_point last_step{}, next_sharper{};
@@ -883,17 +885,23 @@ struct Gpu::Work {
         const auto found = Enlarger::look(about, can_trace, folder, slow);
         enlarger_kind = found.kind, enlarger_state = found.state;
     }
-    void open_enlarger(const std::filesystem::path& folder, bool slow) {
+    void open_enlarger(const std::filesystem::path& folder) {
         if (enlarger_state != enlarging::State::ready) return;
         try {
             if (!rays) throw std::runtime_error("no ray tracing");
-            enlarger = Enlarger::open(enlarger_kind, {instance, card, get}, device, GetDeviceProcAddr, folder, slow);
+            enlarger = Enlarger::open(enlarger_kind, {instance, card, get}, device, GetDeviceProcAddr, folder);
+            const std::lock_guard lock(enlarger_texts);
+            enlarger_name = enlarger->name();
         } catch (const std::exception& e) {
             give_up_enlarger(e);
         }
     }
     void give_up_enlarger(const std::exception& e) {
         std::fprintf(stderr, "The 3D view is drawn at its full size: %s\n", e.what());
+        {
+            const std::lock_guard lock(enlarger_texts);
+            enlarger_why = e.what();
+        }
         enlarger_state = enlarging::State::failed; // the rest of it goes before the next view
     }
     bool enlarging() const { return layout.enlarging.on && enlarger && enlarger_state == enlarging::State::ready && can_trace && rays && view.scene && view.scene->world; }
@@ -2055,7 +2063,8 @@ bool Gpu::failed() const { return work_->failed; }
 bool Gpu::can_trace() const { return work_->can_view && work_->can_trace; }
 enlarging::Found Gpu::enlarger() const {
     if (!work_->can_view) return {};
-    return {work_->enlarger_kind, work_->enlarger_state};
+    const std::lock_guard lock(work_->enlarger_texts);
+    return {work_->enlarger_kind, work_->enlarger_state, work_->enlarger_name, work_->enlarger_why};
 }
 void Gpu::repaint() {
     work_->hand_over([] {});

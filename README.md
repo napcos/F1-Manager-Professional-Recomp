@@ -61,9 +61,9 @@ The launcher, its editor and the game's F10 menu speak Italian and English: Ital
 The page *DLSS and FSR 4* gets the makers' libraries for enlarging pictures with AI, if you want them. The game uses them for the 3D view: switch them on under **F10 > 3D view > AI upscaling**, after a restart of the game if it was running.
 
 - **DLSS 4.5**, for NVIDIA GeForce RTX cards: on Windows and Linux, about 59 MB, from [NVIDIA/DLSS](https://github.com/NVIDIA/DLSS).
-- **FSR 4**, for AMD cards (FP8 on the RX 9000, INT8 on the RX 7000 and 6000): only on Windows, about 36 MB, from AMD's [FidelityFX SDK](https://github.com/GPUOpen-LibrariesAndSDKs/FidelityFX-SDK). AMD has no version for Linux.
+- **FSR 4**, for AMD cards (FP8 on the RX 9000, INT8 on the RX 7000 and 6000), with FSR 3.1 for all other cards that have ray tracing: only on Windows, about 36 MB, from AMD's [FidelityFX SDK](https://github.com/GPUOpen-LibrariesAndSDKs/FidelityFX-SDK). AMD has no version for Linux.
 
-The game only has DLSS when it was [built with it](#dlss).
+The game only has DLSS when it was [built with it](#dlss), as the launchers of a release and of GitHub's checks are. Without it, or without its file, NVIDIA's cards use FSR on Windows.
 
 The files come directly from the makers, in a fixed version whose checksum the launcher knows, and go to `upscaling` in the game's folder with their license, which you accept by downloading them. *Remove* deletes them again. They are not part of this repository, of the launcher or of the releases.
 
@@ -95,7 +95,7 @@ Press **F10** at any time. The game stands still while the menu is open.
   - *Light and shadows*: the sun, shadows of everything around the track, and darkness in corners and under cars. Clouds make it weaker, rain takes the sun away.
   - *Reflections*: on cars, windows, water, and on the track when it rains.
   - *Ray tracing quality*: how many rays there are. *Low* is the fastest.
-  - *AI upscaling*: DLSS on GeForce RTX cards, FSR 4 on Radeon RX 6000 and newer ones, once the [launcher](#dlss-and-fsr-4) has downloaded it. The graphics card draws the view with fewer pixels, and a neural network makes the large picture. It works with and without ray tracing.
+  - *AI upscaling*: DLSS on GeForce RTX cards, FSR 4 on Radeon RX 6000 and newer ones, FSR 3.1 on others, once the [launcher](#dlss-and-fsr-4) has downloaded it. The graphics card draws the view with fewer pixels, and the library makes the large picture, with a neural network in DLSS and FSR 4. If the driver refuses it, the page says why. It works with and without ray tracing.
   - *DLSS mode* or *FSR mode*: how much smaller the view is drawn, across and down: *Quality* 1.5 times, *Balanced* 1.7, *Performance* 2, *Ultra performance* 3. *Native* draws all pixels and only smooths them, which is the best picture and the slowest.
 - **Cheats**: cheats, for the team of the player whose turn it is.
   - *Money*: type the exact amount of money you want, up to 999,999,999. The difference is booked under *Banca* in the balance sheet, which only lists what came in and went out during the season.
@@ -317,7 +317,7 @@ The game has DLSS only when it is built with `-DF1_DLSS=ON`:
 cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DF1_DLSS=ON
 ```
 
-This downloads the interface of the [NVIDIA DLSS SDK](https://github.com/NVIDIA/DLSS), about 200 KB on Linux and 4 MB on Windows, and by using the option you accept [NVIDIA's license](https://github.com/NVIDIA/DLSS/blob/v310.9.16/LICENSE.txt) for it. It works on Linux and with Visual Studio on Windows. MinGW cannot link NVIDIA's library, so a Windows program built from Linux has no DLSS. FSR 4 needs no option.
+This downloads the interface of the [NVIDIA DLSS SDK](https://github.com/NVIDIA/DLSS), about 200 KB on Linux and 4 MB on Windows, and by using the option you accept [NVIDIA's license](https://github.com/NVIDIA/DLSS/blob/v310.9.16/LICENSE.txt) for it. It works on Linux and with Visual Studio on Windows. MinGW cannot link NVIDIA's library, so a Windows program built from Linux has no DLSS. FSR needs no option.
 
 ### Without the launcher
 
@@ -331,7 +331,7 @@ On Linux, `-DF1_STATIC_SDL=ON` downloads SDL 2 and builds it into the launcher a
 
 These are options of the game, `f1`.
 
-`--full-screen` or `--window`, `--shape=wide`, `original` or `stretched`, and `--filter=hd`, `soft` or `none` take the place of the settings in the F10 menu. `--prepare-shaders` only compiles the shaders and ends. `--no-vulkan` draws without the graphics card, and `--slow-vulkan` accepts a Vulkan driver that is itself a program, such as Mesa's llvmpipe, for tests; on Windows that also takes the older versions of FSR in AMD's library. `--trace` prints every DOS call. `--screenshot file.bmp` keeps saving the picture. `--record file.wav` saves the sound instead of playing it. With `--screenshot`, the game also runs where there is no desktop.
+`--full-screen` or `--window`, `--shape=wide`, `original` or `stretched`, and `--filter=hd`, `soft` or `none` take the place of the settings in the F10 menu. `--prepare-shaders` only compiles the shaders and ends. `--no-vulkan` draws without the graphics card, and `--slow-vulkan` accepts a Vulkan driver that is itself a program, such as Mesa's llvmpipe, for tests. `--trace` prints every DOS call. `--screenshot file.bmp` keeps saving the picture. `--record file.wav` saves the sound instead of playing it. With `--screenshot`, the game also runs where there is no desktop.
 
 The tests convert and run a tiny DOS program and read a tiny CD, both made for the purpose, so they need no game file.
 
