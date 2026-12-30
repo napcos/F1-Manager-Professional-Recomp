@@ -620,7 +620,7 @@ void Launcher::build_items() {
         items_.push_back({{540, 552, 360, 66}, tr("Installa", "Install"), ready ? std::function<void()>([this] { start_installation(); }) : nullptr, 27, true});
         items_.push_back({{60, 566, 160, 42}, tr("Licenze", "Licences"), [this] { show(Page::licenses); }, 17});
         if (!installed_.empty()) items_.push_back({{236, 566, 160, 42}, tr("Indietro", "Back"), [this] { show(Page::home); }, 17});
-        else if (update::is_possible()) items_.push_back({{236, 566, 200, 42}, tr("Cerca aggiornamenti", "Check for updates"), [this] { check_for_updates(); }, 17});
+        else if (update::is_possible()) items_.push_back({{236, 566, 230, 42}, tr("Cerca aggiornamenti", "Check for updates"), [this] { check_for_updates(); }, 17});
         break;
     }
     case Page::browse: {
