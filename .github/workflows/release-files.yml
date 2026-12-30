@@ -12,7 +12,7 @@ permissions:
   contents: read
 
 env:
-  VERSION: ${{ github.event.release.tag_name || 'test' }}
+  VERSION: ${{ github.event.release.tag_name }}
 
 jobs:
   # Visual Studio, because NVIDIA's DLSS cannot be linked by MinGW.

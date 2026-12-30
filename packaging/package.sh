@@ -1,14 +1,15 @@
 #!/bin/sh
 # Makes the files of a release out of the finished launchers:
 #   packaging/package.sh <version> <build directory> <output directory>
+# An empty version is that of the programs.
 # The directory has f1-launcher.exe for the Windows zip, or f1-launcher, built
 # with -DF1_STATIC_SDL=ON, for the Linux AppImage. Needs zip, or curl and
 # squashfs-tools. recomplauncher.json goes into both.
 set -eu
-version=$1 build=$2
+root=$(cd "$(dirname "$0")/.." && pwd)
+version=${1:-$(sed -n 's/^set(F1_VERSION "*\([^")]*\).*/\1/p' "$root/CMakeLists.txt" | tr ' ' -)} build=$2
 mkdir -p "$3"
 output=$(cd "$3" && pwd)
-root=$(cd "$(dirname "$0")/.." && pwd)
 name=F1-Manager-Professional-Recomp-$version
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT

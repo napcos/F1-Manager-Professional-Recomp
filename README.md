@@ -50,7 +50,7 @@ After that you are on its first page, as the next time you open it. The launcher
 
 *Check for updates* at the top looks for a newer release on GitHub, only when you press it. If there is one, the launcher first shows what is new, from the text of the release and of those in between; *Install* then downloads it, checks it against the SHA-256 that GitHub gives, and puts it in the place of the launcher you opened, with the same file name. The new launcher opens by itself and makes the game again in every folder where you installed it. It needs no disc image, because the installed game has the disc inside. Saved games, options and what you changed in the editor are in `f1-data`, which it does not touch. If you use the HD graphics, it also takes those of the new release; it only skips the download when the file you have is exactly the same, by its SHA-256. If something fails, the launcher or the game of before stays.
 
-A launcher that you downloaded by hand finds the game of an older one too: the first page then has the button *Update the game to* with its version. Launchers before 0.10.5 do not have these buttons. RTBETA counts as 0.10.5: it offers higher numbered releases, and says that they may lack some of what it has. Under RecompLauncher, which updates by itself, the check is off.
+A launcher that you downloaded by hand finds the game of an older one too: the first page then has the button *Update the game to* with its version. Launchers before 0.10.5 do not have these buttons. The RT versions, with ray tracing, count as 0.10.5: they offer higher numbered releases, and say that they may lack some of what it has. Under RecompLauncher, which updates by itself, the check is off.
 
 Each run of the *Native x64* workflow on GitHub keeps a launcher for Linux and one for Windows under *Artifacts*. On Linux, make the file executable; it needs SDL 2 (`sdl2-compat` on Arch Linux, `libsdl2-2.0-0` on Ubuntu) and a system at least as new as the one that built it. File dialogs come from `kdialog` or `zenity`; without them the launcher shows its own.
 
@@ -75,11 +75,11 @@ It uses these options of `f1-launcher`, which any script can use too:
 
 ```sh
 f1-launcher --prepare --folder=FOLDER --game=DISC [--backgrounds=f1-hd.dat | --download-backgrounds] \
-    [--films=f1-film.dat | --download-films]
+    [--films=f1-film.dat | --download-films] [--download-dlss] [--download-fsr]
 f1-launcher --play --folder=FOLDER [options of the game]
 ```
 
-`--prepare` installs without a window and prints its progress. Without `--game` it makes the game again from the installed one, which has the disc inside, for example after an update. When nothing changed it does nothing. `--download-backgrounds` gets the HD graphics like the button *Download*, `--download-films` the HD films; in RecompLauncher they are ticks that start off. `--play` ends with code 20 when there is no game in the folder.
+`--prepare` installs without a window and prints its progress. Without `--game` it makes the game again from the installed one, which has the disc inside, for example after an update. When nothing changed it does nothing. `--download-backgrounds` gets the HD graphics like the button *Download*, `--download-films` the HD films, `--download-dlss` and `--download-fsr` the [libraries](#dlss-and-fsr-4) (the second only on Windows); in RecompLauncher they are ticks that start off. `--play` ends with code 20 when there is no game in the folder.
 
 When a release is published on GitHub, the workflow *Release files* builds a zip for Windows and an AppImage for Linux with `packaging/package.sh` and attaches them. Both have `recomplauncher.json` inside, which RecompLauncher needs, so do not replace them with files packed by hand.
 
