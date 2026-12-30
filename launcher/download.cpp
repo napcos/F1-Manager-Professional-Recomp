@@ -3,12 +3,15 @@
 #include "install.hpp"
 #include "new_file.hpp"
 #include "recomp/language.hpp"
+#include "recomp/le.hpp"
+#include "release.hpp"
 #include "tools.hpp"
 
 #include <algorithm>
 #include <cstdlib>
 #include <cstring>
 #include <exception>
+#include <fstream>
 #include <memory>
 #include <stdexcept>
 #include <type_traits>
@@ -81,7 +84,8 @@ bool get(const std::string& url, const Begin& begin, const Sink& sink, const std
     if (status != 200) refused(static_cast<long>(status));
     wchar_t length[32] = {};
     size = sizeof length - sizeof *length;
-    need(WinHttpQueryHeaders(request, WINHTTP_QUERY_CONTENT_LENGTH, WINHTTP_HEADER_NAME_BY_INDEX, length, &size, WINHTTP_NO_HEADER_INDEX));
+    // Missing for an answer that is made on the spot.
+    if (!WinHttpQueryHeaders(request, WINHTTP_QUERY_CONTENT_LENGTH, WINHTTP_HEADER_NAME_BY_INDEX, length, &size, WINHTTP_NO_HEADER_INDEX)) *length = 0;
     if (!begin(std::wcstoull(length, nullptr, 10))) return false;
     std::vector<char> buffer(1 << 16);
     for (;;) {
@@ -196,17 +200,45 @@ void download::file(const std::string& url, const Sink& sink, const std::atomic<
     get(url, [](std::uint64_t) { return true; }, sink, cancel);
 }
 
+std::vector<std::uint8_t> download::whole(const std::string& url, std::size_t limit, const std::function<void(std::uint64_t, std::uint64_t)>& report, const std::atomic<bool>& cancel) {
+    std::vector<std::uint8_t> data;
+    std::uint64_t all = 0;
+    get(url, [&](std::uint64_t size) {
+        all = size;
+        return true;
+    }, [&](const char* part, std::size_t size) {
+        if (size > limit - data.size()) throw no_connection(tr("Il file è troppo grande", "The file is too large"));
+        data.insert(data.end(), part, part + size);
+        report(data.size(), all);
+    }, cancel);
+    return data;
+}
+
 const char* download::link(Edition edition) { return edition == Edition::italian ? F1_HD_ITALIAN_URL : F1_HD_ENGLISH_URL; }
 
 const char* download::films_link() { return F1_FILMS_URL; }
 
 namespace {
 struct Wanted {
-    const char *link, *format, *name;
+    std::string link;
+    const char *format, *name;
     std::string no_link, wrong;
+    std::string sha256 = {}; // when it is known
+    bool renew = false;
 };
+std::string sha256(const fs::path& file, const std::atomic<bool>& cancel) {
+    std::ifstream in(file, std::ios::binary);
+    recomp::Sha256 sum;
+    std::vector<char> buffer(1 << 20);
+    while (in) {
+        if (cancel) throw tools::Cancelled();
+        in.read(buffer.data(), static_cast<std::streamsize>(buffer.size()));
+        sum.add(buffer.data(), static_cast<std::size_t>(in.gcount()));
+    }
+    return sum.finish();
+}
 void fetch(const Wanted& wanted, const fs::path& folder, const std::function<void(std::uint64_t, std::uint64_t)>& report, const std::atomic<bool>& cancel) {
-    if (!*wanted.link) throw std::runtime_error(wanted.no_link);
+    if (wanted.link.empty()) throw std::runtime_error(wanted.no_link);
     report(0, 0);
     std::error_code error;
     fs::create_directories(folder, error);
@@ -217,10 +249,11 @@ void fetch(const Wanted& wanted, const fs::path& folder, const std::function<voi
     std::unique_ptr<NewFile> file;
     std::string start;
     std::uint64_t done = 0, all = 0;
+    recomp::Sha256 sum;
     const auto begin = [&](std::uint64_t size) {
         all = size;
         if (size <= format.size()) throw std::runtime_error(wanted.wrong);
-        if (const auto present = fs::file_size(to, error); !error && present == size) return false;
+        if (const auto present = fs::file_size(to, error); !error && present == size && (wanted.sha256.empty() ? !wanted.renew : sha256(to, cancel) == wanted.sha256)) return false;
         const auto space = fs::space(folder, error);
         if (!error && space.available < size)
             throw std::runtime_error(tr("Nella cartella di installazione servono ", "The installation folder needs ") + std::to_string(size / 1000000 + 1) + tr(" MB liberi, ce ne sono ", " MB free, there are ") +
@@ -234,6 +267,7 @@ void fetch(const Wanted& wanted, const fs::path& folder, const std::function<voi
             if (start != format.substr(0, start.size())) throw std::runtime_error(wanted.wrong);
         }
         file->write(data, size);
+        sum.add(data, size);
         report(done += size, all);
     };
     bool complete = false;
@@ -243,15 +277,26 @@ void fetch(const Wanted& wanted, const fs::path& folder, const std::function<voi
         throw std::runtime_error(tr("Il file non è più a questo indirizzo. Scaricalo dalla pagina delle release e usa \"Scegli file\".", "The file is no longer at this address. Get it from the page of the releases and use \"Choose file\"."));
     }
     if (!complete) return; // it was there
-    if (done != all) throw std::runtime_error(wanted.wrong);
+    if (done != all || (!wanted.sha256.empty() && sum.finish() != wanted.sha256)) throw std::runtime_error(wanted.wrong);
     file->finish();
 }
 }
 
 void download::backgrounds(Edition edition, const fs::path& folder, const std::function<void(std::uint64_t, std::uint64_t)>& report,
-                           const std::atomic<bool>& cancel) {
-    fetch({link(edition), "F1MHD002", install::backgrounds_name, tr("Questo launcher è stato compilato senza il link alla grafica HD.", "This launcher was compiled without a link to the HD graphics."),
-           tr("Il file scaricato non è completo o non è la grafica HD di questo launcher.", "The downloaded file is incomplete or not the HD graphics of this launcher.")}, folder, report, cancel);
+                           const std::atomic<bool>& cancel, bool renew) {
+    std::string from = link(edition), sum;
+    if (*F1_RELEASES_URL) {
+        try {
+            const auto list = whole(F1_RELEASES_URL "?per_page=30", 16u << 20, [](std::uint64_t, std::uint64_t) {}, cancel);
+            if (const auto found = release::with_file({list.begin(), list.end()}, F1_NUMBER, edition == Edition::italian ? "f1-hd.dat" : "f1-hd-english.dat")) from = found->url, sum = found->sha256;
+        } catch (const tools::Cancelled&) {
+            throw;
+        } catch (const std::exception&) {
+            // The link is still there.
+        }
+    }
+    fetch({from, "F1MHD002", install::backgrounds_name, tr("Questo launcher è stato compilato senza il link alla grafica HD.", "This launcher was compiled without a link to the HD graphics."),
+           tr("Il file scaricato non è completo o non è la grafica HD di questo launcher.", "The downloaded file is incomplete or not the HD graphics of this launcher."), sum, renew}, folder, report, cancel);
 }
 
 void download::films(const fs::path& folder, const std::function<void(std::uint64_t, std::uint64_t)>& report, const std::atomic<bool>& cancel) {
