@@ -118,8 +118,8 @@ endif()
 include(cmake/Dlss.cmake)
 target_link_libraries(runtime PRIVATE guest_code openh264)
 target_compile_features(runtime PRIVATE cxx_std_17)
-# Only for C++: Visual Studio hands a space in it to NASM unquoted.
-target_compile_definitions(runtime PRIVATE "$<$<COMPILE_LANGUAGE:CXX>:F1_VERSION=\"${F1_VERSION}\">")
+# Not for the whole target: Visual Studio hands a space in it to NASM unquoted.
+set_source_files_properties(runtime/crash.cpp launcher/main.cpp PROPERTIES COMPILE_DEFINITIONS "F1_VERSION=\"${F1_VERSION}\"")
 if(MSVC)
     target_compile_definitions(runtime PRIVATE _CRT_SECURE_NO_WARNINGS)
     target_compile_options(runtime PRIVATE $<$<COMPILE_LANGUAGE:CXX>:/utf-8>)
