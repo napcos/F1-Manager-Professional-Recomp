@@ -1,6 +1,7 @@
 #include "video.hpp"
 
 #include "cheats.hpp"
+#include "films.hpp"
 #include "interrupts.hpp"
 #include "menu.hpp"
 #include "scene.hpp"
@@ -214,15 +215,18 @@ void refresh() {
     if (!has_window && !save) return;
     const auto pixels = picture();
     if (has_window) {
-        // For replacing backgrounds, which the game shows in this mode only.
+        // For replacing films and backgrounds, which the game shows in these modes only.
         std::vector<std::uint8_t> numbers;
-        if (mode->number == 0x101 && !blank) {
+        const bool may_be_film = mode->number == 0x13 && planar && lines == 200 && !blank;
+        if (may_be_film || (mode->number == 0x101 && !blank)) {
             for (std::uint32_t y = 0; y < lines; ++y) {
                 const auto row = memory.begin() + (first_byte + y * pitch) % (memory_size - mode->width);
                 numbers.insert(numbers.end(), row, row + mode->width);
             }
         }
-        window::show(pixels.data(), mode->width, static_cast<int>(lines), numbers.empty() ? nullptr : numbers.data(), palette);
+        const auto film = may_be_film ? films::find(numbers.data(), palette) : films::Picture{};
+        if (film.pixels) window::show_film(film.pixels, film.width, film.height, film.number);
+        else window::show(pixels.data(), mode->width, static_cast<int>(lines), numbers.empty() || may_be_film ? nullptr : numbers.data(), palette);
     }
     if (!save) return;
     last_screenshot = now;

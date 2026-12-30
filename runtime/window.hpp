@@ -20,11 +20,13 @@ enum class Shape {
     original,  // 4:3
     stretched, // fills the window
 };
+enum class View { original, wide, full }; // as track::Size
 struct Look {
     bool fullscreen = false;
     Size size{1280, 720}; // when not full screen
     Shape shape = Shape::wide;
     Filter filter = Filter::hd;
+    View view = View::wide; // the 3D view of the track, which needs Vulkan
 };
 
 // High-definition backgrounds, see scenery.hpp. Without the file, or when it
@@ -43,6 +45,7 @@ void keep_shaders(const std::filesystem::path& file); // before open
 bool prepare_shaders();
 bool open(); // false when that is not possible
 void change(const Look& look);
+View view(); // which the player may have changed without the menu
 Size size();    // of the area to draw on
 Size monitor(); // zero when unknown
 // How often to call show. With Vulkan more often: it does not wait for the
@@ -51,6 +54,10 @@ std::chrono::milliseconds refresh_time();
 // Bottom-up rows, 24-bit, 4-byte aligned. In modes with 256 colours also the
 // numbers of the colours, top row first, and the palette, or null.
 void show(const std::uint8_t* pixels, int width, int height, const std::uint8_t* numbers, const std::uint8_t* palette);
+// Instead of that, a frame of a restored film: the 4:3 picture is in the
+// middle, and on a wide window more of it shows left and right. The same number
+// means the same picture. Bottom-up rows, 24-bit.
+void show_film(const std::uint8_t* pixels, int width, int height, std::uint64_t number);
 // Shows a picture in the middle, over the darkened game, and the system's
 // mouse pointer. Top-down rows of 0xffRRGGBB. Null takes it away.
 void show_panel(const std::uint32_t* pixels, int width, int height);

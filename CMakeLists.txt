@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.20)
-project(F1ManagerRecomp VERSION 0.10.0 LANGUAGES C CXX)
+project(F1ManagerRecomp VERSION 0.10.5 LANGUAGES C CXX)
 
 if(NOT CMAKE_SIZEOF_VOID_P EQUAL 8)
     message(FATAL_ERROR "A 64-bit x86 compiler is required.")
@@ -16,11 +16,14 @@ if(MINGW)
 endif()
 include(CTest)
 
-# Where the launcher's download button finds the graphics. Without a link it has
-# no such button for that edition.
+# Where the launcher's download button finds the graphics and the films. Without a link
+# it has no such button, for the graphics of that edition or for the films.
 set(F1_HD_ITALIAN_URL "" CACHE STRING "Link to f1-hd.dat for the Italian game, for the launcher's download button")
 set(F1_HD_ENGLISH_URL "" CACHE STRING "Link to f1-hd-english.dat for the English game")
-foreach(link IN ITEMS F1_HD_ITALIAN_URL F1_HD_ENGLISH_URL)
+set(F1_FILMS_URL "" CACHE STRING "Link to f1-film.dat, the restored films for both")
+# Where it looks for newer versions of itself. Without it, it has no button for that.
+set(F1_RELEASES_URL "" CACHE STRING "Address of the list of releases in GitHub's API")
+foreach(link IN ITEMS F1_HD_ITALIAN_URL F1_HD_ENGLISH_URL F1_FILMS_URL F1_RELEASES_URL)
     if(NOT "${${link}}" STREQUAL "" AND NOT "${${link}}" MATCHES "^https://[^/ \"\\]+/[^ \"\\]+$")
         message(FATAL_ERROR "${link} is not an https link: ${${link}}")
     endif()
@@ -84,10 +87,23 @@ target_include_directories(guest_code INTERFACE ${sr_asm})
 target_sources(guest_code INTERFACE ${PROJECT_SOURCE_DIR}/runtime/game_memory.cpp
     ${PROJECT_SOURCE_DIR}/${sr_asm}/asm_int.asm ${PROJECT_SOURCE_DIR}/${sr_asm}/asm_inout.asm)
 
+# Reads the restored films.
+file(GLOB openh264 CONFIGURE_DEPENDS third_party/openh264/common/src/*.cpp third_party/openh264/decoder/src/*.cpp)
+add_library(openh264 STATIC ${openh264})
+target_include_directories(openh264 PRIVATE third_party/openh264/common/inc third_party/openh264/decoder/inc)
+target_include_directories(openh264 SYSTEM PUBLIC third_party/openh264/api)
+target_link_libraries(openh264 PUBLIC Threads::Threads)
+if(MSVC)
+    target_compile_definitions(openh264 PRIVATE _CRT_SECURE_NO_WARNINGS NOMINMAX)
+    target_compile_options(openh264 PRIVATE /w)
+else()
+    target_compile_options(openh264 PRIVATE -w)
+endif()
+
 # Stands in for DOS and the PC hardware: the game's program without the game.
 # The installer adds the converted code and the disc.
 add_executable(runtime runtime/main.cpp runtime/canvas.cpp runtime/cheats.cpp runtime/crash.cpp runtime/divide.cpp runtime/dos.cpp runtime/draw.asm runtime/draw.cpp runtime/drivers.cpp
-    runtime/files.cpp runtime/game.cpp runtime/gpu.cpp runtime/input.cpp runtime/memory.cpp runtime/menu.cpp runtime/scene.asm runtime/scene.cpp runtime/scene_art.cpp runtime/scenery.cpp runtime/seasons.cpp runtime/snapshot.cpp runtime/sound.cpp runtime/sprites.cpp
+    runtime/files.cpp runtime/films.cpp runtime/game.cpp runtime/gpu.cpp runtime/input.cpp runtime/memory.cpp runtime/menu.cpp runtime/scene.asm runtime/scene.cpp runtime/scene_art.cpp runtime/scenery.cpp runtime/seasons.cpp runtime/snapshot.cpp runtime/sound.cpp runtime/sprites.cpp runtime/track.cpp
     runtime/upscale.cpp runtime/video.cpp runtime/window.cpp runtime/font.asm)
 target_include_directories(runtime PRIVATE include runtime ${sr_asm} third_party/stb third_party/barlow third_party/vulkan)
 set_source_files_properties(runtime/font.asm PROPERTIES
@@ -97,7 +113,7 @@ if(NOT WIN32)
 else()
     target_sources(runtime PRIVATE runtime/stretch.cpp)
 endif()
-target_link_libraries(runtime PRIVATE guest_code)
+target_link_libraries(runtime PRIVATE guest_code openh264)
 target_compile_features(runtime PRIVATE cxx_std_17)
 target_compile_definitions(runtime PRIVATE F1_VERSION="${PROJECT_VERSION}")
 if(MSVC)
@@ -172,6 +188,14 @@ if(BUILD_TESTING)
     endif()
     add_test(NAME editor-tests COMMAND editor-tests)
 
+    add_executable(release-tests tests/test_release.cpp launcher/release.cpp)
+    target_include_directories(release-tests PRIVATE launcher third_party/stb)
+    target_compile_features(release-tests PRIVATE cxx_std_17)
+    if(MSVC)
+        target_compile_definitions(release-tests PRIVATE _CRT_SECURE_NO_WARNINGS)
+    endif()
+    add_test(NAME release-tests COMMAND release-tests)
+
     add_executable(sprites-tests tests/test_sprites.cpp runtime/sprites.cpp)
     target_include_directories(sprites-tests PRIVATE runtime third_party/stb)
     target_link_libraries(sprites-tests PRIVATE editor)
@@ -180,6 +204,12 @@ if(BUILD_TESTING)
         target_compile_definitions(sprites-tests PRIVATE _CRT_SECURE_NO_WARNINGS)
     endif()
     add_test(NAME sprites-tests COMMAND sprites-tests)
+
+    add_executable(films-tests tests/test_films.cpp runtime/films.cpp)
+    target_include_directories(films-tests PRIVATE runtime)
+    target_compile_features(films-tests PRIVATE cxx_std_17)
+    target_link_libraries(films-tests PRIVATE openh264)
+    add_test(NAME films-tests COMMAND films-tests "${PROJECT_SOURCE_DIR}/tests/films")
 
     add_executable(divide-tests tests/test_divide.cpp runtime/divide.cpp)
     target_include_directories(divide-tests PRIVATE runtime)

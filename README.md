@@ -33,15 +33,22 @@ The converted game starts, plays its films with sound and plays a whole race wee
 
 ## Launcher
 
-`f1-launcher` is one file with everything needed to make the game: no compiler and no terminal. It asks for three things:
+`f1-launcher` is one file with everything needed to make the game: no compiler and no terminal. It asks for four things:
 
 1. **The disc**: an ISO file, or a BIN file with its CUE sheet. A BIN/CUE image also has the music, which goes to the folder `music` as WAV files. The game does not play them yet.
 2. **The HD graphics**, optional: the [high-definition backgrounds, letters and buttons](#high-definition-graphics). *Download* gets the file for the language of your disc, about 240 MB, and puts it into the game's folder. *Choose file* takes an `f1-hd.dat` that you already have.
-3. **The folder** to install to. Saved games in it stay when you install again, for example with a newer launcher.
+3. **The HD films**, optional: the [restored films](#high-definition-films), about 540 MB, with the same two buttons. The file is called `f1-film.dat` and works with either language.
+4. **The folder** to install to. Saved games in it stay when you install again, for example with a newer launcher.
 
 At the end it lets the graphics driver compile the game's shaders, which are kept in `f1-data/shaders.bin`. The game renews them by itself after a change of driver or graphics card.
 
 After that it starts the game, also the next time you open it. The launcher itself has nothing of the game inside, so it can be shared.
+
+### Updates
+
+*Check for updates* at the top looks for a newer release on GitHub, only when you press it. If there is one, the launcher first shows what is new, from the text of the release and of those in between; *Install* then downloads it, checks it against the SHA-256 that GitHub gives, and puts it in the place of the launcher you opened, with the same file name. The new launcher opens by itself and makes the game again in every folder where you installed it. It needs no disc image, because the installed game has the disc inside. Saved games, options and what you changed in the editor are in `f1-data`, which it does not touch. If you use the HD graphics, it also takes those of the new release; it only skips the download when the file you have is exactly the same, by its SHA-256. If something fails, the launcher or the game of before stays.
+
+A launcher that you downloaded by hand finds the game of an older one too: the first page then has the button *Update the game to* with its version. Launchers before 0.10.5 do not have these buttons. Under RecompLauncher, which updates by itself, the check is off.
 
 Each run of the *Native x64* workflow on GitHub keeps a launcher for Linux and one for Windows under *Artifacts*. On Linux, make the file executable; it needs SDL 2 (`sdl2-compat` on Arch Linux, `libsdl2-2.0-0` on Ubuntu) and a system at least as new as the one that built it. File dialogs come from `kdialog` or `zenity`; without them the launcher shows its own.
 
@@ -54,11 +61,12 @@ The launcher, its editor and the game's F10 menu speak Italian and English: Ital
 It uses these options of `f1-launcher`, which any script can use too:
 
 ```sh
-f1-launcher --prepare --folder=FOLDER --game=DISC [--backgrounds=f1-hd.dat | --download-backgrounds]
+f1-launcher --prepare --folder=FOLDER --game=DISC [--backgrounds=f1-hd.dat | --download-backgrounds] \
+    [--films=f1-film.dat | --download-films]
 f1-launcher --play --folder=FOLDER [options of the game]
 ```
 
-`--prepare` installs without a window and prints its progress. Without `--game` it makes the game again from the installed one, which has the disc inside, for example after an update. When nothing changed it does nothing. `--download-backgrounds` gets the HD graphics like the button *Download*; in RecompLauncher it is a tick that starts off. `--play` ends with code 20 when there is no game in the folder.
+`--prepare` installs without a window and prints its progress. Without `--game` it makes the game again from the installed one, which has the disc inside, for example after an update. When nothing changed it does nothing. `--download-backgrounds` gets the HD graphics like the button *Download*, `--download-films` the HD films; in RecompLauncher they are ticks that start off. `--play` ends with code 20 when there is no game in the folder.
 
 When a release is published on GitHub, the workflow *Release files* builds a zip for Windows and an AppImage for Linux with `packaging/package.sh` and attaches them. Both have `recomplauncher.json` inside, which RecompLauncher needs, so do not replace them with files packed by hand.
 
@@ -69,6 +77,7 @@ Press **F10** at any time. The game stands still while the menu is open.
 - **Save game / Load game**: six places, in any screen of the game. These are separate from the game's own saves, which still work.
 - **Screen**: window or full screen, size of the window, and the shape of the picture: widescreen (see below), the original 4:3, or stretched to fill the window. The game itself still draws 640x480.
 - **Filter**, in the same place: how that picture is enlarged. *HD* removes the dots of the 256-colour palette and keeps edges sharp. *Soft* only blends pixels, *None* shows them as squares.
+- **3D view**, in the same place: *Widescreen*, *Original* (as wide as in the original game) or *Full screen* (see below).
 - **Cheats**: cheats, for the team of the player whose turn it is.
   - *Money*: type the exact amount of money you want, up to 999,999,999. The difference is booked under *Banca* in the balance sheet, which only lists what came in and went out during the season.
   - *Instant development*, *Instant production*: new designs and ordered parts are ready at once. An open list of orders shows it only when it is opened again.
@@ -81,7 +90,17 @@ The cheats stay on until you turn them off, also after a restart. Development, e
 
 The page **Screen** also says what draws the window: Vulkan with the name of the graphics card, or the processor.
 
-Saves and settings are in `f1-data/menu` next to the program. A save also loads in later versions, with their fixes: on Linux since version 0.9.1, on Windows since 0.9.2. It does not load in the other edition, nor on the other system.
+Saves and settings are in `f1-data/menu` next to the program. A save also loads in later versions, with their fixes: on Linux since version 0.9.1, on Windows since 0.10.0. It does not load in the other edition, nor on the other system.
+
+### 3D view of the track
+
+With the widescreen shape and `f1-hd.dat`, the monitor with the track takes the whole width of the window, and its camera sees more at the sides. The orange button to its right, or **F11**, makes the track fill the window. A bar at the bottom then has:
+
+- *TV*, *Overhead*, *Driver* (press it again to look back) and *Trackside*, whose arrows go from one camera to the next;
+- the followed car with its driver and place, and arrows for the car in front and the one behind;
+- *Normal view*, to go back.
+
+Keys: **left** and **right** change the car, **F11**, **Esc** or the right mouse button go back. When the game shows something that needs an answer, the normal screen comes back by itself. All this needs Vulkan and the *HD* filter; otherwise the 3D view looks as in the original game.
 
 ## Editor
 
@@ -113,9 +132,15 @@ With a file `f1-hd.dat` next to the program, the backgrounds appear in high defi
 
 The same file can hold letters, buttons and other small images four times as large as the game's. The program keeps a list of what the game draws and where (`runtime/draw.cpp`), and shows the large image for as long as the small one is still in the game's picture (`runtime/sprites.cpp`). Without `f1-hd.dat`, only the photos, logos and liveries of the editor are large.
 
-Textures of the cars, the circuits and the sky are there too. The runtime notes what the game's 3D drivers draw (`runtime/scene.asm`, `runtime/scene.cpp`), and the graphics card draws the same view again in the size of the window, with smooth edges. That also works without the file, with the game's own textures. The processor cannot do it: without Vulkan the 3D view looks as before. The game leaves out everything beyond a short distance; the runtime makes it draw the whole circuit.
+Textures of the cars, the circuits and the sky are there too. The runtime notes what the game's 3D drivers draw (`runtime/scene.asm`, `runtime/scene.cpp`), and the graphics card draws the same view again in the size of the window, with smooth edges. That also works without the file, with the game's own textures. The processor cannot do it: without Vulkan the 3D view looks as before. The game leaves out everything beyond a short distance; the runtime makes it draw the whole circuit. For the wide view it also widens the game's camera (`scene::widen`, called from `corrections.sci` when the game chooses a camera). `runtime/track.cpp` has the full screen view: its bar presses the game's own buttons.
 
 The file holds graphics made from those of the game, so it is not in this repository; the releases have it as a separate download. `tools/hd/pack.py` makes it from a folder of pictures and describes that folder; `tools/hd/pack_sprites.py` then adds the small images and the textures in the same way. A file made for one language also works with the other, but leaves faint traces of the other texts in some panels.
+
+## High-definition films
+
+With a file `f1-film.dat` next to the program, the 27 films of the game appear restored, in 1280x720. The game still plays its own film, with its sound: each frame that it shows is recognized by a checksum, and the restored one is shown instead (`runtime/films.cpp`). So skipping a film and saving during one work as before, and a film that is not in the file looks as it always did. In the widescreen shape the films also use the room left and right of the 4:3 picture; in the original shape only their middle shows.
+
+The films are compressed as H.264, which the processor decodes on a thread of its own. `tools/films/pack.py` makes the file from the disc and a folder of MP4 files, and says what these must be like. The films belong to the game, so the file is a separate download and not in this repository.
 
 ## Drawing
 
@@ -247,16 +272,19 @@ MinGW-w64 builds the same Windows program without leaving Linux. These steps wer
 
 The result is `build-windows/f1-launcher.exe`. Copy that one file to the Windows PC; it needs no DLL and no other file.
 
-### Link to the HD graphics
+### Links to the HD graphics and films
 
-The launcher only has the button *Download* when it is compiled with links to the files. Without them everything else works, and *Choose file* stays. Give your own links, which must start with `https://`:
+The launcher only has the button *Download* when it is compiled with links to the files, separately for each file. Without them everything else works, and *Choose file* stays. Give your own links, which must start with `https://`:
 
 ```sh
 cmake -S . -B build -DCMAKE_BUILD_TYPE=Release \
-    -DF1_HD_ITALIAN_URL=https://example.com/f1-hd.dat -DF1_HD_ENGLISH_URL=https://example.com/f1-hd-english.dat
+    -DF1_HD_ITALIAN_URL=https://example.com/f1-hd.dat -DF1_HD_ENGLISH_URL=https://example.com/f1-hd-english.dat \
+    -DF1_FILMS_URL=https://example.com/f1-film.dat
 ```
 
-or put `-C packaging/hd-links.cmake` right after `cmake` for the links of our own releases. For a new release with new graphics, upload the files first, then change the links in that file and the version in `CMakeLists.txt`. On Linux the download uses the system's libcurl, on Windows WinHTTP.
+or put `-C packaging/hd-links.cmake` right after `cmake` for the links of our own releases. For a new release with new graphics, upload the files first, then change the links in that file and the version in `CMakeLists.txt`. The films are in a release of their own with the tag `hd-movies`, which does not change.
+
+*Check for updates* works in launchers compiled with `F1_RELEASES_URL`, the address of the list of releases in GitHub's API, which that file has as well. It takes the highest version among releases that have a tag made of numbers, such as `0.10.6`, are no prerelease, and have a file whose name ends with `-Linux-x64.AppImage` or `-Windows-x64.zip`. The HD graphics come from the newest release up to the launcher's own version that has `f1-hd.dat` or `f1-hd-english.dat`; the links are for when GitHub's list cannot be read. So upload changed files to the release before you publish it. What it shows of a release's text is the section under a heading such as *Novità* or *What's new*; an English part comes after a heading *English*. On Linux the download uses the system's libcurl, on Windows WinHTTP.
 
 ### Without the launcher
 
@@ -284,11 +312,11 @@ The code of this project is free software under the [GNU General Public License,
 
 The license does not cover:
 
-- **The game.** *F1 Manager Professional*, its program, graphics, sound and trademarks belong to their owners. Nothing here gives you rights to them, so do not share the installed game, or your ISO. The graphics in `f1-hd.dat` are made from those of the game and are not covered either.
+- **The game.** *F1 Manager Professional*, its program, graphics, sound and trademarks belong to their owners. Nothing here gives you rights to them, so do not share the installed game, or your ISO. The graphics in `f1-hd.dat` and the films in `f1-film.dat` are made from those of the game and are not covered either.
 - **Third-party code**, which keeps its own licenses, listed below.
 
 ## Third-party code
 
-See `third_party/sr/README.md` for the origin and licenses of SR and udis86, `third_party/nasm/README.md` for NASM, and `third_party/vulkan/README.md` for the Vulkan headers. The menu uses stb_truetype, the high-definition graphics use stb_image and the editor uses stb_image_write, all from [stb](https://github.com/nothings/stb) (public domain or MIT). SDL 2 (zlib license) is part of the Linux files of a release, and the AppImage starts with the [AppImage runtime](https://github.com/AppImage/type2-runtime) (MIT). The menu's font is [Barlow Condensed](https://github.com/jpt/barlow) (SIL Open Font License, in `third_party/barlow/OFL.txt`).
+See `third_party/sr/README.md` for the origin and licenses of SR and udis86, `third_party/nasm/README.md` for NASM, and `third_party/vulkan/README.md` for the Vulkan headers and `third_party/openh264/README.md` for OpenH264, which decodes the films (BSD 2-Clause). The menu uses stb_truetype, the high-definition graphics use stb_image and the editor uses stb_image_write, all from [stb](https://github.com/nothings/stb) (public domain or MIT). SDL 2 (zlib license) is part of the Linux files of a release, and the AppImage starts with the [AppImage runtime](https://github.com/AppImage/type2-runtime) (MIT). The menu's font is [Barlow Condensed](https://github.com/jpt/barlow) (SIL Open Font License, in `third_party/barlow/OFL.txt`).
 
 The letters and buttons in our `f1-hd.dat` are drawn with the fonts [Jost](https://github.com/indestructible-type/Jost), [Michroma](https://github.com/googlefonts/Michroma-font) and [Liberation Sans](https://github.com/liberationfonts/liberation-fonts) (all SIL Open Font License), and other images are enlarged with [Real-ESRGAN](https://github.com/xinntao/Real-ESRGAN) (BSD 3-Clause). None of these is part of this repository or of the programs.

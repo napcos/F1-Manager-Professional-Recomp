@@ -1,5 +1,7 @@
 #include "dos.hpp"
 
+#include "films.hpp"
+
 #include "divide.hpp"
 #include "drivers.hpp"
 #include "files.hpp"
@@ -7,6 +9,7 @@
 #include "input.hpp"
 #include "interrupts.hpp"
 #include "memory.hpp"
+#include "scene.hpp"
 #include "seasons.hpp"
 #include "sound.hpp"
 #include "state.hpp"
@@ -130,6 +133,7 @@ void dos_call(Registers& r) {
         int opened = 0;
         const int error = files->open(name(), (low(r.eax) & 3) != 0, opened);
         if (tracing) std::fprintf(stderr, "open %s: %d\n", name().c_str(), error);
+        if (!error) films::opened(name());
         return finish(r, error, static_cast<std::uint32_t>(opened));
     }
     case 0x3e:
@@ -396,6 +400,7 @@ extern "C" void X86_InterruptProcedure(std::uint32_t number, std::uint32_t frame
     if (number == 0x100 || number == 0x101) return delay_call(number, r);
     if (number == 0x102) return drivers::loaded(r.eax, r.edx); // not a real one either
     if (number >= seasons::of_new_games && number <= seasons::points) return seasons::call(number, r);
+    if (number == scene::camera_call) return scene::camera_chosen();
     if (number == 0x31) return dpmi_call(r);
     if (number == 0x33 && input::mouse_call(r)) return;
     if (number == 0x10 && video::bios_call(r)) return;

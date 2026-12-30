@@ -96,6 +96,7 @@ void read_settings() {
         else if (name == "altezza") look.size.height = std::clamp(value, 240, 16384);
         else if (name == "forma") look.shape = static_cast<window::Shape>(std::clamp(value, 0, 2));
         else if (name == "filtro") look.filter = static_cast<window::Filter>(std::clamp(value, 0, 2));
+        else if (name == "vista_3d") look.view = static_cast<window::View>(std::clamp(value, 0, 2));
     }
 }
 
@@ -104,7 +105,8 @@ bool write_settings() {
     fs::create_directories(folder, error);
     std::ofstream out(folder / "schermo.txt");
     out << "schermo_intero " << look.fullscreen << "\nlarghezza " << look.size.width << "\naltezza " << look.size.height
-        << "\nforma " << static_cast<int>(look.shape) << "\nfiltro " << static_cast<int>(look.filter) << "\n";
+        << "\nforma " << static_cast<int>(look.shape) << "\nfiltro " << static_cast<int>(look.filter)
+        << "\nvista_3d " << static_cast<int>(look.view) << "\n";
     out.close();
     return !out.fail();
 }
@@ -209,11 +211,11 @@ void show_page(Page next, int select) {
     items.clear();
     say("");
     const bool tight = next == Page::screen || next == Page::main || next == Page::cheats; // six rows or more
-    const float height = next == Page::cheats || next == Page::main ? 64 : tight ? 68 : 76;
+    const float height = tight ? 64 : 76;
     float y = tight ? 106 : 130;
     const auto row = [&](const std::string& label, const std::string& value, std::function<void()> choose, std::function<void(int)> turn = nullptr) {
         items.push_back({{100, y, 760, height}, label, value, std::move(choose), std::move(turn)});
-        y += height + (next == Page::cheats || next == Page::main ? 12.f : tight ? 14.f : 16.f);
+        y += height + (tight ? 12.f : 16.f);
     };
     // A row with a value: the arrow keys go both ways, a click goes on to the next.
     const auto option = [&](const std::string& label, const std::string& value, std::function<void(int)> change) {
@@ -233,6 +235,7 @@ void show_page(Page next, int select) {
         row(tr("Carica partita", "Load game"), "", [] { show_page(Page::load); });
         row(tr("Schermo", "Screen"), "", [] {
             chosen = look;
+            chosen.view = window::view(); // it also changes without this menu
             show_page(Page::screen);
         });
         row(tr("Trucchi", "Cheats"), "", [] { show_page(Page::cheats); });
@@ -261,10 +264,21 @@ void show_page(Page next, int select) {
             option(tr("Filtro", "Filter"), names[static_cast<int>(chosen.filter)],
                    [](int step) { chosen.filter = static_cast<window::Filter>((static_cast<int>(chosen.filter) + step + 3) % 3); });
         }
+        if (window::graphics_card().empty() || chosen.filter != window::Filter::hd) {
+            row(tr("Vista 3D", "3D view"), window::graphics_card().empty() ? tr("Originale, senza Vulkan", "Original, without Vulkan") : tr("Originale, senza filtro HD", "Original, without the HD filter"), nullptr);
+        } else {
+            // Beside the screen there is only room with the scenery.
+            const bool room = window::has_scenery() && chosen.shape == window::Shape::wide;
+            const char* names[] = {tr("Originale", "Original"), room ? "Widescreen" : tr("Originale", "Original"), tr("Schermo intero", "Full screen")};
+            option(tr("Vista 3D", "3D view"), names[static_cast<int>(chosen.view)], [=](int step) {
+                do chosen.view = static_cast<window::View>((static_cast<int>(chosen.view) + step + 3) % 3);
+                while (!room && chosen.view == window::View::original); // the same as wide then
+            });
+        }
         row(tr("Applica", "Apply"), "", [] {
             look = chosen;
             window::change(look);
-            show_page(Page::screen, 4);
+            show_page(Page::screen, 5);
             if (write_settings()) say(tr("Impostazioni salvate", "Settings saved"));
             else say(tr("Impossibile salvare le impostazioni", "Cannot save the settings"), true);
         });

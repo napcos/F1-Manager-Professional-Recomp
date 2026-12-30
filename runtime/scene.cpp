@@ -30,6 +30,38 @@ void look_far() {
     std::memcpy(place, &far_away, sizeof far_away);
 }
 
+// The game's camera, or null when there is none: what the 3D library has after
+// its name, with the number of its kind at 4 and its aspect at 0x10. The game
+// has a pointer to the thing that carries it, and the size of the view.
+constexpr std::int32_t carrier = -0x2ce, view_size = -0x3e2; // from the sliders
+constexpr std::uint32_t camera_in_carrier = 0x5c, kind_at = 4, aspect_at = 0x10;
+constexpr std::uint8_t perspective = 4;
+float wanted_aspect = 0;
+
+std::uint8_t* camera(float& usual_aspect) {
+    std::uint32_t at;
+    std::int16_t size[2];
+    std::memcpy(&at, game::sliders + carrier, sizeof at);
+    std::memcpy(size, game::sliders + view_size, sizeof size);
+    if (!at || size[0] < 16 || size[1] < 16) return nullptr;
+    std::memcpy(&at, guest_pointer(at + camera_in_carrier), sizeof at);
+    if (!at || *guest_pointer(at + kind_at) != perspective) return nullptr;
+    usual_aspect = static_cast<float>(size[0]) / static_cast<float>(size[1]);
+    return guest_pointer(at);
+}
+void set_aspect(float aspect) {
+    float usual = 0;
+    auto* to = camera(usual);
+    if (!to) return;
+    if (aspect == 0) aspect = usual;
+    std::memcpy(to + aspect_at, &aspect, sizeof aspect);
+}
+float aspect_now() {
+    float usual = 0, now = 0;
+    if (const auto* from = camera(usual)) std::memcpy(&now, from + aspect_at, sizeof now);
+    return now > 0.1f && now < 20 ? now : usual;
+}
+
 // What the 3D library draws, in order of the numbers that "softizf.dll" gives
 // its functions: with (T) a texture, (I) light that varies between the corners,
 // (F) light of the first corner. All look at the distance. The size of the
@@ -340,6 +372,8 @@ void record_triangle(std::uint32_t kind, std::uint32_t arguments) {
     if (!next || next->width != static_cast<int>(work->colours.width) || next->height != static_cast<int>(work->colours.height)) {
         next = std::make_shared<Scene>();
         next->width = static_cast<int>(work->colours.width), next->height = static_cast<int>(work->colours.height);
+        next->aspect = aspect_now();
+        if (next->aspect == 0) next->aspect = static_cast<float>(next->width) / static_cast<float>(next->height);
         if (!recent.empty()) next->corners.reserve(recent.back()->corners.size() + 1000);
         ++scene_number;
         last_base = 0;
@@ -402,8 +436,14 @@ void scene::start(Files& where) {
     }
 }
 
+unsigned scene::drawn() { return scene_number; }
+void scene::widen(float aspect) { wanted_aspect = aspect; }
+void scene::narrow() { set_aspect(0); }
+void scene::camera_chosen() { set_aspect(wanted_aspect); }
+
 void scene::finish() {
     look_far();
+    set_aspect(wanted_aspect);
     if (!next || finished || !usable(work->colours, 1) || !usable(work->depth, 2) || next->width != static_cast<int>(work->colours.width) ||
         next->height != static_cast<int>(work->colours.height))
         return;
@@ -445,7 +485,7 @@ ShownScene scene::find(const std::uint8_t* numbers) {
     const auto consider = [&](const std::shared_ptr<const Scene>& scene, int left, int top) {
         const float good = matches(*scene, left, top);
         if (good <= best) return;
-        best = good, shown.scene = scene, shown.left = left, shown.top = top;
+        best = shown.same = good, shown.scene = scene, shown.left = left, shown.top = top;
     };
     for (auto it = recent.rbegin(); it != recent.rend(); ++it) consider(*it, last_left, last_top);
     // Elsewhere, at a row in the middle that has some different colours.

@@ -11,6 +11,7 @@
 #include "input.hpp"
 #include "interrupts.hpp"
 #include "memory.hpp"
+#include "scene.hpp"
 #include "sound.hpp"
 #include "sprites.hpp"
 #include "state.hpp"
@@ -172,6 +173,7 @@ snapshot::Info snapshot::inspect(const fs::path& path) {
 
 std::string snapshot::save(const fs::path& path) {
     try {
+        scene::narrow(); // for versions that cannot widen it
         State state;
         everything(state);
         const auto packed = pack(state.bytes());

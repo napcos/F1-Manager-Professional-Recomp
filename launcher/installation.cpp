@@ -21,10 +21,10 @@ const EmbeddedFile& embedded(const char* name) {
     return *file;
 }
 
-void installation::run(const fs::path& disc, const fs::path& backgrounds, const fs::path& folder, const std::function<void(install::Progress)>& report,
+void installation::run(const fs::path& disc, const fs::path& backgrounds, const fs::path& films, const fs::path& folder, const std::function<void(install::Progress)>& report,
                        const std::atomic<bool>& cancel) {
     const auto &runtime = embedded("runtime"), &licenses = embedded("licenses");
-    install::run({disc, backgrounds, folder, runtime.data, runtime.size}, report, cancel);
+    install::run({disc, backgrounds, films, folder, runtime.data, runtime.size}, report, cancel);
     std::ofstream(folder / "LICENZE.txt", std::ios::binary).write(reinterpret_cast<const char*>(licenses.data), static_cast<std::streamsize>(licenses.size));
     std::error_code error;
     if (!fs::exists(recomp::language_file(folder / "f1-data"), error)) recomp::write_language(folder / "f1-data");
