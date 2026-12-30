@@ -398,7 +398,7 @@ void Launcher::finish_download() {
     worker_.join();
     finished_ = false;
     if (getting_ == Download::launcher) return finish_launcher_update();
-    if (updating_) return finish_update({}); // the game works with the graphics of before too
+    if (updating_) return finish_update(error_);
     if (cancel_) return show(Page::setup);
     if (!error_.empty()) return show(Page::failed);
     if (getting_ == Download::films) {
@@ -507,8 +507,15 @@ void Launcher::finish_update(const std::string& error) {
         find_outdated();
         return show(start_page());
     }
-    if (!error.empty()) update_errors_ += (update_errors_.empty() ? "" : "\n") + folder.u8string() + "\n" + error;
-    // A new release can have better graphics. The films do not change.
+    if (page_ == Page::downloading) {
+        // The game works with the graphics of before too. Without this file it
+        // still counts as an old one, so that the player can try again.
+        if (std::error_code ignored; !error.empty() && (!cancel_ || end_)) fs::remove(folder / install::record_name, ignored);
+        if (!error.empty() && !cancel_) update_errors_ += (update_errors_.empty() ? "" : "\n") + folder.u8string() + "\n" + tr("Il gioco è aggiornato, ma la grafica HD è ancora quella di prima. ", "The game is updated, but the HD graphics are still the earlier ones. ") + error;
+    } else if (!error.empty()) {
+        update_errors_ += (update_errors_.empty() ? "" : "\n") + folder.u8string() + "\n" + error;
+    }
+    // Always those of the new release. The films do not change.
     if (error.empty() && !end_ && page_ == Page::working && is_file(folder / install::backgrounds_name)) {
         try {
             DiscSource disc(folder / install::program_name);
@@ -520,7 +527,7 @@ void Launcher::finish_update(const std::string& error) {
             getting_ = Download::graphics;
             received_ = expected_ = 0;
             return start_worker(Page::downloading, [this, folder, edition = edition_] {
-                download::backgrounds(edition, folder, [this](std::uint64_t done, std::uint64_t all) { expected_ = all, received_ = done; }, cancel_);
+                download::backgrounds(edition, folder, [this](std::uint64_t done, std::uint64_t all) { expected_ = all, received_ = done; }, cancel_, true);
             });
         }
     }

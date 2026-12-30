@@ -191,19 +191,34 @@ bool release::is_newer(const std::string& version, const std::string& than) {
     return !a.empty() && !b.empty() && a > b;
 }
 
-std::optional<release::Release> release::newest(const std::string& json, const std::string& now, bool windows) {
-    std::optional<Release> best;
-    const auto all = Reader(json).read();
+namespace {
+// The newest release that both of these accept, by its version and by the name
+// of one of its files.
+template <class Version, class Name>
+std::optional<release::Release> find(const Value& all, Version version_fits, Name name_fits) {
+    std::optional<release::Release> best;
     for (const auto& one : all.list) {
         const auto& version = one["tag_name"].text;
-        if (!is_public(one) || !is_newer(version, best ? best->version : now)) continue;
+        if (!is_public(one) || !version_fits(version) || (best && !release::is_newer(version, best->version))) continue;
         for (const auto& asset : one["assets"].list) {
-            const auto &name = asset["name"].text, &url = asset["browser_download_url"].text, &digest = asset["digest"].text;
-            if (!ends_with(name, windows ? "-windows-x64.zip" : "-linux-x64.appimage") || asset["state"].text != "uploaded" || url.compare(0, 8, "https://") != 0) continue;
-            best = Release{version, url, digest.compare(0, 7, "sha256:") == 0 ? digest.substr(7) : "", std::strtoull(asset["size"].text.c_str(), nullptr, 10), {}};
+            const auto &url = asset["browser_download_url"].text, &digest = asset["digest"].text;
+            if (!name_fits(asset["name"].text) || asset["state"].text != "uploaded" || url.compare(0, 8, "https://") != 0) continue;
+            best = release::Release{version, url, digest.compare(0, 7, "sha256:") == 0 ? digest.substr(7) : "", std::strtoull(asset["size"].text.c_str(), nullptr, 10), {}};
             break;
         }
     }
+    return best;
+}
+}
+
+std::optional<release::Release> release::with_file(const std::string& json, const std::string& now, const std::string& name) {
+    if (numbers(now).empty()) return {};
+    return find(Reader(json).read(), [&](const auto& version) { return !numbers(version).empty() && !is_newer(version, now); }, [&](const auto& file) { return file == name; });
+}
+
+std::optional<release::Release> release::newest(const std::string& json, const std::string& now, bool windows) {
+    const auto all = Reader(json).read();
+    auto best = find(all, [&](const auto& version) { return is_newer(version, now); }, [&](const auto& name) { return ends_with(name, windows ? "-windows-x64.zip" : "-linux-x64.appimage"); });
     if (!best) return best;
     for (const auto& one : all.list)
         if (const auto& version = one["tag_name"].text; is_public(one) && is_newer(version, now) && !is_newer(version, best->version)) best->notes.push_back({version, one["body"].text == "null" ? "" : one["body"].text});

@@ -34,6 +34,9 @@ bool is_newer(const std::string& version, const std::string& than);
 // GitHub's list of releases. Drafts and prereleases do not count.
 std::optional<Release> newest(const std::string& json, const std::string& now, bool windows);
 
+// The newest release up to this version that has a file of this name.
+std::optional<Release> with_file(const std::string& json, const std::string& now, const std::string& name);
+
 // One file out of a zip. Throws when it is not there or damaged.
 std::vector<std::uint8_t> unzip(const std::vector<std::uint8_t>& zip, const std::string& name);
 }

@@ -15,13 +15,15 @@ namespace download {
 const char* link(Edition edition); // empty when it was compiled without
 const char* films_link();            // the same for both editions
 
-// Puts the graphics for this edition into the game's folder, unless a file of
-// the same size is there already. An older file stays until the new one is
-// complete. Tells how many bytes are there, and of how many. Throws a message
+// Puts the graphics for this edition into the game's folder: those of the
+// release that this launcher belongs to, or when GitHub does not say which they
+// are, those behind the link. Nothing happens when the very same file is there
+// already. When only its size can be compared, that is enough unless "renew" is
+// set. An older file stays until the new one is complete. Tells how many bytes are there, and of how many. Throws a message
 // for the user, or tools::Cancelled.
 void backgrounds(Edition edition, const std::filesystem::path& folder, const std::function<void(std::uint64_t, std::uint64_t)>& report,
-                 const std::atomic<bool>& cancel);
-// The same for the films.
+                 const std::atomic<bool>& cancel, bool renew = false);
+// The films behind their link, unless a file of the same size is there.
 void films(const std::filesystem::path& folder, const std::function<void(std::uint64_t, std::uint64_t)>& report, const std::atomic<bool>& cancel);
 
 // What is at any https address, up to this many bytes.

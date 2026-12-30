@@ -83,6 +83,13 @@ int main() {
     check(linux_one->notes[0].text == "a \"quoted\" [text] {\xc3\xa8}\r\n\\", "the text of a release");
     check(release::newest("[" + entry("1.0", asset("a-Linux-x64.AppImage") + "], \"body\": \"\\ud83c\\udfc1\\u20ac\\u003c\", \"more\": [") + "]", "0.1", false)->notes[0].text == "\xf0\x9f\x8f\x81\xe2\x82\xac<", "characters by number");
 
+    const auto files = "[" + entry("0.10.7", asset("f1-hd.dat")) + "," + entry("hd-movies", asset("f1-hd.dat")) + "," + entry("0.10.6", asset("Game-0.10.6-Linux-x64.AppImage")) + "," + entry("0.10.5", asset("f1-hd-english.dat") + "," + asset("f1-hd.dat")) + "," + entry("0.10.4", asset("f1-hd.dat")) + "]";
+    const auto at = [&](const std::string& now) {
+        const auto found = release::with_file(files, now, "f1-hd.dat");
+        return found ? found->version : "";
+    };
+    check(at("0.10.7") == "0.10.7" && at("0.10.6") == "0.10.5" && at("0.10.4") == "0.10.4" && at("0.10.3").empty() && at("RTBETA").empty(), "the graphics of a version");
+
     using release::Line;
     const auto is = [](const std::vector<Line>& lines, const std::vector<Line>& wanted) {
         return lines.size() == wanted.size() && std::equal(lines.begin(), lines.end(), wanted.begin(), [](const Line& a, const Line& b) { return a.kind == b.kind && a.words == b.words; });
