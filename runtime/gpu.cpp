@@ -871,6 +871,7 @@ struct Gpu::Work {
     std::unique_ptr<Enlarger> enlarger;
     std::mutex enlarger_texts;
     std::string enlarger_name, enlarger_why;
+    std::atomic<enlarging::State> without_dlss{enlarging::State::no_card};
     Texture enlarged;
     using Clock = std::chrono::steady_clock;
     Clock::time_point last_step{}, next_sharper{};
@@ -883,7 +884,7 @@ struct Gpu::Work {
         VkPhysicalDeviceProperties about;
         GetPhysicalDeviceProperties(card, &about);
         const auto found = Enlarger::look(about, can_trace, folder, slow);
-        enlarger_kind = found.kind, enlarger_state = found.state;
+        enlarger_kind = found.kind, enlarger_state = found.state, without_dlss = found.dlss;
     }
     void open_enlarger(const std::filesystem::path& folder) {
         if (enlarger_state != enlarging::State::ready) return;
@@ -2064,7 +2065,7 @@ bool Gpu::can_trace() const { return work_->can_view && work_->can_trace; }
 enlarging::Found Gpu::enlarger() const {
     if (!work_->can_view) return {};
     const std::lock_guard lock(work_->enlarger_texts);
-    return {work_->enlarger_kind, work_->enlarger_state, work_->enlarger_name, work_->enlarger_why};
+    return {work_->enlarger_kind, work_->enlarger_state, work_->enlarger_name, work_->enlarger_why, work_->without_dlss};
 }
 void Gpu::repaint() {
     work_->hand_over([] {});

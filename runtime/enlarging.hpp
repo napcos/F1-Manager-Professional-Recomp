@@ -18,6 +18,7 @@ struct Found {
     State state = State::no_card;
     std::string name{}; // with its version, once it runs
     std::string why{};  // it failed
+    State dlss = State::no_card; // when FSR takes its place, what it lacks
 };
 constexpr int modes = 5; // quality, balanced, performance, ultra performance, native
 struct Wanted {

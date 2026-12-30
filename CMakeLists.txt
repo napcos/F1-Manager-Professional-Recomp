@@ -104,7 +104,7 @@ endif()
 # Stands in for DOS and the PC hardware: the game's program without the game.
 # The installer adds the converted code and the disc.
 add_executable(runtime runtime/main.cpp runtime/canvas.cpp runtime/cheats.cpp runtime/crash.cpp runtime/divide.cpp runtime/dos.cpp runtime/draw.asm runtime/draw.cpp runtime/drivers.cpp runtime/enlarger.cpp
-    runtime/files.cpp runtime/films.cpp runtime/game.cpp runtime/gpu.cpp runtime/input.cpp runtime/memory.cpp runtime/menu.cpp runtime/rays.cpp runtime/scene.asm runtime/scene.cpp runtime/scene_art.cpp runtime/scenery.cpp runtime/seasons.cpp runtime/snapshot.cpp runtime/sound.cpp runtime/sprites.cpp runtime/track.cpp
+    runtime/files.cpp runtime/films.cpp runtime/game.cpp runtime/gpu.cpp runtime/input.cpp runtime/memory.cpp runtime/menu.cpp runtime/new_editor.cpp runtime/rays.cpp runtime/scene.asm runtime/scene.cpp runtime/scene_art.cpp runtime/scenery.cpp runtime/seasons.cpp runtime/snapshot.cpp runtime/sound.cpp runtime/sprites.cpp runtime/track.cpp
     runtime/upscale.cpp runtime/video.cpp runtime/window.cpp runtime/world.cpp runtime/font.asm)
 target_include_directories(runtime PRIVATE include runtime ${sr_asm} third_party/stb third_party/barlow third_party/vulkan)
 set_source_files_properties(runtime/font.asm PROPERTIES

@@ -9,6 +9,7 @@
 #include "input.hpp"
 #include "interrupts.hpp"
 #include "memory.hpp"
+#include "new_editor.hpp"
 #include "scene.hpp"
 #include "seasons.hpp"
 #include "sound.hpp"
@@ -134,6 +135,7 @@ void dos_call(Registers& r) {
         const int error = files->open(name(), (low(r.eax) & 3) != 0, opened);
         if (tracing) std::fprintf(stderr, "open %s: %d\n", name().c_str(), error);
         if (!error) films::opened(name());
+        if (!error) new_editor::opened(name());
         return finish(r, error, static_cast<std::uint32_t>(opened));
     }
     case 0x3e:

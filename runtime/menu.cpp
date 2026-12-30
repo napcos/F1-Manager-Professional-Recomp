@@ -325,12 +325,14 @@ void show_page(Page next, int select) {
                                                           : tr("Non disponibile su questa scheda", "Not available on this graphics card"), nullptr);
         }
         {
-            const auto [kind, state, name, why_failed] = window::enlarger();
+            const auto found = window::enlarger();
+            const auto kind = found.kind;
+            const auto state = found.state;
             using enlarging::State;
             const bool fsr = kind == enlarging::Kind::fsr;
             const char* const label = tr("Upscaling AI", "AI upscaling");
             if (usable && state == State::ready) {
-                option(label, !chosen.enlarging.on ? "No" : name, [](int) { chosen.enlarging.on = !chosen.enlarging.on; });
+                option(label, !chosen.enlarging.on ? "No" : found.name, [](int) { chosen.enlarging.on = !chosen.enlarging.on; });
                 const char* modes[enlarging::modes] = {tr("Qualità", "Quality"), tr("Bilanciato", "Balanced"), tr("Prestazioni", "Performance"),
                                                        tr("Ultra prestazioni", "Ultra performance"), tr("Nativa", "Native")};
                 const std::string mode = fsr ? tr("Modalità FSR", "FSR mode") : tr("Modalità DLSS", "DLSS mode");
@@ -352,6 +354,8 @@ void show_page(Page next, int select) {
         row(tr("Indietro", "Back"), "", go_back);
         say(drawn ? tr("Disegna Vulkan: ", "Drawn by Vulkan: ") + window::graphics_card() : tr("Disegna il processore, senza Vulkan", "Drawn by the processor, without Vulkan"));
         if (const auto found = window::enlarger(); drawn && found.state == enlarging::State::failed) say(found.why, true);
+        else if (drawn && found.dlss == enlarging::State::not_built) say(tr("FSR al posto di DLSS, che manca in questa versione del gioco.", "FSR instead of DLSS, which this version of the game lacks."));
+        else if (drawn && found.dlss == enlarging::State::not_installed) say(tr("FSR al posto di DLSS, che è da scaricare nel launcher.", "FSR instead of DLSS, which you can download in the launcher."));
         break;
     }
     case Page::cheats: {

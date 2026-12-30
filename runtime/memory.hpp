@@ -12,6 +12,9 @@ std::uint32_t largest_free();
 // Memory below 1 MiB, for buffers the game shares with real-mode DOS drivers
 // and for the VGA window. Exits with a message if the system refuses it.
 void map_low();
+// An environment variable that Windows programs started from here must not get:
+// it says that this process was started again to have that memory.
+constexpr wchar_t mark[] = L"F1_LOW_MEMORY";
 std::uint32_t allocate_low(std::uint32_t size); // 16-byte aligned, 0 when full
 bool release_low(std::uint32_t address);
 

@@ -8,6 +8,7 @@
 #include "interrupts.hpp"
 #include "memory.hpp"
 #include "menu.hpp"
+#include "new_editor.hpp"
 #include "scene.hpp"
 #include "seasons.hpp"
 #include "snapshot.hpp"
@@ -115,6 +116,7 @@ int main(int argc, char** argv) {
         video::start(screenshot, trace);
         menu::start(data / "menu", wanted);
         dos::start(files, trace);
+        new_editor::start(program, data);
         seasons::start(files);
         sound::start(files, recording);
         input::start();

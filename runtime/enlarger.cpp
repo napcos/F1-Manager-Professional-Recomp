@@ -197,7 +197,7 @@ Enlarger::Found Enlarger::look(const VkPhysicalDeviceProperties& card, bool can_
 #endif
     }
 #ifdef _WIN32
-    if (installed(folder_of(folder, Kind::fsr), Kind::fsr)) return {Kind::fsr, State::ready};
+    if (installed(folder_of(folder, Kind::fsr), Kind::fsr)) return {Kind::fsr, State::ready, {}, {}, found.state};
     if (card.vendorID != nvidia) return {Kind::fsr, State::not_installed};
 #else
     if (card.vendorID == amd) return {Kind::fsr, State::other_system};

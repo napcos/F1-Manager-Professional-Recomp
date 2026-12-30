@@ -44,7 +44,7 @@ The converted game starts, plays its films with sound and plays a whole race wee
 
 At the end it lets the graphics driver compile the game's shaders, which are kept in `f1-data/shaders.bin`. The game renews them by itself after a change of driver or graphics card.
 
-After that it starts the game, also the next time you open it. The launcher itself has nothing of the game inside, so it can be shared.
+After that you are on its first page, as the next time you open it. The launcher stays open while you play; until the game ends it cannot install or update it. The launcher itself has nothing of the game inside, so it can be shared.
 
 ### Updates
 
@@ -123,7 +123,7 @@ Keys: **left** and **right** change the car, **F11**, **Esc** or the right mouse
 
 ## Editor
 
-*Editor* on the launcher's first page changes the installed game, further than the game's own editor does:
+*Editor* on the launcher's first page changes the installed game, further than the game's own editor does. It has taken the place of that one: *Editor* in the game's start menu closes the game and opens it (`runtime/new_editor.cpp`). Only a game that finds no launcher, for example after you deleted it, still has the old one.
 
 | Page | What |
 |---|---|

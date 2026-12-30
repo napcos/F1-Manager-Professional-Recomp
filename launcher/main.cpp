@@ -11,6 +11,7 @@
 #include "installation.hpp"
 #include "payload.hpp"
 #include "recomp/language.hpp"
+#include "recomp/launcher_link.hpp"
 #include "tools.hpp"
 #include "update.hpp"
 
@@ -55,7 +56,7 @@ bool is_folder(const fs::path& path) {
     return !path.empty() && fs::is_directory(path, error);
 }
 
-enum class Page { home, setup, browse, working, done, failed, licenses, editor, downloading, upscaling, checking, offer };
+enum class Page { home, setup, browse, working, failed, licenses, editor, downloading, upscaling, checking, offer };
 enum class Download { graphics, films, launcher };
 
 struct Item {
@@ -75,7 +76,7 @@ struct Choice {
 
 class Launcher : public desktop::Listener, public EditorPage::Host {
 public:
-    void run(bool updated);
+    void run(bool updated, const fs::path& game); // the game whose editor to open, if any
 
     void moved(int x, int y) override;
     void clicked(int x, int y) override;
@@ -138,6 +139,8 @@ private:
     };
     std::vector<NoteLine> notes_; // what is new, as it is on the page
     bool outdated_ = false, updating_ = false, updated_ = false;
+    bool just_installed_ = false;
+    Clock::time_point game_start_;
     std::vector<fs::path> waiting_; // the first is being updated
     std::string update_errors_;
     float shown_progress_ = -1;
@@ -180,6 +183,9 @@ private:
     void start_upscaler(const upscalers::Upscaler& upscaler);
     void draw_upscalers(Canvas& canvas);
     void play();
+    void not_started();
+    void follow_game();
+    void remember(const fs::path& game);
     void edit();
     void change_language();
     void choose(const std::string& title, const desktop::FileType* type, std::function<void(const fs::path&)> found) override;
@@ -328,7 +334,7 @@ void Launcher::browse(const fs::path& place) {
 void Launcher::start_installation() {
     if (!disc_.good || !folder_.good || (!backgrounds_.path.empty() && !backgrounds_.good) || (!films_.path.empty() && !films_.good)) return;
     write_settings();
-    updating_ = updated_ = false;
+    updating_ = updated_ = just_installed_ = false;
     progress_ = {install::Step::check, -1};
     step_start_ = Clock::now();
     start_worker(Page::working, [this, disc = disc_.path, backgrounds = backgrounds_.path, films = films_.path, folder = folder_.path] {
@@ -382,7 +388,9 @@ void Launcher::finish_installation() {
     set_folder(folder_.path);
     find_outdated();
     write_settings();
-    show(Page::done);
+    remember(installed_.parent_path());
+    just_installed_ = true;
+    show(Page::home);
 }
 
 // Right into the game's folder, which saves a copy, and gives a game that is
@@ -518,7 +526,9 @@ void Launcher::update_next() {
     write_settings();
     if (!update_errors_.empty()) return fail(update_errors_);
     updated_ = any;
-    show(any ? Page::done : start_page());
+    if (any)
+        for (const auto& folder : folders_) remember(folder);
+    show(start_page());
 }
 
 // After the game itself, and again after its graphics.
@@ -577,13 +587,37 @@ float Launcher::progress() {
 
 void Launcher::play() {
     const auto log = installed_.parent_path() / "f1.log";
-    if (desktop::start_program(installed_, log)) {
-        end_ = true;
-        return;
+    remember(installed_.parent_path());
+    updated_ = just_installed_ = false;
+    if (desktop::start_game(installed_, log)) {
+        game_start_ = Clock::now();
+        return show(Page::home);
     }
-    std::ifstream in(log);
+    not_started();
+}
+
+void Launcher::not_started() {
+    std::ifstream in(installed_.parent_path() / "f1.log");
     error_ = tr("Il gioco non è partito.\n", "The game did not start.\n") + std::string(std::istreambuf_iterator<char>(in), {});
     show(Page::failed);
+}
+
+// So that the game finds this launcher, see launcher_link.hpp.
+void Launcher::remember(const fs::path& game) {
+    if (installation::data_folder().empty() && is_file(game / install::program_name)) recomp::launcher_link::write(game / "f1-data", update::program());
+}
+
+void Launcher::follow_game() {
+    const auto code = desktop::game_ended();
+    if (!code) return;
+    dirty_ = true;
+    if (*code == recomp::launcher_link::editor_code) {
+        desktop::come_forward();
+        if (page_ == Page::home) return edit(); // elsewhere the player is busy
+    } else if (*code && Clock::now() - game_start_ < std::chrono::seconds(5) && page_ == Page::home) {
+        return not_started();
+    }
+    if (page_ != Page::editor) show(page_); // what had to wait for it
 }
 
 // The editor
@@ -653,11 +687,14 @@ void Launcher::build_items() {
             row(y, label, std::move(choose), strong, height);
             y += step;
         };
-        next(tr("Gioca", "Play"), [this] { play(); }, true);
-        if (outdated_) next(std::string(tr("Aggiorna il gioco alla ", "Update the game to ")) + F1_VERSION, [this] { update_games(); }, true);
+        // Its files cannot change while it runs.
+        const bool runs = desktop::game_runs();
+        const auto unless_it_runs = [runs](std::function<void()> choose) { return runs ? nullptr : std::move(choose); };
+        next(runs ? tr("Il gioco è aperto", "The game is open") : tr("Gioca", "Play"), unless_it_runs([this] { play(); }), true);
+        if (outdated_) next(std::string(tr("Aggiorna il gioco alla ", "Update the game to ")) + F1_VERSION, unless_it_runs([this] { update_games(); }), true);
         next("Editor", [this] { edit(); });
         next(upscalers::all().size() > 1 ? tr("DLSS e FSR 4 (facoltativi)", "DLSS and FSR 4 (optional)") : tr("DLSS (facoltativo)", "DLSS (optional)"), [this] { show(Page::upscaling); });
-        next(tr("Reinstalla o cambia grafica", "Reinstall or change graphics"), [this] { show(Page::setup); });
+        next(tr("Reinstalla o cambia grafica", "Reinstall or change graphics"), unless_it_runs([this] { show(Page::setup); }));
         next(tr("Apri la cartella del gioco", "Open the game's folder"), [this] { desktop::show_folder(installed_.parent_path()); });
         next(tr("Esci", "Quit"), [this] { end_ = true; });
         break;
@@ -715,11 +752,6 @@ void Launcher::build_items() {
     case Page::checking:
         items_.push_back({{370, 560, 220, 50}, tr("Annulla", "Cancel"), [this] { cancel_ = true; }, 20});
         break;
-    case Page::done:
-        row(330, tr("Gioca", "Play"), [this] { play(); }, true);
-        row(416, tr("Apri la cartella del gioco", "Open the game's folder"), [this] { desktop::show_folder(installed_.parent_path()); });
-        row(502, tr("Chiudi", "Close"), [this] { end_ = true; });
-        break;
     case Page::failed:
         row(500, tr("Indietro", "Back"), [this] { show(fetched_ ? Page::upscaling : start_page()); }, true);
         break;
@@ -750,7 +782,7 @@ void Launcher::build_items() {
     }
     case Page::editor: break; // draws its own
     }
-    if ((page_ == Page::home || page_ == Page::setup) && update::is_possible()) items_.push_back({{596, 64, 212, 30}, tr("Cerca aggiornamenti", "Check for updates"), [this] { check_for_updates(); }, 16});
+    if ((page_ == Page::home || page_ == Page::setup) && update::is_possible() && !desktop::game_runs()) items_.push_back({{596, 64, 212, 30}, tr("Cerca aggiornamenti", "Check for updates"), [this] { check_for_updates(); }, 16});
     // To the other language, in that language.
     if (page_ != Page::working && page_ != Page::downloading && page_ != Page::checking && page_ != Page::browse && page_ != Page::failed) items_.push_back({{820, 64, 100, 30}, tr("English", "Italiano"), [this] { change_language(); }, 16});
 }
@@ -915,13 +947,13 @@ void Launcher::draw() {
     canvas.fill({0, 106, width, 3}, orange, orange);
     canvas.text(game_name, 40, 40, 32, orange);
     canvas.text(F1_VERSION, 52 + Canvas::text_width(game_name, 32), 45, 16, grey);
-    const char* titles[] = {tr("Pronto a correre", "Ready to race"), tr("Installazione", "Installation"), message_.c_str(), updating_ ? tr("Aggiornamento del gioco", "Updating the game") : tr("Installazione in corso", "Installing"), updated_ ? tr("Aggiornamento completato", "Update complete") : tr("Installazione completata", "Installation complete"), tr("Qualcosa è andato storto", "Something went wrong"), tr("Licenze", "Licences"), "", fetched_ ? tr("Download in corso", "Downloading") : getting_ == Download::launcher ? tr("Aggiornamento", "Update") : getting_ == Download::films ? tr("Download dei filmati HD", "Downloading the HD films") : tr("Download della grafica HD", "Downloading the HD graphics"), tr("Ingrandimento con l'AI", "Enlarging with AI"), tr("Aggiornamento", "Update"), tr("Aggiornamento", "Update")};
+    const char* titles[] = {updated_ ? tr("Gioco aggiornato, i salvataggi sono rimasti", "Game updated, your saved games are still there") : just_installed_ ? tr("Gioco installato, il disco non serve più", "Game installed, the disc is no longer needed") : tr("Pronto a correre", "Ready to race"), tr("Installazione", "Installation"), message_.c_str(), updating_ ? tr("Aggiornamento del gioco", "Updating the game") : tr("Installazione in corso", "Installing"), tr("Qualcosa è andato storto", "Something went wrong"), tr("Licenze", "Licences"), "", fetched_ ? tr("Download in corso", "Downloading") : getting_ == Download::launcher ? tr("Aggiornamento", "Update") : getting_ == Download::films ? tr("Download dei filmati HD", "Downloading the HD films") : tr("Download della grafica HD", "Downloading the HD graphics"), tr("Ingrandimento con l'AI", "Enlarging with AI"), tr("Aggiornamento", "Update"), tr("Aggiornamento", "Update")};
     canvas.text(titles[static_cast<int>(page_)], 40, 84, 18, lilac);
 
     switch (page_) {
     case Page::editor: editor_->draw(canvas, scale_); break;
     case Page::home: {
-        const auto text = shorten(installed_.parent_path().u8string(), 17, 700);
+        const auto text = just_installed_ ? std::string(tr("Il programma contiene il gioco: non condividerlo.", "The program contains the game: do not share it.")) : shorten(installed_.parent_path().u8string(), 17, 700);
         canvas.text(text, 480 - Canvas::text_width(text, 17) / 2, 150, 17, grey);
         break;
     }
@@ -938,18 +970,6 @@ void Launcher::draw() {
         }
         const std::string text = page_ == Page::checking ? tr("Cerco una nuova versione…", "Looking for a new version…") : tr("Hai già la versione più recente.", "You already have the newest version.");
         canvas.text(text, 480 - Canvas::text_width(text, 26) / 2, 180, 26, white);
-        break;
-    }
-    case Page::done: {
-        const std::string lines[] = {updated_ ? std::string(tr("Il gioco è aggiornato alla versione ", "The game is now at version ")) + F1_VERSION + tr(". I salvataggi sono rimasti.", ". Your saved games are still there.") : tr("Il gioco è installato e non ha più bisogno del disco.", "The game is installed and no longer needs the disc."), shorten(installed_.parent_path().u8string(), 17, 800),
-                                     has_music_ && !updated_ ? tr("Le tracce audio del CD sono nella cartella music. Il gioco non le suona ancora.", "The audio tracks of the CD are in the folder music. The game does not play them yet.") : "",
-                                     tr("Il programma contiene il gioco: non condividerlo.", "The program contains the game: do not share it.")};
-        float y = 160;
-        for (const auto& line : lines) {
-            if (line.empty()) continue;
-            canvas.text(line, 480 - Canvas::text_width(line, 19) / 2, y, 19, y > 160 ? lilac : white);
-            y += 38;
-        }
         break;
     }
     case Page::failed: {
@@ -1044,7 +1064,7 @@ void Launcher::pressed(desktop::Key key) {
     if (key == desktop::Key::escape) {
         if (page_ == Page::working || page_ == Page::downloading || page_ == Page::checking) cancel_ = true;
         else if (page_ == Page::browse) show(asked_);
-        else if (page_ == Page::setup ? !installed_.empty() : page_ == Page::done || page_ == Page::upscaling) show(Page::home);
+        else if (page_ == Page::setup ? !installed_.empty() : page_ == Page::upscaling) show(Page::home);
         else if (page_ == Page::failed || page_ == Page::offer) show(fetched_ && page_ == Page::failed ? Page::upscaling : start_page());
         else if (page_ != Page::setup && page_ != Page::home) show(Page::setup);
         return;
@@ -1088,15 +1108,22 @@ void Launcher::closed() {
     end_ = true;
 }
 
-void Launcher::run(bool updated) {
+void Launcher::run(bool updated, const fs::path& game) {
     desktop::open("F1 Manager Professional - Launcher", {static_cast<int>(width), static_cast<int>(height)}, *this);
     read_settings();
     show(start_page());
+    if (!game.empty() && is_file(game / install::program_name)) { // the game asks for the editor
+        set_folder(game);
+        installed_ = game / install::program_name;
+        find_outdated();
+        edit();
+    }
     // The launcher of before may still be about to end.
     if (updated) update_games();
     else update::clean();
     desktop::Size drawn{};
     while (!end_ || worker_.joinable()) {
+        follow_game();
         if (finished_) {
             if (page_ == Page::checking) finish_check();
             else if (page_ == Page::downloading) finish_download();
@@ -1130,7 +1157,9 @@ int main(int argc, char** argv) {
     if (tools::run_as_tool(argc, argv, code) || command_line::run(argc, argv, code)) return code;
     try {
         Launcher launcher;
-        launcher.run(argc > 1 && std::strcmp(argv[1], update::after_option) == 0);
+        const auto words = command_line::arguments(argc, argv);
+        const bool edits = words.size() == 2 && words[0] == recomp::launcher_link::editor_option;
+        launcher.run(!words.empty() && words[0] == update::after_option, edits ? fs::u8path(words[1]) : fs::path());
     } catch (const std::exception& e) {
         std::fprintf(stderr, "%s\n", e.what());
         return 1;

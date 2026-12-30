@@ -33,16 +33,17 @@ fs::path find_program() {
 #endif
     return own;
 }
-// Found before that file gets another name, which the system would tell then.
-const fs::path& program() {
-    static const auto path = find_program();
-    return path;
-}
 
 fs::path earlier() {
-    auto path = program();
+    auto path = update::program();
     return path += ".old";
 }
+}
+
+// Found before that file gets another name, which the system would tell then.
+fs::path update::program() {
+    static const auto path = find_program();
+    return path;
 }
 
 bool update::is_possible() { return *F1_RELEASES_URL && installation::data_folder().empty(); }

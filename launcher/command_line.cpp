@@ -23,9 +23,8 @@
 
 namespace fs = std::filesystem;
 using recomp::tr;
-namespace {
-// In UTF-8, which main does not get on Windows.
-std::vector<std::string> arguments(int argc, char** argv) {
+
+std::vector<std::string> command_line::arguments(int argc, char** argv) {
 #ifdef _WIN32
     std::vector<std::string> found;
     int count = 0;
@@ -38,6 +37,7 @@ std::vector<std::string> arguments(int argc, char** argv) {
     return {argv + 1, argv + argc};
 }
 
+namespace {
 void say(const std::string& line) {
     std::printf("%s\n", line.c_str());
     std::fflush(stdout);
