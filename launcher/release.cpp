@@ -1,6 +1,7 @@
 #include "release.hpp"
 
 #include <algorithm>
+#include <cctype>
 #include <cstdlib>
 #include <map>
 #include <stdexcept>
@@ -56,6 +57,12 @@ private:
         ++at_;
         return true;
     }
+    unsigned unit() { // four hexadecimal digits
+        const auto digits = text_.substr(std::min(at_, text_.size()), 4);
+        if (digits.size() < 4 || digits.find_first_not_of("0123456789abcdefABCDEF") != std::string::npos) wrong();
+        at_ += 4;
+        return static_cast<unsigned>(std::strtoul(digits.c_str(), nullptr, 16));
+    }
     std::string string() {
         if (!take('"')) wrong();
         std::string out;
@@ -70,10 +77,19 @@ private:
             if (at_ >= text_.size()) wrong();
             const char escaped = text_[at_++];
             if (escaped == 'u') {
-                // Only descriptions have these, which nobody reads here.
-                if (text_.size() - at_ < 4) wrong();
-                at_ += 4;
-                out += '?';
+                auto code = unit();
+                // Two of them make one character beyond the first 65536.
+                if (code >= 0xd800 && code < 0xdc00 && text_.compare(at_, 2, "\\u") == 0) {
+                    at_ += 2;
+                    code = 0x10000 + ((code - 0xd800) << 10) + ((unit() - 0xdc00) & 0x3ff);
+                }
+                if (code < 0x80) {
+                    out += static_cast<char>(code);
+                } else {
+                    const int more = code < 0x800 ? 1 : code < 0x10000 ? 2 : 3;
+                    out += static_cast<char>((0xff00 >> (more + 1) & 0xff) | code >> 6 * more);
+                    for (int i = more; i--;) out += static_cast<char>(0x80 | (code >> 6 * i & 0x3f));
+                }
             } else {
                 out += escaped == 'n' ? '\n' : escaped == 't' ? '\t' : escaped == 'r' ? '\r' : escaped;
             }
@@ -118,9 +134,55 @@ std::vector<int> numbers(const std::string& version) {
     return out;
 }
 
-bool ends_with(std::string text, const std::string& end) {
+std::string lower(std::string text) {
     for (auto& c : text) c = c >= 'A' && c <= 'Z' ? static_cast<char>(c + 32) : c;
+    return text;
+}
+
+bool ends_with(const std::string& name, const std::string& end) {
+    const auto text = lower(name);
     return text.size() >= end.size() && text.compare(text.size() - end.size(), end.size(), end) == 0;
+}
+
+bool is_public(const Value& one) { return one["draft"].text == "false" && one["prerelease"].text == "false"; }
+
+std::string trimmed(const std::string& text) {
+    const auto from = text.find_first_not_of(" \t\r"), to = text.find_last_not_of(" \t\r");
+    return from == std::string::npos ? "" : text.substr(from, to - from + 1);
+}
+
+// The words of a line of Markdown.
+std::string plain(const std::string& text) {
+    std::string out;
+    for (std::size_t at = 0; at < text.size(); ++at) {
+        const char c = text[at];
+        const auto byte = static_cast<unsigned char>(c);
+        if (c == '\\' && at + 1 < text.size() && std::ispunct(static_cast<unsigned char>(text[at + 1]))) {
+            out += text[++at];
+        } else if (c == '`' || (c == '*' && !(at && text[at - 1] == ' ' && at + 1 < text.size() && text[at + 1] == ' '))) {
+            continue;
+        } else if (c == '<' && at + 1 < text.size() && (std::isalpha(static_cast<unsigned char>(text[at + 1])) || text[at + 1] == '/' || text[at + 1] == '!') && text.find('>', at) != std::string::npos) {
+            at = text.find('>', at);
+        } else if (c == '!' && at + 1 < text.size() && text[at + 1] == '[' && text.find(')', at) != std::string::npos) {
+            at = text.find(')', at); // a picture
+        } else if (c == '[' && text.find("](", at) != std::string::npos && text.find(')', text.find("](", at)) != std::string::npos) {
+            const auto middle = text.find("](", at);
+            out += plain(text.substr(at + 1, middle - at - 1));
+            at = text.find(')', middle);
+        } else if (byte >= 0xf0) {
+            at += 3; // emoji
+        } else if (byte >= 0xe2 && at + 2 < text.size()) {
+            const unsigned code = (byte & 0xfu) << 12 | (static_cast<unsigned char>(text[at + 1]) & 0x3fu) << 6 | (static_cast<unsigned char>(text[at + 2]) & 0x3fu);
+            const bool symbol = (code >= 0x2300 && code < 0x2c00) || code == 0x200d || code == 0x2139 || code == 0xfe0f;
+            if (!symbol) out.append(text, at, 3);
+            at += 2;
+        } else {
+            out += c;
+        }
+    }
+    // What was taken out can leave two spaces.
+    for (std::size_t two; (two = out.find("  ")) != std::string::npos;) out.erase(two, 1);
+    return trimmed(out);
 }
 }
 
@@ -131,17 +193,77 @@ bool release::is_newer(const std::string& version, const std::string& than) {
 
 std::optional<release::Release> release::newest(const std::string& json, const std::string& now, bool windows) {
     std::optional<Release> best;
-    for (const auto& one : Reader(json).read().list) {
+    const auto all = Reader(json).read();
+    for (const auto& one : all.list) {
         const auto& version = one["tag_name"].text;
-        if (one["draft"].text != "false" || one["prerelease"].text != "false" || !is_newer(version, best ? best->version : now)) continue;
+        if (!is_public(one) || !is_newer(version, best ? best->version : now)) continue;
         for (const auto& asset : one["assets"].list) {
             const auto &name = asset["name"].text, &url = asset["browser_download_url"].text, &digest = asset["digest"].text;
             if (!ends_with(name, windows ? "-windows-x64.zip" : "-linux-x64.appimage") || asset["state"].text != "uploaded" || url.compare(0, 8, "https://") != 0) continue;
-            best = Release{version, url, digest.compare(0, 7, "sha256:") == 0 ? digest.substr(7) : "", std::strtoull(asset["size"].text.c_str(), nullptr, 10)};
+            best = Release{version, url, digest.compare(0, 7, "sha256:") == 0 ? digest.substr(7) : "", std::strtoull(asset["size"].text.c_str(), nullptr, 10), {}};
             break;
         }
     }
+    if (!best) return best;
+    for (const auto& one : all.list)
+        if (const auto& version = one["tag_name"].text; is_public(one) && is_newer(version, now) && !is_newer(version, best->version)) best->notes.push_back({version, one["body"].text == "null" ? "" : one["body"].text});
+    std::sort(best->notes.begin(), best->notes.end(), [](const auto& a, const auto& b) { return is_newer(a.version, b.version); });
     return best;
+}
+
+std::vector<release::Line> release::whats_new(const std::string& markdown, bool italian) {
+    struct Raw {
+        Line line;
+        int level; // of a heading
+    };
+    std::vector<Raw> raw;
+    bool code = false, open = false; // the last line goes on
+    for (std::size_t at = 0; at < markdown.size();) {
+        const auto end = std::min(markdown.find('\n', at), markdown.size());
+        auto text = trimmed(markdown.substr(at, end - at));
+        at = end + 1;
+        if (text.compare(0, 3, "```") == 0) {
+            code = !code, open = false;
+            continue;
+        }
+        if (code) continue;
+        while (!text.empty() && text[0] == '>') text = trimmed(text.substr(1));
+        // Rules, tables and the labels of GitHub's coloured boxes
+        if (text.empty() || text[0] == '|' || text.compare(0, 2, "[!") == 0 || (text.size() >= 3 && text.find_first_not_of("-*_") == std::string::npos)) {
+            open = open && text.empty() && !raw.empty() && raw.back().line.words.empty();
+            continue;
+        }
+        if (const auto level = text.find_first_not_of('#'); level != 0 && level <= 6 && text[level] == ' ') {
+            raw.push_back({{Line::heading, plain(text.substr(level))}, static_cast<int>(level)});
+            open = false;
+            continue;
+        }
+        std::size_t mark = 0;
+        if (std::string("-*+").find(text[0]) != std::string::npos && (text.size() == 1 || text[1] == ' ')) mark = 1;
+        else if (const auto digits = text.find_first_not_of("0123456789"); digits != 0 && digits <= 3 && text[digits] == '.' && (text.size() == digits + 1 || text[digits + 1] == ' ')) mark = digits + 1;
+        const auto words = plain(text.substr(mark));
+        if (mark) raw.push_back({{Line::point, words}, 0});
+        else if (words.empty()) continue;
+        else if (open) raw.back().line.words += (raw.back().line.words.empty() ? "" : " ") + words;
+        else raw.push_back({{Line::text, words}, 0});
+        open = true;
+    }
+
+    // Our texts have the Italian part first and then a heading "English".
+    const auto is_heading = [](const Raw& one, const std::vector<std::string>& starts) {
+        return one.level && std::any_of(starts.begin(), starts.end(), [&](const auto& start) { return lower(one.line.words).compare(0, start.size(), start) == 0; });
+    };
+    auto from = raw.begin(), to = raw.end();
+    if (const auto english = std::find_if(from, to, [&](const Raw& one) { return is_heading(one, {"english"}); }); english != to) italian ? to = english : from = english + 1;
+    // Only what is new, when a heading says so; not how to install.
+    if (const auto news = std::find_if(from, to, [&](const Raw& one) { return is_heading(one, {"novit", "modifiche", "what's new", "what’s new", "what's changed", "changelog", "changes"}); }); news != to) {
+        from = news + 1;
+        to = std::find_if(from, to, [&](const Raw& one) { return one.level && one.level <= news->level; });
+    }
+    std::vector<Line> lines;
+    for (; from != to; ++from)
+        if (!from->line.words.empty()) lines.push_back(from->line);
+    return lines;
 }
 
 std::vector<std::uint8_t> release::unzip(const std::vector<std::uint8_t>& zip, const std::string& name) {

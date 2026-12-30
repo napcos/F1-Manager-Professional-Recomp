@@ -129,6 +129,12 @@ private:
     // that is inside it.
     std::optional<release::Release> release_; // a newer launcher
     fs::path new_launcher_;
+    struct NoteLine {
+        std::string text;
+        float x, size;
+        std::uint32_t colour;
+    };
+    std::vector<NoteLine> notes_; // what is new, as it is on the page
     bool outdated_ = false, updating_ = false, updated_ = false;
     std::vector<fs::path> waiting_; // the first is being updated
     std::string update_errors_;
@@ -156,6 +162,8 @@ private:
     void finish_download();
     void check_for_updates();
     void finish_check();
+    void lay_out_notes();
+    void draw_offer(Canvas& canvas);
     void start_launcher_update();
     void finish_launcher_update();
     void update_games();
@@ -416,7 +424,28 @@ void Launcher::finish_check() {
     worker_.join();
     finished_ = false;
     if (cancel_) return show(start_page());
+    first_ = 0;
     show(error_.empty() ? Page::offer : Page::failed);
+}
+
+void Launcher::lay_out_notes() {
+    notes_.clear();
+    if (!release_) return;
+    const auto add = [&](const std::string& text, float x, float size, std::uint32_t colour) {
+        for (const auto& line : wrap(text, size, 860 - x, 1000)) notes_.push_back({line, x, size, colour});
+    };
+    for (const auto& notes : release_->notes) {
+        if (!notes_.empty()) notes_.push_back({"", 0, 0, 0});
+        add(tr("Versione ", "Version ") + notes.version, 64, 21, orange);
+        const auto lines = release::whats_new(notes.text, recomp::language == recomp::Language::italian);
+        if (lines.empty()) add(tr("Questa versione non dice che cosa cambia.", "This version does not say what changes."), 64, 17, grey);
+        for (const auto& line : lines) {
+            const auto first = notes_.size();
+            if (line.kind == release::Line::heading) add(line.words, 64, 19, white);
+            else add(line.words, line.kind == release::Line::point ? 84.f : 64.f, 17, lilac);
+            if (line.kind == release::Line::point) notes_[first].text = "\x01" + notes_[first].text; // drawn as a dot
+        }
+    }
 }
 
 void Launcher::start_launcher_update() {
@@ -566,6 +595,7 @@ void Launcher::change_language() {
     write_settings();
     if (!installed_.empty()) recomp::write_language(installed_.parent_path() / "f1-data");
     if (page_ == Page::editor) editor_->language_changed();
+    first_ = 0;
     show(page_);
 }
 
@@ -579,20 +609,27 @@ void Launcher::show(Page page) {
 
 void Launcher::build_items() {
     items_.clear();
+    if (page_ == Page::offer) lay_out_notes();
     const auto row = [&](float y, const std::string& label, std::function<void()> choose, bool strong = false, float height = 66) {
         items_.push_back({{240, y, 480, height}, label, std::move(choose), 25, strong});
     };
     switch (page_) {
-    case Page::home:
-        row(182, tr("Gioca", "Play"), [this] { play(); }, true, 60);
-        row(256, "Editor", [this] { edit(); }, false, 60);
+    case Page::home: {
         // A newer launcher first brings the games up to its own version.
-        if (outdated_) row(330, std::string(tr("Aggiorna il gioco alla ", "Update the game to ")) + F1_VERSION, [this] { update_games(); }, true, 60);
-        else row(330, tr("Cerca aggiornamenti", "Check for updates"), update::is_possible() ? std::function<void()>([this] { check_for_updates(); }) : nullptr, false, 60);
-        row(404, tr("Reinstalla o cambia grafica", "Reinstall or change graphics"), [this] { show(Page::setup); }, false, 60);
-        row(478, tr("Apri la cartella del gioco", "Open the game's folder"), [this] { desktop::show_folder(installed_.parent_path()); }, false, 60);
-        row(552, tr("Esci", "Quit"), [this] { end_ = true; }, false, 60);
+        const float step = outdated_ ? 74 : 82, height = outdated_ ? 60 : 66;
+        float y = outdated_ ? 182 : 196;
+        const auto next = [&](const std::string& label, std::function<void()> choose, bool strong = false) {
+            row(y, label, std::move(choose), strong, height);
+            y += step;
+        };
+        next(tr("Gioca", "Play"), [this] { play(); }, true);
+        if (outdated_) next(std::string(tr("Aggiorna il gioco alla ", "Update the game to ")) + F1_VERSION, [this] { update_games(); }, true);
+        next("Editor", [this] { edit(); });
+        next(tr("Reinstalla o cambia grafica", "Reinstall or change graphics"), [this] { show(Page::setup); });
+        next(tr("Apri la cartella del gioco", "Open the game's folder"), [this] { desktop::show_folder(installed_.parent_path()); });
+        next(tr("Esci", "Quit"), [this] { end_ = true; });
         break;
+    }
     case Page::setup: {
         items_.push_back({{740, cards[0] + 23, 160, 46}, tr("Scegli…", "Choose…"), [this] { ask(tr("Scegli il disco del gioco", "Choose the game's disc"), &disc_type, disc_, [this](const auto& path) { set_disc(path); }); }});
         // Before the disc is chosen, either edition's link is enough to show the button.
@@ -620,7 +657,6 @@ void Launcher::build_items() {
         items_.push_back({{540, 552, 360, 66}, tr("Installa", "Install"), ready ? std::function<void()>([this] { start_installation(); }) : nullptr, 27, true});
         items_.push_back({{60, 566, 160, 42}, tr("Licenze", "Licences"), [this] { show(Page::licenses); }, 17});
         if (!installed_.empty()) items_.push_back({{236, 566, 160, 42}, tr("Indietro", "Back"), [this] { show(Page::home); }, 17});
-        else if (update::is_possible()) items_.push_back({{236, 566, 230, 42}, tr("Cerca aggiornamenti", "Check for updates"), [this] { check_for_updates(); }, 17});
         break;
     }
     case Page::browse: {
@@ -656,14 +692,19 @@ void Launcher::build_items() {
         row(500, tr("Indietro", "Back"), [this] { show(start_page()); }, true);
         break;
     case Page::offer:
-        if (release_) row(330, tr("Aggiorna", "Update"), [this] { start_launcher_update(); }, true);
-        row(416, tr("Indietro", "Back"), [this] { show(start_page()); }, !release_);
+        if (release_) {
+            items_.push_back({{540, 566, 360, 66}, tr("Installa", "Install"), [this] { start_launcher_update(); }, 27, true});
+            items_.push_back({{60, 578, 160, 42}, tr("Indietro", "Back"), [this] { show(start_page()); }, 17});
+        } else {
+            row(416, tr("Indietro", "Back"), [this] { show(start_page()); }, true);
+        }
         break;
     case Page::licenses:
         row(540, tr("Indietro", "Back"), [this] { show(Page::setup); }, true);
         break;
     case Page::editor: break; // draws its own
     }
+    if ((page_ == Page::home || page_ == Page::setup) && update::is_possible()) items_.push_back({{596, 64, 212, 30}, tr("Cerca aggiornamenti", "Check for updates"), [this] { check_for_updates(); }, 16});
     // To the other language, in that language.
     if (page_ != Page::working && page_ != Page::downloading && page_ != Page::checking && page_ != Page::browse && page_ != Page::failed) items_.push_back({{820, 64, 100, 30}, tr("English", "Italiano"), [this] { change_language(); }, 16});
 }
@@ -756,6 +797,28 @@ void Launcher::draw_download(Canvas& canvas) {
     centred(!all ? std::string(tr("Mi collego…", "Connecting…")) : megabytes(done) + tr(" di ", " of ") + megabytes(all) + " MB", 402, 20, lilac);
 }
 
+namespace {
+constexpr std::size_t notes_shown = 13;
+}
+void Launcher::draw_offer(Canvas& canvas) {
+    const auto title = tr("È disponibile la versione ", "There is a new version: ") + release_->version;
+    canvas.text(title, 40, 136, 24, white);
+    canvas.fill({40, 160, 880, 356}, 0x211748, 0x181036, 14);
+    float y = 181;
+    for (std::size_t i = first_; i < notes_.size() && i < first_ + notes_shown; ++i, y += 26) {
+        const auto& line = notes_[i];
+        const bool dot = !line.text.empty() && line.text[0] == '\x01';
+        if (dot) canvas.fill({line.x - 15, y - 3, 6, 6}, orange, orange, 3);
+        canvas.text(dot ? line.text.substr(1) : line.text, line.x, y, line.size, line.colour);
+    }
+    if (notes_.size() > notes_shown) {
+        const float all = static_cast<float>(notes_.size());
+        canvas.fill({900, 176, 8, 324}, 0x0f0a24, 0x0f0a24, 4);
+        canvas.fill({900, 176 + 324 * static_cast<float>(first_) / all, 8, 324 * notes_shown / all}, lilac, lilac, 4);
+    }
+    canvas.text(tr("Il launcher si riapre e aggiorna il gioco nella sua cartella. I salvataggi restano. Prima chiudi il gioco.", "The launcher opens again and updates the game in its folder. Your saved games stay. Close the game first."), 60, 540, 16, grey);
+}
+
 void Launcher::draw() {
     const auto size = desktop::size();
     if (size.width < 1 || size.height < 1) return;
@@ -791,14 +854,12 @@ void Launcher::draw() {
     case Page::downloading: draw_download(canvas); break;
     case Page::checking:
     case Page::offer: {
-        const std::string first = page_ == Page::checking ? tr("Cerco una nuova versione…", "Looking for a new version…") : release_ ? tr("È disponibile la versione ", "There is a new version: ") + release_->version : tr("Hai già la versione più recente.", "You already have the newest version.");
-        canvas.text(first, 480 - Canvas::text_width(first, 26) / 2, 180, 26, white);
-        if (page_ == Page::checking || !release_) break;
-        float y = 226;
-        for (const auto* line : {tr("Il launcher si scarica, si riapre e aggiorna da solo il gioco nella sua cartella.", "The launcher downloads it, opens again and updates the game in its folder by itself."), tr("I salvataggi e le modifiche dell'editor restano. Prima chiudi il gioco.", "Your saved games and what you changed in the editor stay. Close the game first.")}) {
-            canvas.text(line, 480 - Canvas::text_width(line, 18) / 2, y, 18, lilac);
-            y += 32;
+        if (page_ == Page::offer && release_) {
+            draw_offer(canvas);
+            break;
         }
+        const std::string text = page_ == Page::checking ? tr("Cerco una nuova versione…", "Looking for a new version…") : tr("Hai già la versione più recente.", "You already have the newest version.");
+        canvas.text(text, 480 - Canvas::text_width(text, 26) / 2, 180, 26, white);
         break;
     }
     case Page::done: {
@@ -886,10 +947,11 @@ void Launcher::turned(int steps) {
         dirty_ = true;
         return;
     }
-    if (page_ != Page::browse || entries_.size() <= 9) return;
-    const auto last = static_cast<std::ptrdiff_t>(entries_.size() - 9);
-    first_ = static_cast<std::size_t>(std::clamp<std::ptrdiff_t>(static_cast<std::ptrdiff_t>(first_) + steps * 3, 0, last));
-    show(Page::browse);
+    const auto count = page_ == Page::browse ? entries_.size() : page_ == Page::offer ? notes_.size() : 0, shown = page_ == Page::browse ? std::size_t{9} : notes_shown;
+    if (count <= shown) return;
+    first_ = static_cast<std::size_t>(std::clamp<std::ptrdiff_t>(static_cast<std::ptrdiff_t>(first_) + steps * 3, 0, static_cast<std::ptrdiff_t>(count - shown)));
+    if (page_ == Page::browse) show(Page::browse);
+    dirty_ = true;
 }
 
 void Launcher::pressed(desktop::Key key) {
@@ -911,6 +973,7 @@ void Launcher::pressed(desktop::Key key) {
     }
     if (key != desktop::Key::down && key != desktop::Key::tab && key != desktop::Key::up) return;
     const int step = key == desktop::Key::up ? -1 : 1;
+    if (page_ == Page::offer && notes_.size() > notes_shown && key != desktop::Key::tab) return turned(step); // the text; Tab goes to the buttons
     // The list goes on beyond what is visible.
     if (page_ == Page::browse && entries_.size() > 9 && ((step > 0 && selected_ == 8 && first_ + 9 < entries_.size()) || (step < 0 && selected_ == 0 && first_))) {
         const int at = selected_;

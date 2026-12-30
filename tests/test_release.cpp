@@ -1,6 +1,7 @@
 // Finds the newest release in GitHub's list, and takes a file out of a zip.
 #include "release.hpp"
 
+#include <algorithm>
 #include <cstdio>
 #include <cstdlib>
 #include <stdexcept>
@@ -77,6 +78,21 @@ int main() {
     check(!release::newest(list, "0.10.7", false) && !release::newest(list, "RTBETA", false) && !release::newest("[]", "0.1", false), "nothing newer");
     for (const char* text : {"", "[", "[{\"a\":1]", "[\"a", "[] x", "{\"a\"}", "[\"\\u12"}) check(fails([&] { release::newest(text, "0.1", false); }), text);
     check(fails([] { release::newest(std::string(100000, '['), "0.1", false); }), "endless lists");
+
+    check(linux_one->notes.size() == 2 && linux_one->notes[0].version == "0.10.7" && linux_one->notes[1].version == "0.10.6", "the notes of all newer versions, up to that one");
+    check(linux_one->notes[0].text == "a \"quoted\" [text] {\xc3\xa8}\r\n\\", "the text of a release");
+    check(release::newest("[" + entry("1.0", asset("a-Linux-x64.AppImage") + "], \"body\": \"\\ud83c\\udfc1\\u20ac\\u003c\", \"more\": [") + "]", "0.1", false)->notes[0].text == "\xf0\x9f\x8f\x81\xe2\x82\xac<", "characters by number");
+
+    using release::Line;
+    const auto is = [](const std::vector<Line>& lines, const std::vector<Line>& wanted) {
+        return lines.size() == wanted.size() && std::equal(lines.begin(), lines.end(), wanted.begin(), [](const Line& a, const Line& b) { return a.kind == b.kind && a.words == b.words; });
+    };
+    const std::string ours = "# \xf0\x9f\x8f\x81 Game 1.0\r\n**Italiano** \xc2\xb7 [English below](#english)\r\n## \xe2\x9c\xa8 Novit\xc3\xa0\r\n### Salvataggi **F10**\r\n- \r\n**Linux**: si aprono\r\n  ancora.\r\n- `due`\r\n\r\nTesto <b>semplice</b> 2 * 3.\r\n## Installazione\r\n1. Apri\r\n"
+                             "---\r\n<a id=\"english\"></a>\r\n# English\r\n## What's new\r\n1. One\r\n```sh\r\n# code\r\n```\r\n| a | b |\r\n> [!NOTE]\r\n> Boxed [link](https://example.com)\r\n## Install\r\nText";
+    check(is(release::whats_new(ours, true), {{Line::heading, "Salvataggi F10"}, {Line::point, "Linux: si aprono ancora."}, {Line::point, "due"}, {Line::text, "Testo semplice 2 * 3."}}), "what is new in Italian");
+    check(is(release::whats_new(ours, false), {{Line::point, "One"}, {Line::text, "Boxed link"}}), "what is new in English");
+    check(is(release::whats_new("Only this\n* and that", false), {{Line::text, "Only this"}, {Line::point, "and that"}}), "a text without headings");
+    for (const char* text : {"", "#", "- ", "[", "[a](", "<b", "\xf0", "\xe2\x9c", "\\", "```", ">", "1."}) check(release::whats_new(text, true).size() <= 1, "an odd text");
 
     const auto text = [](const std::vector<std::uint8_t>& bytes) { return std::string(bytes.begin(), bytes.end()); };
     check(text(release::unzip(zip(), "program")) == "hello hello hello hello", "a packed file");

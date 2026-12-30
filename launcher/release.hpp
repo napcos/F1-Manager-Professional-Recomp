@@ -10,7 +10,21 @@ struct Release {
     std::string version, url;
     std::string sha256; // lower case, or empty when GitHub does not tell
     std::uint64_t size = 0;
+    // What the release and those before it say about themselves, up to the
+    // version that is asked for. The newest comes first.
+    struct Notes {
+        std::string version, text; // Markdown
+    };
+    std::vector<Notes> notes;
 };
+
+// The part of a release's text that says what is new, in this language when it
+// has both, without Markdown and without the pictures that our font lacks.
+struct Line {
+    enum Kind { text, heading, point } kind;
+    std::string words;
+};
+std::vector<Line> whats_new(const std::string& markdown, bool italian);
 
 // Whether a version such as 0.10.5 comes after another. Never for a name
 // that is not made of numbers, such as a beta or the films.
