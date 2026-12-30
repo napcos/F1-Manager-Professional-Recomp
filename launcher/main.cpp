@@ -923,9 +923,7 @@ void Launcher::draw_offer(Canvas& canvas) {
         canvas.fill({900, 176, 8, 324}, 0x0f0a24, 0x0f0a24, 4);
         canvas.fill({900, 176 + 324 * static_cast<float>(first_) / all, 8, 324 * notes_shown / all}, lilac, lilac, 4);
     }
-    // A version without a number, such as a beta, can have more than the next one.
-    if (!release::is_newer(F1_VERSION, "0")) canvas.text(tr("Usi una versione di prova (" F1_VERSION "): quella nuova potrebbe non avere tutto quello che ha questa.", "You have a test version (" F1_VERSION "): the new one may lack some of what it has."), 60, 540, 16, orange);
-    else canvas.text(tr("Il launcher si riapre e aggiorna il gioco nella sua cartella. I salvataggi restano. Prima chiudi il gioco.", "The launcher opens again and updates the game in its folder. Your saved games stay. Close the game first."), 60, 540, 16, grey);
+    canvas.text(tr("Il launcher si riapre e aggiorna il gioco nella sua cartella. I salvataggi restano. Prima chiudi il gioco.", "The launcher opens again and updates the game in its folder. Your saved games stay. Close the game first."), 60, 540, 16, grey);
 }
 
 void Launcher::draw() {

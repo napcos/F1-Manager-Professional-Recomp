@@ -28,8 +28,8 @@ The converted game starts, plays its films with sound and plays a whole race wee
 | Menu with screen settings and saved games (F10) | Working, also during a race weekend and in the 3D view |
 | Launcher | Working on Linux, and on Windows under Wine |
 | 3D view in the size of the window, with high-definition textures | Working, needs Vulkan |
-| Ray tracing in the 3D view | Working on Mesa's software driver, not yet tried on a real graphics card |
-| DLSS and FSR 4 in the 3D view | FSR tried under Wine with AMD's library, in the older version that runs without an AMD card; DLSS starts and refuses cards that are not NVIDIA's. Neither tried on its own graphics card yet |
+| Ray tracing in the 3D view | Working, tried on a GeForce RTX 4050 under Proton; not yet on a Radeon |
+| DLSS and FSR 4 in the 3D view | FSR 3.1 works on a GeForce RTX 4050 under Proton. DLSS and FSR 4 are not confirmed yet on the cards they are for |
 | Editor for people, teams, engines, sponsors, circuits, past seasons, liveries and backgrounds | Working |
 | Music | To do. It is on audio tracks of the CD, which an ISO file cannot hold; the launcher copies them from a BIN/CUE image |
 
@@ -50,7 +50,7 @@ After that you are on its first page, as the next time you open it. The launcher
 
 *Check for updates* at the top looks for a newer release on GitHub, only when you press it. If there is one, the launcher first shows what is new, from the text of the release and of those in between; *Install* then downloads it, checks it against the SHA-256 that GitHub gives, and puts it in the place of the launcher you opened, with the same file name. The new launcher opens by itself and makes the game again in every folder where you installed it. It needs no disc image, because the installed game has the disc inside. Saved games, options and what you changed in the editor are in `f1-data`, which it does not touch. If you use the HD graphics, it also takes those of the new release; it only skips the download when the file you have is exactly the same, by its SHA-256. If something fails, the launcher or the game of before stays.
 
-A launcher that you downloaded by hand finds the game of an older one too: the first page then has the button *Update the game to* with its version. Launchers before 0.10.5 do not have these buttons. The RT versions, with ray tracing, count as 0.10.5: they offer higher numbered releases, and say that they may lack some of what it has. Under RecompLauncher, which updates by itself, the check is off.
+A launcher that you downloaded by hand finds the game of an older one too: the first page then has the button *Update the game to* with its version. Launchers before 0.10.5 do not have these buttons. Under RecompLauncher, which updates by itself, the check is off.
 
 Each run of the *Native x64* workflow on GitHub keeps a launcher for Linux and one for Windows under *Artifacts*. On Linux, make the file executable; it needs SDL 2 (`sdl2-compat` on Arch Linux, `libsdl2-2.0-0` on Ubuntu) and a system at least as new as the one that built it. File dialogs come from `kdialog` or `zenity`; without them the launcher shows its own.
 
