@@ -220,8 +220,16 @@ std::wstring quoted(const std::wstring& word) {
 }
 }
 
-bool desktop::start_program(const fs::path& program, const fs::path& log) {
-    const HANDLE process = start(program, L"", log);
+namespace {
+std::wstring quoted(const std::vector<std::string>& arguments) {
+    std::wstring line;
+    for (const auto& argument : arguments) line += quoted(fs::u8path(argument).wstring());
+    return line;
+}
+}
+
+bool desktop::start_program(const fs::path& program, const fs::path& log, const std::vector<std::string>& arguments) {
+    const HANDLE process = start(program, quoted(arguments), log.empty() ? fs::path("NUL") : log);
     if (!process) return false;
     DWORD code = 0;
     if (WaitForSingleObject(process, 2000) == WAIT_OBJECT_0) GetExitCodeProcess(process, &code);
@@ -230,9 +238,7 @@ bool desktop::start_program(const fs::path& program, const fs::path& log) {
 }
 
 int desktop::run_program(const fs::path& program, const std::vector<std::string>& arguments, const fs::path& log) {
-    std::wstring line;
-    for (const auto& argument : arguments) line += quoted(fs::u8path(argument).wstring());
-    const HANDLE process = start(program, line, log);
+    const HANDLE process = start(program, quoted(arguments), log);
     if (!process) throw std::runtime_error("Cannot start " + program.u8string());
     WaitForSingleObject(process, INFINITE);
     DWORD code = 1;

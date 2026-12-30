@@ -78,7 +78,8 @@ bool get(const std::string& url, const Begin& begin, const Sink& sink, const std
     if (status != 200) throw refused(static_cast<long>(status));
     wchar_t length[32] = {};
     size = sizeof length - sizeof *length;
-    need(WinHttpQueryHeaders(request, WINHTTP_QUERY_CONTENT_LENGTH, WINHTTP_HEADER_NAME_BY_INDEX, length, &size, WINHTTP_NO_HEADER_INDEX));
+    // Missing for an answer that is made on the spot.
+    if (!WinHttpQueryHeaders(request, WINHTTP_QUERY_CONTENT_LENGTH, WINHTTP_HEADER_NAME_BY_INDEX, length, &size, WINHTTP_NO_HEADER_INDEX)) *length = 0;
     if (!begin(std::wcstoull(length, nullptr, 10))) return false;
     std::vector<char> buffer(1 << 16);
     for (;;) {
@@ -187,6 +188,20 @@ bool get(const std::string& url, const Begin& begin, const Sink& sink, const std
 }
 #endif
 
+}
+
+std::vector<std::uint8_t> download::whole(const std::string& url, std::size_t limit, const std::function<void(std::uint64_t, std::uint64_t)>& report, const std::atomic<bool>& cancel) {
+    std::vector<std::uint8_t> data;
+    std::uint64_t all = 0;
+    get(url, [&](std::uint64_t size) {
+        all = size;
+        return true;
+    }, [&](const char* part, std::size_t size) {
+        if (size > limit - data.size()) throw no_connection(tr("Il file è troppo grande", "The file is too large"));
+        data.insert(data.end(), part, part + size);
+        report(data.size(), all);
+    }, cancel);
+    return data;
 }
 
 const char* download::link(Edition edition) { return edition == Edition::italian ? F1_HD_ITALIAN_URL : F1_HD_ENGLISH_URL; }

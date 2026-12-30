@@ -44,6 +44,12 @@ At the end it lets the graphics driver compile the game's shaders, which are kep
 
 After that it starts the game, also the next time you open it. The launcher itself has nothing of the game inside, so it can be shared.
 
+### Updates
+
+*Check for updates* on the first page looks for a newer release on GitHub, only when you press it. If there is one, *Update* downloads it, checks it against the SHA-256 that GitHub gives, and puts it in the place of the launcher you opened, with the same file name. The new launcher opens by itself and makes the game again in every folder where you installed it. It needs no disc image, because the installed game has the disc inside. Saved games, options and what you changed in the editor are in `f1-data`, which it does not touch. HD graphics that are already there are downloaded again when the ones of the new release have another size. If something fails, the launcher or the game of before stays.
+
+A launcher that you downloaded by hand finds the game of an older one too: the button is then called *Update the game to* and its version. Launchers before 0.10.5 do not have these buttons. Under RecompLauncher, which updates by itself, the check is off.
+
 Each run of the *Native x64* workflow on GitHub keeps a launcher for Linux and one for Windows under *Artifacts*. On Linux, make the file executable; it needs SDL 2 (`sdl2-compat` on Arch Linux, `libsdl2-2.0-0` on Ubuntu) and a system at least as new as the one that built it. File dialogs come from `kdialog` or `zenity`; without them the launcher shows its own.
 
 The launcher, its editor and the game's F10 menu speak Italian and English: Italian on an Italian system, otherwise English. The button at the top right of the launcher changes that, also for the installed game. The game itself keeps the language of its disc.
@@ -276,7 +282,9 @@ cmake -S . -B build -DCMAKE_BUILD_TYPE=Release \
     -DF1_FILMS_URL=https://example.com/f1-film.dat
 ```
 
-or put `-C packaging/hd-links.cmake` right after `cmake` for the links of our own releases. For a new release with new graphics, upload the files first, then change the links in that file and the version in `CMakeLists.txt`. The films are in a release of their own with the tag `hd-movies`, which does not change. On Linux the download uses the system's libcurl, on Windows WinHTTP.
+or put `-C packaging/hd-links.cmake` right after `cmake` for the links of our own releases. For a new release with new graphics, upload the files first, then change the links in that file and the version in `CMakeLists.txt`. The films are in a release of their own with the tag `hd-movies`, which does not change.
+
+*Check for updates* works in launchers compiled with `F1_RELEASES_URL`, the address of the list of releases in GitHub's API, which that file has as well. It takes the highest version among releases that have a tag made of numbers, such as `0.10.6`, are no prerelease, and have a file whose name ends with `-Linux-x64.AppImage` or `-Windows-x64.zip`. On Linux the download uses the system's libcurl, on Windows WinHTTP.
 
 ### Without the launcher
 

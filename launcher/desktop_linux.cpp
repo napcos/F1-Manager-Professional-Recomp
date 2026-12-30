@@ -252,8 +252,10 @@ int desktop::run_program(const fs::path& program, const std::vector<std::string>
     throw std::runtime_error("Cannot start " + program.string());
 }
 
-bool desktop::start_program(const fs::path& program, const fs::path& log) {
-    const pid_t child = start({program}, program.parent_path(), log);
+bool desktop::start_program(const fs::path& program, const fs::path& log, const std::vector<std::string>& arguments) {
+    std::vector<std::string> words{program};
+    words.insert(words.end(), arguments.begin(), arguments.end());
+    const pid_t child = start(words, program.parent_path(), log.empty() ? "/dev/null" : log);
     if (child < 0) return false;
     for (int i = 0; i < 100; ++i) {
         int status = 0;
