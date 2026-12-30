@@ -66,7 +66,7 @@ int main() {
     using release::is_newer;
     check(is_newer("0.10.5", "0.10.0") && is_newer("0.10.0", "0.9.2") && is_newer("v1.0", "0.99.9") && is_newer("0.10.0.1", "0.10"), "newer versions");
     check(!is_newer("0.10.5", "0.10.5") && !is_newer("0.9", "0.9.0") && !is_newer("0.9.0", "0.9") && !is_newer("0.9.9", "0.10.0"), "not newer");
-    for (const char* name : {"hd-movies", "", "1.", ".1", "1..2", "0.11-beta", "RTBETA", "0.2 RT", "9999999.0"}) check(!is_newer(name, "0.1") && !is_newer("1.0", name), name);
+    for (const char* name : {"hd-movies", "", "1.", ".1", "1..2", "0.11-beta", "RTBETA", "1.0 RT", "9999999.0"}) check(!is_newer(name, "0.1") && !is_newer("1.0", name), name);
 
     const auto both = [](const std::string& version) { return asset("Game-" + version + "-Linux-x64.appimage") + "," + asset("Game-" + version + "-Windows-x64.zip") + "," + asset("f1-hd.dat"); };
     const auto list = "[" + entry("hd-movies", asset("f1-film.dat")) + "," + entry("0.11.0", asset("f1-hd.dat")) + "," + entry("0.10.6", both("0.10.6")) + "," + entry("0.10.7", both("0.10.7")) + ",\n" +
