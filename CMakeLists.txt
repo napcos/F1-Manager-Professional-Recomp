@@ -1,6 +1,6 @@
 cmake_minimum_required(VERSION 3.20)
-project(F1ManagerRecomp VERSION 1.0.0 LANGUAGES C CXX)
-set(F1_VERSION "1.0 RT") # what the programs show, for the number above; RT is for ray tracing
+project(F1ManagerRecomp VERSION 1.0.1 LANGUAGES C CXX)
+set(F1_VERSION "1.0.1 RT") # what the programs show, for the number above; RT is for ray tracing
 
 if(NOT CMAKE_SIZEOF_VOID_P EQUAL 8)
     message(FATAL_ERROR "A 64-bit x86 compiler is required.")
