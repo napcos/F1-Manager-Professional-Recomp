@@ -51,6 +51,9 @@ find_package(Threads REQUIRED)
 add_library(guest_entry OBJECT runtime/entry.asm runtime/interrupts.cpp)
 target_include_directories(guest_entry PRIVATE include ${sr_asm})
 target_compile_features(guest_entry PRIVATE cxx_std_17)
+if(MINGW)
+    set_source_files_properties(runtime/entry.asm PROPERTIES COMPILE_DEFINITIONS MINGW)
+endif()
 add_library(guest_link INTERFACE)
 target_include_directories(guest_link INTERFACE include runtime)
 target_compile_features(guest_link INTERFACE cxx_std_17)
@@ -62,14 +65,13 @@ else()
     include(cmake/Sdl.cmake) # window, input and sound
 endif()
 if(MSVC)
-    # The stack is larger than the space below the program, so Windows cannot
-    # put it on the addresses that memory::map_low needs.
+    # The program covers the addresses that memory::map_low needs, see entry.asm.
     target_link_options(guest_link INTERFACE
-        /BASE:0x200000 /STACK:0x200000 /DYNAMICBASE:NO /FIXED /HIGHENTROPYVA:NO /INCREMENTAL:NO)
+        /BASE:0x70000 /STACK:0x200000 /DYNAMICBASE:NO /FIXED /HIGHENTROPYVA:NO /INCREMENTAL:NO)
 elseif(MINGW)
     # The same for MinGW.
     target_link_options(guest_link INTERFACE
-        -Wl,--image-base,0x200000 -Wl,--stack,0x200000 -Wl,--disable-dynamicbase
+        -Wl,--image-base,0x70000 -Wl,--stack,0x200000 -Wl,--disable-dynamicbase
         -Wl,--disable-high-entropy-va -Wl,--disable-reloc-section)
 else()
     target_compile_options(guest_entry PRIVATE $<$<COMPILE_LANGUAGE:CXX>:-fno-pie;-Wall;-Wextra>)
@@ -173,6 +175,10 @@ if(BUILD_TESTING)
     add_executable(memory-tests tests/test_memory.cpp runtime/memory.cpp)
     target_link_libraries(memory-tests PRIVATE guest_link)
     add_test(NAME memory-tests COMMAND memory-tests)
+
+    # The runtime gets the game's memory, and only then finds that it has no game.
+    add_test(NAME runtime-memory-tests COMMAND runtime)
+    set_tests_properties(runtime-memory-tests PROPERTIES PASS_REGULAR_EXPRESSION "This program has no game inside")
 
     add_executable(upscale-tests tests/test_upscale.cpp runtime/upscale.cpp runtime/scenery.cpp runtime/sprites.cpp)
     target_include_directories(upscale-tests PRIVATE include runtime third_party/stb)

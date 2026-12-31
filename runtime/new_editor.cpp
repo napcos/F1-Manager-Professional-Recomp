@@ -1,6 +1,5 @@
 #include "new_editor.hpp"
 
-#include "memory.hpp"
 #include "recomp/launcher_link.hpp"
 
 #include <cctype>
@@ -44,7 +43,6 @@ bool start_launcher() {
     if (launcher.empty() || !fs::is_regular_file(launcher, error)) return false;
 #ifdef _WIN32
     std::wstring line = L"\"" + launcher.wstring() + L"\" " + fs::path(shared::editor_option).wstring() + L" \"" + folder.wstring() + L"\"";
-    SetEnvironmentVariableW(memory::mark, nullptr); // the launcher may start a game
     STARTUPINFOW startup{};
     startup.cb = sizeof startup;
     PROCESS_INFORMATION process{};
