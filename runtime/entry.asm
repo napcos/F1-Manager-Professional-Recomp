@@ -13,12 +13,19 @@ global guest_call_return
 global guest_interrupt_return
 global guest_space
 global guest_space_end
+%ifidn __OUTPUT_FORMAT__, win64
+global guest_low
+global guest_low_end
+%endif
 global save_fpu
 global load_fpu
 
 ; Addresses that the converted game and its memory have, as in game_image.hpp.
 GAME_START equ 0x1010000
 GAME_END equ 0x2000000 + (64 << 20)
+; Where CMake puts the program on Windows, and the DOS memory in memory.cpp.
+PROGRAM_START equ 0x70000
+LOW_END equ 0xb0000
 ; Jumps to .return of the two functions below, only on Windows: see entries.hpp.
 CALL_RETURN equ 0x12ef000
 INTERRUPT_RETURN equ 0x12ef010
@@ -45,6 +52,20 @@ section .note.GNU-stack noalloc noexec nowrite progbits
 section gentry progbits alloc exec nowrite align=16
 %else
 section .text code align=16
+%endif
+
+; The game needs memory at 80000h. Windows, or something that is added to every
+; program, may put data of its own there before the program runs, so the
+; program itself covers those addresses: nothing is loaded earlier. This is at
+; the start of the code, the first section, after at most a few functions, and
+; reaches past the end of that memory wherever it starts.
+%ifidn __OUTPUT_FORMAT__, win64
+%ifdef MINGW
+section .init code align=16 ; what its linker puts first
+%endif
+guest_low: times LOW_END - PROGRAM_START db 0
+guest_low_end:
+section .text
 %endif
 
 ; std::uint32_t guest_call(GuestStack* stack, std::uint32_t target,
@@ -189,7 +210,7 @@ section gspace nobits alloc noexec write align=4096
 guest_space: resb GAME_END - GAME_START
 %else
 alignb 4096
-guest_space: resb GAME_END - 0x200000
+guest_space: resb GAME_END - PROGRAM_START
 %endif
 guest_space_end:
 

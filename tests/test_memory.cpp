@@ -5,7 +5,6 @@
 #include <cstdio>
 #include <cstring>
 
-// On Windows this also covers starting the program again to get the addresses.
 int main() {
     memory::map_low();
     std::memset(guest_pointer(0xa0000), 0x5a, 0x10000);

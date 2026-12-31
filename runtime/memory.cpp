@@ -20,6 +20,10 @@
 #include <sys/mman.h>
 #endif
 
+#ifdef _WIN32
+extern "C" std::uint8_t guest_low[], guest_low_end[]; // in entry.asm
+#endif
+
 namespace {
 constexpr std::uint32_t page = 4096, paragraph = 16, capacity = recomp::GameImage::arena_size;
 constexpr std::uint32_t arena = recomp::GameImage::end; // free space in the program, see entry.asm
@@ -102,42 +106,6 @@ Heap& conventional() {
     return heap;
 }
 
-#ifdef _WIN32
-// Windows may already have put something of its own at these addresses. A new
-// process has almost nothing in it before it first runs, so start this program
-// again and take the addresses for it.
-using memory::mark;
-
-bool given_by_parent(void* wanted) {
-    MEMORY_BASIC_INFORMATION info;
-    return GetEnvironmentVariableW(mark, nullptr, 0) && VirtualQuery(wanted, &info, sizeof info) &&
-           info.AllocationBase == wanted && info.State == MEM_COMMIT && info.RegionSize == low_size;
-}
-
-void run_again(void* wanted) {
-    if (GetEnvironmentVariableW(mark, nullptr, 0)) return;
-    SetEnvironmentVariableW(mark, L"1");
-    STARTUPINFOW startup;
-    GetStartupInfoW(&startup);
-    PROCESS_INFORMATION process;
-    if (!CreateProcessW(nullptr, GetCommandLineW(), nullptr, nullptr, TRUE, CREATE_SUSPENDED, nullptr, nullptr, &startup, &process)) return;
-    if (VirtualAllocEx(process.hProcess, wanted, low_size, MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE) != wanted) {
-        TerminateProcess(process.hProcess, 1);
-        return;
-    }
-    // Ending this process ends the other one too, but not the launcher that it may start.
-    const HANDLE job = CreateJobObjectW(nullptr, nullptr);
-    JOBOBJECT_EXTENDED_LIMIT_INFORMATION limits{};
-    limits.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE | JOB_OBJECT_LIMIT_SILENT_BREAKAWAY_OK;
-    SetInformationJobObject(job, JobObjectExtendedLimitInformation, &limits, sizeof limits);
-    AssignProcessToJobObject(job, process.hProcess);
-    ResumeThread(process.hThread);
-    WaitForSingleObject(process.hProcess, INFINITE);
-    DWORD code = 1;
-    GetExitCodeProcess(process.hProcess, &code);
-    std::exit(static_cast<int>(code));
-}
-#endif
 }
 
 std::uint32_t memory::allocate(std::uint32_t size) { return extended().allocate(size); }
@@ -157,8 +125,10 @@ void memory::state(State& state) {
 void memory::map_low() {
     void* const wanted = guest_pointer<void>(low_start);
 #ifdef _WIN32
-    if (given_by_parent(wanted) || VirtualAlloc(wanted, low_size, MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE) == wanted) return;
-    run_again(wanted);
+    // Part of the program, so nothing else can be there. It is among the code, which is read-only.
+    DWORD before;
+    if (guest_address(guest_low) <= low_start && guest_address(guest_low_end) >= window_end &&
+        VirtualProtect(wanted, low_size, PAGE_READWRITE, &before)) return;
 #else
     // Without MAP_FIXED the address is only a request, so nothing is replaced.
     if (mmap(wanted, low_size, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0) == wanted) return;
