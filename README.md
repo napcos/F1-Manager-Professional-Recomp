@@ -81,7 +81,7 @@ f1-launcher --play --folder=FOLDER [options of the game]
 
 `--prepare` installs without a window and prints its progress. Without `--game` it makes the game again from the installed one, which has the disc inside, for example after an update. When nothing changed it does nothing. `--download-backgrounds` gets the HD graphics like the button *Download*, `--download-films` the HD films, `--download-dlss` and `--download-fsr` the [libraries](#dlss-and-fsr-4) (the second only on Windows); in RecompLauncher they are ticks that start off. `--play` ends with code 20 when there is no game in the folder.
 
-When a release is published on GitHub, the workflow *Release files* builds a zip for Windows and an AppImage for Linux with `packaging/package.sh` and attaches them. Both have `recomplauncher.json` inside, which RecompLauncher needs, so do not replace them with files packed by hand.
+When a release is published on GitHub, the workflow *Release files* builds a zip for Windows and an AppImage for Linux with `packaging/package.sh`, but does not attach them. Download `release-windows` and `release-linux` under *Artifacts* on the page of the run in *Actions* (GitHub keeps them for 90 days), unpack these two archives, and upload the `-Windows-x64.zip` and the `-Linux-x64.AppImage` inside to the release without renaming them: *Check for updates* only finds them with these endings. Both have `recomplauncher.json` inside, which RecompLauncher needs, so do not replace them with files packed by hand.
 
 ## Menu
 
