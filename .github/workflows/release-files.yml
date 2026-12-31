@@ -1,7 +1,7 @@
 name: Release files
 
 # Makes the downloads with recomplauncher.json inside. They are kept with each
-# run, and attached to a release when it is published.
+# run, under Artifacts, and not attached to releases: that is done by hand.
 on:
   push:
   pull_request:
@@ -80,20 +80,3 @@ jobs:
           name: release-linux
           path: release/*
           if-no-files-found: error
-
-  attach:
-    if: github.event_name == 'release' && github.event.release.tag_name != 'hd-movies' # that one only has the films
-    needs: [windows, linux]
-    runs-on: ubuntu-latest
-    permissions:
-      contents: write
-    steps:
-      - uses: actions/download-artifact@v4
-        with:
-          path: release
-          pattern: release-*
-          merge-multiple: true
-      - name: Attach the files to the release
-        run: gh release upload "$VERSION" release/* --clobber --repo "$GITHUB_REPOSITORY"
-        env:
-          GH_TOKEN: ${{ github.token }}
